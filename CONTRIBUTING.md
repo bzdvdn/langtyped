@@ -38,7 +38,9 @@ uv build
 - Keep core runtime dependencies limited to `langgraph` and `pydantic`; optional
   integrations belong in extras (`web`, `langchain`, `knowledge`,
   `knowledge-pdf`, `knowledge-office`, `knowledge-s3`, `knowledge-gcs`,
-  `knowledge-azure`).
+  `knowledge-azure`, `postgres`).
+- PostgreSQL backend tests run when `FAST_ASSISTANT_POSTGRES_DSN` is set
+  (CI starts a `postgres:16` service); local runs without it skip those tests.
 - Update `README.md`, `docs/en/`, `docs/ru/` and `CHANGELOG.md` when public behavior changes.
 - Keep public docstrings accurate; do not reference removed APIs.
 

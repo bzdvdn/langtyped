@@ -239,6 +239,52 @@ trace payloads or knowledge sync/delete endpoints. Connector tokens are passed
 in request headers from application configuration and are never placed in
 traces/metadata; still keep them in environment/secrets, not source files.
 
+### PostgreSQL backend (`postgres` extra)
+
+```bash
+pip install 'fast_assistant[postgres]'
+```
+
+```python
+from fast_assistant import (
+    ChatAssistant,
+    PostgresSessionStore,
+    PostgresTraceStore,
+    apostgres_checkpointer,
+)
+
+trace_store = PostgresTraceStore(
+    "postgresql://user:pass@host:5432/db",
+    schema="fast_assistant", table_prefix="", setup=True,
+)
+session_store = PostgresSessionStore(
+    "postgresql://user:pass@host:5432/db",
+    schema="fast_assistant", table_prefix="", setup=True,
+)
+
+async with apostgres_checkpointer(dsn) as checkpointer:
+    assistant = ChatAssistant.from_typed_graph(
+        tg,
+        checkpointer=checkpointer,
+        session_store=session_store,
+        trace_store=trace_store,
+        input_builder=...,
+    )
+```
+
+- `PostgresTraceStore` implements the same `TraceStore` contract (JSONB
+  payloads, sessions, tags, stats, `TraceColumn` fields, prune) and works with
+  `Tracer`, `create_trace_router` and `create_dashboard_app`; `trace_store=`/
+  `Tracer(store=)` also accept a `postgresql://` DSN directly.
+- `PostgresSessionStore` persists chat history and pending HITL questions; a
+  new process can resume `answer(thread_id)` and `history(session_id)`.
+- `postgres_checkpointer(dsn)` / `apostgres_checkpointer(dsn)` wrap the
+  official LangGraph `PostgresSaver`/`AsyncPostgresSaver` (running `setup()` by
+  default). Use `AsyncPostgresSaver` for `ChatAssistant` async streams.
+- Tables default to public schema with `fast_assistant_` prefix; pass
+  `schema="fast_assistant", table_prefix=""` for a dedicated schema. Keep DSN
+  credentials in environment/secrets and restrict DB permissions.
+
 ## 3. OTLP export
 
 ```python

@@ -453,6 +453,17 @@ LangGraph-трассы. Публичный API:
 `message`, `session_id`, `turn_id`, `thread_id` и `request: Mapping`. Пользователи,
 auth, дополнительный контекст и метрики живут в этих хуках и routes приложения.
 
+`ChatAssistant` хранит сообщения и ожидающие HITL-вопросы через
+`session_store=` (по умолчанию `InMemorySessionStore`; передайте
+`PostgresSessionStore(dsn)` или `postgresql://` DSN через `open_session_store`).
+`trace_store=` так же принимает SQLite-путь, `postgresql://` DSN
+(`PostgresTraceStore`) или экземпляр store; `Tracer` и dashboard-роутеры
+поддерживают DSN. Для LangGraph checkpointing используйте
+`fast_assistant.postgres.postgres_checkpointer(dsn)` (sync) или
+`apostgres_checkpointer(dsn)` (async) с `from_typed_graph(...,
+checkpointer=...)`; `session_store` + `checkpointer` позволяют новому процессу
+продолжить pending HITL и историю сессии из PostgreSQL.
+
 Для FastAPI установите опциональный extra `web`
 (`pip install 'fast_assistant[web]'` -> `fastapi`, `uvicorn`). FastAPI импортируется
 лениво; core `fast_assistant` работает без него. Для стандартного приложения

@@ -19,7 +19,7 @@ Studio/Server compatibility stay native.
 | --- | --- |
 | [Quickstart](quickstart.md) | Install, first `typed_node` graph, `TypedGraph`, `@assistant_state`, provenance, outbox, tracing, evals, FastAPI chat and Knowledge/RAG |
 | [Guide](guide.md) | Complete reference for `typed_node`, `TypedGraph`, `typed_router`, `@assistant_state`, DI, channels, provenance, hashing, replay, outbox and `ChatAssistant`/web routers |
-| [Operations](operations.md) | Tracing, FastAPI trace/knowledge dashboards, OTLP, evals/gates, CLI, security and trust boundaries |
+| [Operations](operations.md) | Tracing (SQLite/PostgreSQL), FastAPI trace/knowledge dashboards, OTLP, evals/gates, CLI, security and trust boundaries |
 | [Knowledge / RAG](knowledge.md) | `KnowledgeBase`, documents/chunkers, GitLab/S3/Confluence/filesystem/HTTP connectors + retry/sync, PDF/Office extractors, LangChain embeddings + cache, SQLite/in-memory + LangChain vector store indexes, MMR/rerank, retrieval + RAG evals, sync job ledger, `/knowledge` UI, assistant example, tracing |
 | [Migration](migration.md) | Incremental migration from plain `StateGraph` nodes to `typed_node` |
 | [Design](design.md) | Architecture, module boundaries, guarantees and limits |
@@ -76,7 +76,9 @@ providers (`langchain-openai` included) for the `create_agent` and knowledge/
 RAG examples; `knowledge` adds `httpx` for the HTTP/GitLab/Confluence
 connectors, `knowledge-pdf` adds `pypdf`, `knowledge-office` adds
 python-docx/openpyxl/python-pptx, and `knowledge-s3`/`knowledge-gcs`/
-`knowledge-azure` add their cloud SDKs. LangChain vector-store providers
+`knowledge-azure` add their cloud SDKs; `postgres` adds `psycopg` +
+`langgraph-checkpoint-postgres` for `PostgresTraceStore`,
+`PostgresSessionStore` and PostgreSQL LangGraph checkpointers. LangChain vector-store providers
 (e.g. `langchain-qdrant`, `langchain-chroma`, `langchain-postgres`) are
 installed separately and plug into `LangChainVectorStoreIndex`.
 

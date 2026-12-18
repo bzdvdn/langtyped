@@ -242,6 +242,53 @@ knowledge-роутеров нет аутентификации. В standalone CL
 коннекторов передаются в заголовках из конфигурации приложения и не попадают в
 трассы/metadata; храните их в environment/secrets, а не в исходниках.
 
+### PostgreSQL backend (extra `postgres`)
+
+```bash
+pip install 'fast_assistant[postgres]'
+```
+
+```python
+from fast_assistant import (
+    ChatAssistant,
+    PostgresSessionStore,
+    PostgresTraceStore,
+    apostgres_checkpointer,
+)
+
+trace_store = PostgresTraceStore(
+    "postgresql://user:pass@host:5432/db",
+    schema="fast_assistant", table_prefix="", setup=True,
+)
+session_store = PostgresSessionStore(
+    "postgresql://user:pass@host:5432/db",
+    schema="fast_assistant", table_prefix="", setup=True,
+)
+
+async with apostgres_checkpointer(dsn) as checkpointer:
+    assistant = ChatAssistant.from_typed_graph(
+        tg,
+        checkpointer=checkpointer,
+        session_store=session_store,
+        trace_store=trace_store,
+        input_builder=...,
+    )
+```
+
+- `PostgresTraceStore` реализует тот же контракт, что `TraceStore` (JSONB
+  payload'ы, сессии, теги, статистика, поля `TraceColumn`, prune), и работает
+  с `Tracer`, `create_trace_router`, `create_dashboard_app`; `trace_store=`/
+  `Tracer(store=)` также принимают `postgresql://` DSN напрямую.
+- `PostgresSessionStore` хранит историю чата и pending HITL-вопросы; новый
+  процесс может продолжить `answer(thread_id)` и `history(session_id)`.
+- `postgres_checkpointer(dsn)` / `apostgres_checkpointer(dsn)` оборачивают
+  официальные LangGraph `PostgresSaver`/`AsyncPostgresSaver` (по умолчанию
+  выполняют `setup()`). Для async-стримов `ChatAssistant` используйте
+  `AsyncPostgresSaver`.
+- По умолчанию таблицы в public schema с префиксом `fast_assistant_`; для
+  выделенной схемы передайте `schema="fast_assistant", table_prefix=""`. DSN
+  храните в environment/secrets и ограничивайте права БД.
+
 ## 3. OTLP export
 
 ```python

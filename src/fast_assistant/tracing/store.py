@@ -22,9 +22,11 @@ def now_iso() -> str:
     return datetime.now(UTC).isoformat()
 
 
-def _parse_json(raw: str | None) -> Any:
+def _parse_json(raw: Any) -> Any:
     if raw is None:
         return None
+    if not isinstance(raw, str):
+        return raw
     try:
         return json.loads(raw)
     except (TypeError, ValueError):
@@ -905,6 +907,44 @@ class TraceStore:
         self.close()
 
 
+def is_trace_store(value: Any) -> bool:
+    """Whether ``value`` looks like a trace-store backend instance."""
+    return callable(getattr(value, "query_traces", None)) and callable(
+        getattr(value, "add_span", None)
+    )
+
+
+def open_trace_store(
+    store: Any = "fast_assistant_traces.db",
+    *,
+    setup: bool = True,
+    **kwargs: Any,
+) -> Any:
+    """Resolve a SQLite path, PostgreSQL DSN or existing trace store instance.
+
+    Strings starting with ``postgresql://`` or ``postgres://`` create a
+    :class:`~fast_assistant.tracing.postgres.PostgresTraceStore` (requires the
+    ``postgres`` extra); other paths create the SQLite :class:`TraceStore`.
+    """
+    if isinstance(store, TraceStore):
+        return store
+    if isinstance(store, (str, Path)):
+        target = str(store)
+        if target.startswith(("postgresql://", "postgres://")):
+            from .postgres import PostgresTraceStore
+
+            return PostgresTraceStore(target, setup=setup, **kwargs)
+        if kwargs:
+            raise TypeError("SQLite trace store does not accept PostgreSQL options")
+        return TraceStore(store)
+    if is_trace_store(store):
+        return store
+    raise TypeError(
+        "trace store must be a SQLite path, PostgreSQL DSN or TraceStore-like "
+        f"object, got {type(store).__name__}"
+    )
+
+
 def timer_start() -> float:
     return time.perf_counter()
 
@@ -913,4 +953,11 @@ def elapsed_ms(started: float) -> float:
     return round((time.perf_counter() - started) * 1000.0, 3)
 
 
-__all__ = ["TraceStore", "elapsed_ms", "now_iso", "timer_start"]
+__all__ = [
+    "TraceStore",
+    "elapsed_ms",
+    "is_trace_store",
+    "now_iso",
+    "open_trace_store",
+    "timer_start",
+]

@@ -35,6 +35,7 @@ uv sync --all-extras
 | `knowledge-s3` | `boto3` | S3 connector |
 | `knowledge-gcs` | `google-cloud-storage` | GCS connector |
 | `knowledge-azure` | `azure-storage-blob` | Azure Blob connector |
+| `postgres` | `psycopg[binary]`, `psycopg-pool`, `langgraph-checkpoint-postgres` | PostgreSQL trace store, chat session store and LangGraph checkpointer |
 
 LangChain vector-store providers (`langchain-qdrant`, `langchain-chroma`,
 `langchain-postgres`, ...) are installed separately and plug into
@@ -185,8 +186,8 @@ GitLab/S3/Confluence/filesystem/HTTP connectors sync incrementally through
 | **Provenance & audit** | Content-addressed records, `state_provenance`, canonical `provenance_report` (JSON/Markdown), `verify_provenance`, stable `state_hash` |
 | **Reproducibility** | Canonical domain-separated hashing, LangChain model/tool record-replay, `@typed_tool` decorator, `ReplayMiss`, `verify_run`, read-only checkpoint reconstruction |
 | **Outbox** | Atomic side-effect intents in state, deterministic dedupe, kind-routed dispatchers, fail-loud drain, explicit retry, at-least-once contract |
-| **Tracing** | SQLite `TraceStore`, FastAPI trace dashboard (pagination/stats/export/tags/sessions/live, configurable `TraceColumn` columns), LangChain callback spans, embeddings/vector-store wrappers, redaction, pricing, OTLP export |
-| **Chat & FastAPI web** | `ChatAssistant` (SSE events, sessions, HITL resume, traces), `ChatAssistant.from_typed_graph`, `create_chat_app` helper + pluggable `create_chat_router`, `create_trace_router`, `create_knowledge_router` (optional `web` extra) |
+| **Tracing** | SQLite `TraceStore` or `PostgresTraceStore` (DSN), FastAPI trace dashboard (pagination/stats/export/tags/sessions/live, configurable `TraceColumn` columns), LangChain callback spans, embeddings/vector-store wrappers, redaction, pricing, OTLP export |
+| **Chat & FastAPI web** | `ChatAssistant` (SSE events, sessions, HITL resume, traces, pluggable `session_store`), `ChatAssistant.from_typed_graph`, `create_chat_app` helper + pluggable `create_chat_router`, `create_trace_router`, `create_knowledge_router` (optional `web` extra); PostgreSQL tracing/sessions/checkpointer via `postgres` extra |
 | **Knowledge & RAG** | `KnowledgeBase` ingestion/chunking/sync, connectors (GitLab, S3, Confluence, filesystem, HTTP, memory, GCS/Azure) with retry/backoff, PDF/Office extractors, LangChain embeddings + `SqliteEmbeddingCache`, SQLite/in-memory + `LangChainVectorStoreIndex`, hybrid RRF, MMR/`LangChainReranker`, `format_context`, `@typed_tool`, retrieval + LLM-judge RAG evals, persistent sync job ledger, `/knowledge` dashboard page/router |
 | **Evals & gates** | Deterministic metrics, LLM judge with cache/budget, sync/async runners, JSON/HTML reports, baseline regression gates, config CLI |
 

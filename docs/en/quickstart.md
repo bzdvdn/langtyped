@@ -5,7 +5,7 @@
 - Python 3.11–3.13
 - Core runtime dependencies: `langgraph>=1.0,<2`, `pydantic>=2.10`
 - Core tracing/evals/OTLP need no third-party packages (standard library)
-- Optional extras: `web` (`fastapi`, `uvicorn`) for FastAPI chat/dashboard; `langchain` (`langchain` + `langchain-openai` providers) for `create_agent` and knowledge/RAG embeddings; `knowledge` (`httpx`) for GitLab/Confluence/HTTP connectors; `knowledge-pdf`/`knowledge-office` for PDF/DOCX/XLSX/PPTX extraction, `knowledge-s3`/`knowledge-gcs`/`knowledge-azure` for cloud storage connectors
+- Optional extras: `web` (`fastapi`, `uvicorn`) for FastAPI chat/dashboard; `langchain` (`langchain` + `langchain-openai` providers) for `create_agent` and knowledge/RAG embeddings; `knowledge` (`httpx`) for GitLab/Confluence/HTTP connectors; `knowledge-pdf`/`knowledge-office` for PDF/DOCX/XLSX/PPTX extraction, `knowledge-s3`/`knowledge-gcs`/`knowledge-azure` for cloud storage connectors; `postgres` (`psycopg`, `langgraph-checkpoint-postgres`) for PostgreSQL tracing, chat sessions and checkpointers
 
 ```bash
 pip install fast_assistant

@@ -62,6 +62,12 @@ boundaries explicit in production:
 - **SQLite trace store**: uses WAL and busy timeouts for local concurrency, but
   is not a multi-tenant database. Apply filesystem permissions and retention
   (`prune_days`/`keep_last`) to trace files.
+- **PostgreSQL backends** (`PostgresTraceStore`, `PostgresSessionStore`,
+  `postgres_checkpointer`): DSN credentials grant access to traces, chat
+  history/pending HITL payloads and LangGraph checkpoints. Keep DSNs in
+  environment/secrets, use a least-privilege DB role, restrict schema/table
+  permissions, and apply retention to trace tables. PostgreSQL tests read
+  `FAST_ASSISTANT_POSTGRES_DSN`; never point CI/local tests at production DBs.
 
 See `README.md` for general operational limits of outbox, replay and
 checkpoint reconstruction.

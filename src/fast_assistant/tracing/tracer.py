@@ -9,15 +9,16 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from langchain_core.callbacks import BaseCallbackHandler, BaseCallbackManager
 
 from .graph_proxy import TracedGraph, trace_graph
+from .postgres import PostgresTraceStore
 from .pricing import Pricing, attach_cost
 from .redact import Redactor, redact_text_value, redact_value
 from .serialize import format_error
-from .store import TraceStore, elapsed_ms, now_iso
+from .store import TraceStore, elapsed_ms, now_iso, open_trace_store
 
 _UNSET = object()
 
@@ -201,7 +202,9 @@ class Tracer:
 
     def __init__(
         self,
-        store: TraceStore | str | Path = "fast_assistant_traces.db",
+        store: TraceStore | PostgresTraceStore | str | Path = (
+            "fast_assistant_traces.db"
+        ),
         *,
         max_payload_chars: int = 4000,
         redactor: Redactor | bool = True,
@@ -209,7 +212,7 @@ class Tracer:
     ) -> None:
         from .callbacks import TracerCallbackHandler
 
-        self.store = store if isinstance(store, TraceStore) else TraceStore(Path(store))
+        self.store = cast(TraceStore, open_trace_store(store))
         self.max_payload_chars = max_payload_chars
         self.pricing = (
             Pricing.default()

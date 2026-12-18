@@ -107,6 +107,19 @@ Initial public release.
     sources, sync jobs and retrieval playground, optional Basic auth) and
     optional `knowledge=` integration in `create_dashboard_app`.
 
+- **PostgreSQL backends (optional `postgres` extra)**
+  - `PostgresTraceStore` implementing the `TraceStore` contract with JSONB
+    payloads, search/filtering, sessions, tags, stats, `TraceColumn` fields and
+    pruning; `open_trace_store` auto-detects `postgresql://` DSNs in `Tracer`,
+    `ChatAssistant` and dashboard routers.
+  - `ChatSessionStore` protocol, default `InMemorySessionStore`,
+    `PostgresSessionStore` (message history + pending HITL records) and
+    `open_session_store`; `ChatAssistant` persists sessions/pending answers and
+    restores them after restart.
+  - `postgres_checkpointer(dsn)` / `apostgres_checkpointer(dsn)` wrappers over
+    LangGraph `PostgresSaver`/`AsyncPostgresSaver` with `setup()`, enabling
+    restart-safe HITL resume when combined with `PostgresSessionStore`.
+
 - **Evals and gates**
   - `EvalCase` JSON/JSONL loaders, deterministic metrics (`exact_match`,
     `contains`, `regex`, `numeric_tolerance`), `llm_judge` with `JudgeCache`/

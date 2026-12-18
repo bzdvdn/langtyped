@@ -19,6 +19,22 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ["3.11", "3.12", "3.13"]
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: fa
+          POSTGRES_PASSWORD: fa
+          POSTGRES_DB: fa_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U fa -d fa_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      FAST_ASSISTANT_POSTGRES_DSN: postgresql://fa:fa@localhost:5432/fa_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

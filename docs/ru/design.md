@@ -5,7 +5,9 @@ tracing core, evals и OTLP используют только стандартн
 Опциональные extras: `web` (`fastapi`, `uvicorn`) для роутеров `ChatAssistant`
 и FastAPI trace dashboard; `langchain` для примера `create_agent` и embedding-
 провайдеров; `knowledge` (`httpx`), extractors `knowledge-pdf`/`knowledge-office` и
-`knowledge-s3`/`knowledge-gcs`/`knowledge-azure` для удалённых коннекторов.
+`knowledge-s3`/`knowledge-gcs`/`knowledge-azure` для удалённых коннекторов;
+`postgres` (`psycopg`, `langgraph-checkpoint-postgres`) для PostgreSQL tracing,
+чат-сессий и checkpointer'ов LangGraph.
 
 ## 1. Продуктовая граница
 
@@ -111,18 +113,21 @@ src/fast_assistant/
   replay/              models.py, tools.py, verify.py, checkpoints.py, common.py
   outbox/              model.py, state.py, dispatch.py
   chat/                assistant.py: ChatAssistant, ChatEvent, ChatTurn, HITL/сессии
+                       session.py: ChatSessionStore, InMemory/Postgres session stores
   web/                 lazy FastAPI-граница (опциональный ``web`` extra):
                        common.py (ChatRoutes/модели/security headers), chat.py
                        (create_chat_router), chat_app.py (create_chat_app), trace.py (create_trace_router,
                        create_dashboard_app), knowledge.py (create_knowledge_router),
                        templates/ (traces.html, sessions.html, knowledge.html, traces.css)
+  postgres.py          postgres_checkpointer/apostgres_checkpointer + re-exports
   _extras.py           guard опциональных зависимостей с подсказкой установки
   interaction.py       ask(...) — типизированный interrupt
   streaming.py         emit / parse_event
   tools.py             @typed_tool -> TypedTool (LangChain StructuredTool + record/replay)
   tracing/
     columns.py         TraceColumn: настраиваемые поля trace/span
-    store.py           SQLite traces/spans, поиск, теги, сессии, prune/retention
+    store.py           SQLite TraceStore + open_trace_store (путь/Postgres DSN)
+    postgres.py        PostgresTraceStore (JSONB, поиск, теги, сессии, статистика)
     tracer.py          Tracer, ActiveTrace, SpanHandle, span()
     graph_proxy.py     TracedGraph, trace_graph, неявный run-scope
     callbacks.py       LangChain callbacks -> llm/tool/retriever спаны

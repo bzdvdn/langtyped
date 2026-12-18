@@ -16,7 +16,8 @@ from pydantic import BaseModel, Field
 
 from .._extras import require_extra
 from ..tracing.columns import TraceColumn
-from ..tracing.store import TraceStore
+from ..tracing.postgres import PostgresTraceStore
+from ..tracing.store import TraceStore, open_trace_store
 from .common import install_security_headers
 
 if TYPE_CHECKING:
@@ -66,7 +67,7 @@ def _render_template(
 
 
 def create_trace_router(
-    store: TraceStore | str | Path,
+    store: TraceStore | PostgresTraceStore | str | Path,
     *,
     username: str | None = None,
     password: str | None = None,
@@ -115,7 +116,7 @@ def create_trace_router(
     if len(set(labels)) != len(labels):
         raise ValueError("TraceColumn labels must be unique")
 
-    trace_store = store if isinstance(store, TraceStore) else TraceStore(store)
+    trace_store = open_trace_store(store)
     templates = {
         name: (_TEMPLATE_DIR / name).read_text(encoding="utf-8")
         for name in ("traces.html", "trace_detail.html", "sessions.html")
@@ -456,7 +457,7 @@ def create_trace_router(
 
 
 def create_dashboard_app(
-    store: TraceStore | str | Path,
+    store: TraceStore | PostgresTraceStore | str | Path,
     *,
     username: str | None = None,
     password: str | None = None,
@@ -473,7 +474,7 @@ def create_dashboard_app(
     from fastapi.responses import RedirectResponse
 
     globals().setdefault("Request", Request)
-    trace_store = store if isinstance(store, TraceStore) else TraceStore(store)
+    trace_store = open_trace_store(store)
     if prune_days is not None or keep_last is not None:
         trace_store.prune(max_age_days=prune_days, keep_last=keep_last)
     app = FastAPI(title="fast_assistant traces", version="0.1.0")
@@ -519,7 +520,7 @@ def create_dashboard_app(
 
 
 def serve_dashboard(
-    store: TraceStore | str | Path = "fast_assistant_traces.db",
+    store: TraceStore | PostgresTraceStore | str | Path = "fast_assistant_traces.db",
     *,
     host: str = "127.0.0.1",
     port: int = 8000,

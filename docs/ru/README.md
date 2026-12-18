@@ -19,7 +19,7 @@ Studio/Server остаются нативными.
 | --- | --- |
 | [Быстрый старт](quickstart.md) | Установка, первый граф с `typed_node`, `TypedGraph`, `@assistant_state`, provenance, outbox, tracing, evals, FastAPI-чат и Knowledge/RAG |
 | [Руководство](guide.md) | Полный справочник по `typed_node`, `TypedGraph`, `typed_router`, `@assistant_state`, DI, каналам, provenance, хэшированию, replay, outbox и `ChatAssistant`/web-роутерам |
-| [Эксплуатация](operations.md) | Tracing, FastAPI trace/knowledge dashboards, OTLP, evals/gates, CLI, безопасность и границы доверия |
+| [Эксплуатация](operations.md) | Tracing (SQLite/PostgreSQL), FastAPI trace/knowledge dashboards, OTLP, evals/gates, CLI, безопасность и границы доверия |
 | [Knowledge / RAG](knowledge.md) | `KnowledgeBase`, документы/чанкеры, коннекторы GitLab/S3/Confluence/filesystem/HTTP + retry/синхронизация, PDF/Office extractors, LangChain embeddings + кэш, SQLite/in-memory + LangChain vector store индексы, MMR/rerank, оценка retrieval + RAG, журнал sync-задач, `/knowledge` UI, пример ассистента, tracing |
 | [Миграция](migration.md) | Пошаговая миграция с обычных узлов `StateGraph` на `typed_node` |
 | [Архитектура](design.md) | Архитектура, границы модулей, гарантии и ограничения |
@@ -75,8 +75,10 @@ core, evals и OTLP используют только стандартную б�
 (включая `langchain-openai`) для примеров `create_agent` и knowledge/RAG;
 `knowledge` добавляет `httpx` для HTTP/GitLab/Confluence-коннекторов,
 `knowledge-pdf` — `pypdf`, `knowledge-office` — python-docx/openpyxl/python-pptx,
-а `knowledge-s3`/`knowledge-gcs`/`knowledge-azure` — соответствующие cloud SDK.
-LangChain vector-store провайдеры (например `langchain-qdrant`,
+а `knowledge-s3`/`knowledge-gcs`/`knowledge-azure` — соответствующие cloud SDK;
+`postgres` — `psycopg` + `langgraph-checkpoint-postgres` для
+`PostgresTraceStore`, `PostgresSessionStore` и PostgreSQL-checkpointer'ов
+LangGraph. LangChain vector-store провайдеры (например `langchain-qdrant`,
 `langchain-chroma`, `langchain-postgres`) ставятся отдельно и подключаются через
 `LangChainVectorStoreIndex`.
 

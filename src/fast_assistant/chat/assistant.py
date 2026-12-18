@@ -13,7 +13,10 @@ from pydantic import BaseModel, Field
 
 from ..graph.state_hash import state_hash
 from ..state.channels import PROVENANCE_CHANNEL
-from ..tracing import Tracer, TraceStore
+from ..tracing import PostgresTraceStore, Tracer, TraceStore
+from ..tracing.serialize import to_jsonable
+from ..tracing.store import open_trace_store
+from .session import ChatSessionStore, open_session_store
 
 _MISSING = object()
 
@@ -44,6 +47,9 @@ class _PendingAnswer:
     context: Any
     session_id: str
     user_scope: str = ""
+    message: str = ""
+    turn_id: str = ""
+    turn_request: Mapping[str, Any] | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -95,8 +101,9 @@ class ChatAssistant:
         typed_graph: Any | None = None,
         state_schema: type[Any] | None = None,
         output_field: str = "reply",
-        trace_store: TraceStore | str = ":memory:",
+        trace_store: TraceStore | PostgresTraceStore | str = ":memory:",
         trace_name: str = "chat",
+        session_store: ChatSessionStore | str | None = None,
     ) -> None:
         if state_schema is None and typed_graph is not None:
             derived = getattr(typed_graph, "state_schema", None)
@@ -109,14 +116,10 @@ class ChatAssistant:
         self.state_schema = state_schema
         self.output_field = output_field
         self.trace_name = trace_name
-        self.store = (
-            trace_store
-            if isinstance(trace_store, TraceStore)
-            else TraceStore(trace_store)
-        )
+        self.store = open_trace_store(trace_store)
         self.tracer = Tracer(self.store)
+        self.session_store = open_session_store(session_store)
         self._lock = threading.RLock()
-        self._sessions: dict[str, list[dict[str, Any]]] = {}
         self._pending: dict[str, _PendingAnswer] = {}
         self._closed = False
 
@@ -133,9 +136,10 @@ class ChatAssistant:
         input_text_field: str = "text",
         context_builder: Callable[[ChatTurn], Any] | None = None,
         output_field: str = "reply",
-        trace_store: TraceStore | str = ":memory:",
+        trace_store: TraceStore | PostgresTraceStore | str = ":memory:",
         trace_name: str = "chat",
         state_schema: type[Any] | None = None,
+        session_store: ChatSessionStore | str | None = None,
     ) -> ChatAssistant:
         """Build a ChatAssistant from a ``TypedGraph`` without manual boilerplate.
 
@@ -200,6 +204,7 @@ class ChatAssistant:
             output_field=output_field,
             trace_store=trace_store,
             trace_name=trace_name,
+            session_store=session_store,
         )
 
     # ------------------------------------------------------------ lifecycle
@@ -208,15 +213,16 @@ class ChatAssistant:
             return
         self._closed = True
         self.store.close()
+        self.session_store.close()
 
     # -------------------------------------------------------------- history
     def history(self, session_id: str) -> list[dict[str, Any]]:
         with self._lock:
-            return [dict(item) for item in self._sessions.get(session_id, [])]
+            return self.session_store.history(session_id)
 
     def clear(self, session_id: str) -> None:
         with self._lock:
-            self._sessions.pop(session_id, None)
+            self.session_store.clear(session_id)
             stale = [
                 thread_id
                 for thread_id, pending in self._pending.items()
@@ -227,16 +233,76 @@ class ChatAssistant:
 
     def _append(self, session_id: str, item: dict[str, Any]) -> None:
         with self._lock:
-            self._sessions.setdefault(session_id, []).append(item)
+            self.session_store.append(session_id, item)
 
     # -------------------------------------------------------------- pending
-    def has_pending(self, thread_id: str) -> bool:
-        with self._lock:
-            return thread_id in self._pending
+    @staticmethod
+    def _pending_record(pending: _PendingAnswer) -> dict[str, Any]:
+        record: dict[str, Any] = {
+            "kind": pending.kind,
+            "request": to_jsonable(pending.request),
+            "session_id": pending.session_id,
+            "user_scope": pending.user_scope,
+            "message": pending.message,
+            "turn_id": pending.turn_id,
+        }
+        if pending.turn_request is not None:
+            record["turn_request"] = to_jsonable(dict(pending.turn_request))
+        if pending.context is not None:
+            record["context"] = to_jsonable(pending.context)
+        return record
 
-    def pending_kind(self, thread_id: str) -> str | None:
+    def _save_pending(self, thread_id: str, pending: _PendingAnswer) -> None:
+        self.session_store.save_pending(thread_id, self._pending_record(pending))
+
+    def _restore_pending(self, thread_id: str) -> _PendingAnswer | None:
+        record = self.session_store.load_pending(thread_id)
+        if record is None:
+            return None
+        session_id = str(record.get("session_id") or "")
+        message = str(record.get("message") or "")
+        turn_id = str(record.get("turn_id") or "")
+        raw_turn_request = record.get("turn_request")
+        turn_request: Mapping[str, Any] | None = (
+            dict(raw_turn_request) if isinstance(raw_turn_request, Mapping) else None
+        )
+        context: Any = record.get("context")
+        if self.context_builder is not None and (message or turn_request is not None):
+            turn = ChatTurn(
+                message=message,
+                session_id=session_id,
+                turn_id=turn_id,
+                thread_id=thread_id,
+                request=turn_request,
+            )
+            context = self.context_builder(turn)
+        return _PendingAnswer(
+            kind=str(record.get("kind") or "clarify"),
+            request=record.get("request"),
+            context=context,
+            session_id=session_id,
+            user_scope=str(record.get("user_scope") or ""),
+            message=message,
+            turn_id=turn_id,
+            turn_request=turn_request,
+        )
+
+    def _get_pending(self, thread_id: str) -> _PendingAnswer | None:
         with self._lock:
             pending = self._pending.get(thread_id)
+        if pending is not None:
+            return pending
+        restored = self._restore_pending(thread_id)
+        if restored is not None:
+            with self._lock:
+                self._pending[thread_id] = restored
+        return restored
+
+    def has_pending(self, thread_id: str) -> bool:
+        return self._get_pending(thread_id) is not None
+
+    def pending_kind(self, thread_id: str) -> str | None:
+        pending = self._get_pending(thread_id)
         return pending.kind if pending is not None else None
 
     # --------------------------------------------------------------- public
@@ -293,6 +359,7 @@ class ChatAssistant:
                     "session_id": session_id,
                     "request": dict(request) if request is not None else None,
                 },
+                turn=turn,
             ):
                 yield event
 
@@ -308,8 +375,7 @@ class ChatAssistant:
         value: Any = _MISSING,
         request: Mapping[str, Any] | None = None,
     ) -> AsyncIterator[ChatEvent]:
-        with self._lock:
-            pending = self._pending.get(thread_id)
+        pending = self._get_pending(thread_id)
         if pending is None:
             raise KeyError(f"no pending question for thread {thread_id!r}")
         scope = self._request_scope(request)
@@ -333,7 +399,15 @@ class ChatAssistant:
             label = text
         with self._lock:
             self._pending.pop(thread_id, None)
+        self.session_store.delete_pending(thread_id)
         self._append(pending.session_id, {"role": "user", "text": label})
+        answer_turn = ChatTurn(
+            message=pending.message,
+            session_id=pending.session_id,
+            turn_id=pending.turn_id,
+            thread_id=thread_id,
+            request=pending.turn_request,
+        )
 
         async def events() -> AsyncIterator[ChatEvent]:
             async for event in self._run_turn(
@@ -349,6 +423,7 @@ class ChatAssistant:
                     "answer": label,
                     "request": dict(request) if request is not None else None,
                 },
+                turn=answer_turn,
             ):
                 yield event
 
@@ -408,6 +483,7 @@ class ChatAssistant:
         user_scope: str,
         action: str,
         trace_input: Any,
+        turn: ChatTurn | None = None,
     ) -> AsyncIterator[ChatEvent]:
         with self.tracer.trace(
             f"{self.trace_name}:{action}",
@@ -447,14 +523,23 @@ class ChatAssistant:
             snapshot = await self._get_state(config)
             if snapshot.interrupts:
                 kind, request = self._interrupt_payload(snapshot.interrupts[0])
+                pending = _PendingAnswer(
+                    kind=kind,
+                    request=request,
+                    context=context,
+                    session_id=session_id,
+                    user_scope=user_scope,
+                    message=turn.message if turn is not None else "",
+                    turn_id=turn.turn_id if turn is not None else "",
+                    turn_request=(
+                        dict(turn.request)
+                        if turn is not None and turn.request is not None
+                        else None
+                    ),
+                )
                 with self._lock:
-                    self._pending[thread_id] = _PendingAnswer(
-                        kind=kind,
-                        request=request,
-                        context=context,
-                        session_id=session_id,
-                        user_scope=user_scope,
-                    )
+                    self._pending[thread_id] = pending
+                self._save_pending(thread_id, pending)
                 active.set_status("interrupted")
                 active.set_output({"status": "waiting", "thread_id": thread_id})
                 if kind == "approval":

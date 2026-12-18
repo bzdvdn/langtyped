@@ -13,7 +13,15 @@ from .annotations import (
     Relate,
     ResourceKey,
 )
-from .chat import ChatAssistant, ChatEvent, ChatTurn
+from .chat import (
+    ChatAssistant,
+    ChatEvent,
+    ChatSessionStore,
+    ChatTurn,
+    InMemorySessionStore,
+    PostgresSessionStore,
+    open_session_store,
+)
 from .errors import (
     ContractError,
     GateFailure,
@@ -155,6 +163,11 @@ from .outbox import (
     pending_outbox,
     retry_failed,
 )
+from .postgres import (
+    PostgresTraceStore,
+    apostgres_checkpointer,
+    postgres_checkpointer,
+)
 from .replay import (
     CheckpointView,
     RecordingChatModel,
@@ -206,6 +219,7 @@ from .tracing import (
     current_trace,
     current_trace_id,
     export_otlp,
+    open_trace_store,
     serve_dashboard,
     span,
     trace_graph,
@@ -230,6 +244,7 @@ __all__ = [
     "ChannelSpec",
     "ChatAssistant",
     "ChatEvent",
+    "ChatSessionStore",
     "ChatTurn",
     "CheckpointView",
     "Chunk",
@@ -259,6 +274,7 @@ __all__ = [
     "HashEmbedder",
     "HttpConnector",
     "InMemoryConnector",
+    "InMemorySessionStore",
     "Indexer",
     "IngestReport",
     "Inject",
@@ -286,6 +302,8 @@ __all__ = [
     "OutboxDrainReport",
     "OutboxStatus",
     "PROVENANCE_CHANNEL",
+    "PostgresSessionStore",
+    "PostgresTraceStore",
     "Pricing",
     "ProvenanceEdge",
     "ProvenanceEntry",
@@ -335,6 +353,7 @@ __all__ = [
     "TypedTool",
     "__version__",
     "adrain_outbox",
+    "apostgres_checkpointer",
     "append_reducer",
     "aretry_failed",
     "artifact_key",
@@ -383,10 +402,13 @@ __all__ = [
     "load_eval_config",
     "load_report",
     "numeric_tolerance",
+    "open_session_store",
+    "open_trace_store",
     "outbox_actions",
     "outbox_reducer",
     "parse_event",
     "pending_outbox",
+    "postgres_checkpointer",
     "provenance_reducer",
     "provenance_report",
     "regex",

@@ -446,6 +446,17 @@ provenance counts, outbox draining and LangGraph traces. Public API:
 Users/auth, extra context and metrics belong to those hooks and the app's
 FastAPI routes.
 
+`ChatAssistant` persists messages and pending HITL questions through
+`session_store=` (default `InMemorySessionStore`; pass
+`PostgresSessionStore(dsn)` or a `postgresql://` DSN via `open_session_store`).
+`trace_store=` similarly accepts a SQLite path, a `postgresql://` DSN
+(`PostgresTraceStore`) or a store instance; `Tracer` and the dashboard routers
+accept the same DSN. For LangGraph checkpointing use
+`fast_assistant.postgres.postgres_checkpointer(dsn)` (sync) or
+`apostgres_checkpointer(dsn)` (async) with `from_typed_graph(...,
+checkpointer=...)`; `session_store` and `checkpointer` together let a new
+process resume pending HITL turns and session history from PostgreSQL.
+
 Install the optional `web` extra for FastAPI integration
 (`pip install 'fast_assistant[web]'` -> `fastapi`, `uvicorn`). FastAPI is imported
 lazily; core `fast_assistant` stays usable without it. For a standard app use
