@@ -4,8 +4,8 @@ Version `0.1.0`. Core dependencies: `langgraph>=1.0,<2` and `pydantic>=2.10`;
 tracing core, evals and OTLP use only the standard library. Optional extras:
 `web` (`fastapi`, `uvicorn`) for `ChatAssistant` routers and the FastAPI trace
 dashboard; `langchain` for the `create_agent` example and embedding providers;
-`knowledge` (`httpx`) plus `knowledge-s3`/`knowledge-gcs`/`knowledge-azure` for
-remote source connectors.
+`knowledge` (`httpx`), `knowledge-pdf`/`knowledge-office` extractors plus
+`knowledge-s3`/`knowledge-gcs`/`knowledge-azure` for remote source connectors.
 
 ## 1. Product boundary
 
@@ -106,7 +106,8 @@ src/fast_assistant/
   web/                 lazy FastAPI boundary (optional ``web`` extra):
                        common.py (ChatRoutes/models/security headers), chat.py
                        (create_chat_router), trace.py (create_trace_router,
-                       create_dashboard_app), templates/ (traces.html, sessions.html, traces.css)
+                       create_dashboard_app), knowledge.py (create_knowledge_router),
+                       templates/ (traces.html, sessions.html, knowledge.html, traces.css)
   _extras.py           optional dependency guard with install hint
   interaction.py       ask(...) typed interrupt
   streaming.py         emit / parse_event
@@ -126,14 +127,15 @@ src/fast_assistant/
   knowledge/
     models.py          Document/DocumentMeta/RawDocument/Section/Chunk/SearchHit/IngestReport
     chunk.py           SectionsChunker/AutoChunker/SizeChunker
-    extract.py         extract_document/html_to_document (markdown/text/html/json)
+    extract.py         extract_document/html_to_document (markdown/text/html/json/pdf/docx/xlsx/pptx)
     connectors/        Connector/ListingConnector protocols + filesystem/http/memory/
                        gitlab/confluence/s3/gcs/azure connectors
-    embed.py           LangChain Embeddings providers + Hash/Caching/LangChain adapters
-    index.py           MemoryIndex/SqliteIndex (cosine + BM25, reconcile, dimensions, listing fps)
+    embed.py           LangChain Embeddings providers + Hash/Caching/Sqlite cache adapters
+    index.py           MemoryIndex/SqliteIndex (cosine + BM25, reconcile, metadata, listing fps)
+    vectorstore.py     LangChainVectorStoreIndex adapter (Qdrant/Chroma/PGVector/...)
     retrieval.py       cosine, RRF hybrid fusion, MMR, max-per-document
-    base.py            KnowledgeBase ingest/ingest_connector/search, format_context, query, as_tool
-    eval.py            retrieval metrics + evaluate_kb
+    base.py            KnowledgeBase ingest/ingest_connector/search, sources, format_context, as_tool
+    eval.py            retrieval metrics + evaluate_kb + evaluate_rag (LLM judge)
   evals/
     cases.py           EvalCase, JSON/JSONL loaders
     metrics.py         exact_match/contains/regex/numeric_tolerance

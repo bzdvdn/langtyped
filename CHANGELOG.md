@@ -72,12 +72,30 @@ First public release.
 - **Knowledge connectors:** `Connector`/`ListingConnector` protocols,
   `InMemoryConnector`, `FilesystemConnector`, `HttpConnector` (URLs/sitemap,
   ETag/Last-Modified), `GitLabConnector` (project/group tree, globs, optional
-  last-commit dates), `ConfluenceConnector` (spaces/page ids, card/full modes,
-  child pages), `S3Connector`, `GcsConnector` and `AzureBlobConnector` (client
-  injection); `extract_document`/`html_to_document` (Markdown/text/CSV/XML/
-  HTML/JSON); `KnowledgeBase.ingest_connector`/`aingest_connector` with
-  listing-fingerprint incremental sync, deletion reconciliation, per-document
-  `on_error="skip"`, custom `extractor=`, metadata and connector spans.
+  last-commit dates), `ConfluenceConnector` (spaces/page ids incl. URL
+  normalization, card/full modes, child pages), `S3Connector`, `GcsConnector`
+  and `AzureBlobConnector` (client injection); `RetryPolicy` exponential
+  backoff/`Retry-After` for HTTP and provider calls; `extract_document`/
+  `html_to_document` (Markdown/text/CSV/XML/HTML/JSON plus optional PDF/DOCX/
+  XLSX/PPTX via `knowledge-pdf`/`knowledge-office` extras);
+  `KnowledgeBase.ingest_connector`/`aingest_connector` with listing-fingerprint
+  incremental sync, deletion reconciliation, `deleted_documents`, per-document
+  `on_error="skip"`, custom `extractor=`, metadata, source summaries and
+  connector spans.
+- **Knowledge reliability, retrieval and evaluation:** index metadata with
+  embedder/chunker signature guards (`reset=True` to reindex),
+  `SqliteEmbeddingCache`, `LangChainVectorStoreIndex` adapter for LangChain
+  `VectorStore` providers (Qdrant/Chroma/PGVector/InMemory) with sidecar state
+  and local BM25, `LangChainReranker` adapter, `evaluate_rag`/
+  `evaluate_rag_async` end-to-end retrieval + LLM-judge faithfulness/answer
+  relevance metrics, `RagCase`/`RagAnswer`, and `KnowledgeBase.sources()`.
+- **Knowledge web UI and RAG assistant:** `create_knowledge_router` (status/
+  search/sync/delete JSON API + `/knowledge` page with sources table, sync/
+  delete actions and retrieval playground, optional Basic auth), optional
+  `knowledge=` integration in `create_dashboard_app`; `ChatAssistant` now
+  attaches LangChain tracer callbacks to graph runs; `examples/knowledge_rag`
+  gains a LangChain `create_agent` + `kb.as_tool()` + `ChatAssistant` FastAPI
+  SSE chat with citations (`python -m examples.knowledge_rag --web`).
 - **ChatAssistant and FastAPI web layer (optional `web` extra):**
   `ChatAssistant` with structured `ChatEvent` streaming, sessions/history,
   `ask()` HITL clarify/approval resume, provenance/state hash, outbox draining
@@ -88,17 +106,22 @@ First public release.
 - **Example applications:** FastAPI support chat (HITL manager approval,
   provenance, trace dashboard), product-shaped DevOps assistant (specialist
   routing, clarify/approval, guardrails, roles, outbox memory, own frontend,
-  optional DeepSeek/OpenRouter LLM with `.env` loading, deterministic fallback
-  and traced `llm` spans), LangChain `create_agent` integration with nested
-  traces and record/replay (`examples/support_chat`, `examples/devops`,
-  `examples/langchain_agent`), plus existing refund/migration/eval demos.
+  optional DeepSeek/OpenRouter LLM via LangChain `ChatOpenAI` with `.env`
+  loading, deterministic fallback and traced `llm` spans), LangChain
+  `create_agent` integration with nested traces and record/replay, and the RAG
+  assistant web console (`examples/support_chat`, `examples/devops`,
+  `examples/langchain_agent`, `examples/knowledge_rag`), plus existing
+  refund/migration/eval demos.
 - **Optional extras:** `web` (`fastapi`, `uvicorn`), `langchain`
-  (`langchain>=1.0,<2` + `langchain-openai>=0.3` provider for `create_agent`
-  and knowledge/RAG embeddings), `knowledge` (`httpx` for GitLab/Confluence/
-  HTTP connectors), `knowledge-s3` (`boto3`), `knowledge-gcs`
-  (`google-cloud-storage`) and `knowledge-azure` (`azure-storage-blob`), dev
-  `httpx` for the FastAPI test client and `python-dotenv` for `.env` loading
-  in the DevOps example.
+  (`langchain>=1.0,<2` + `langchain-openai>=0.3` provider for `create_agent`,
+  DevOps `ChatOpenAI` and knowledge/RAG embeddings), `knowledge` (`httpx` for
+  GitLab/Confluence/HTTP connectors), `knowledge-pdf` (`pypdf`),
+  `knowledge-office` (`python-docx`, `openpyxl`, `python-pptx`),
+  `knowledge-s3` (`boto3`), `knowledge-gcs` (`google-cloud-storage`) and
+  `knowledge-azure` (`azure-storage-blob`), dev `httpx`, `python-dotenv` and
+  `pytest-cov`. CI runs coverage (85% floor), core/full-extras wheel smoke
+  checks and example smoke checks; a tag-triggered PyPI publish workflow uses
+  trusted publishing.
 - **Evals and CI gates:** `EvalCase` JSON/JSONL loaders, deterministic metrics,
   `llm_judge` with `JudgeCache`/`JudgeBudget`, sync/async/parallel runners,
   JSON/HTML reports, `Gate`/`BaselineGate`/`compare_reports`, config-driven

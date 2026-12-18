@@ -4,8 +4,8 @@
 tracing core, evals и OTLP используют только стандартную библиотеку.
 Опциональные extras: `web` (`fastapi`, `uvicorn`) для роутеров `ChatAssistant`
 и FastAPI trace dashboard; `langchain` для примера `create_agent` и embedding-
-провайдеров; `knowledge` (`httpx`) и `knowledge-s3`/`knowledge-gcs`/`knowledge-azure`
-для удалённых коннекторов источников.
+провайдеров; `knowledge` (`httpx`), extractors `knowledge-pdf`/`knowledge-office` и
+`knowledge-s3`/`knowledge-gcs`/`knowledge-azure` для удалённых коннекторов.
 
 ## 1. Продуктовая граница
 
@@ -108,7 +108,8 @@ src/fast_assistant/
   web/                 lazy FastAPI-граница (опциональный ``web`` extra):
                        common.py (ChatRoutes/модели/security headers), chat.py
                        (create_chat_router), trace.py (create_trace_router,
-                       create_dashboard_app), templates/ (traces.html, sessions.html, traces.css)
+                       create_dashboard_app), knowledge.py (create_knowledge_router),
+                       templates/ (traces.html, sessions.html, knowledge.html, traces.css)
   _extras.py           guard опциональных зависимостей с подсказкой установки
   interaction.py       ask(...) — типизированный interrupt
   streaming.py         emit / parse_event
@@ -128,14 +129,15 @@ src/fast_assistant/
   knowledge/
     models.py          Document/DocumentMeta/RawDocument/Section/Chunk/SearchHit/IngestReport
     chunk.py           SectionsChunker/AutoChunker/SizeChunker
-    extract.py         extract_document/html_to_document (markdown/text/html/json)
+    extract.py         extract_document/html_to_document (markdown/text/html/json/pdf/docx/xlsx/pptx)
     connectors/        протоколы Connector/ListingConnector + коннекторы filesystem/http/
                        memory/gitlab/confluence/s3/gcs/azure
-    embed.py           LangChain Embeddings + Hash/Caching/LangChain адаптеры
-    index.py           MemoryIndex/SqliteIndex (cosine + BM25, reconcile, размерность, listing fps)
+    embed.py           LangChain Embeddings + Hash/Caching/Sqlite cache адаптеры
+    index.py           MemoryIndex/SqliteIndex (cosine + BM25, reconcile, metadata, listing fps)
+    vectorstore.py     адаптер LangChainVectorStoreIndex (Qdrant/Chroma/PGVector/...)
     retrieval.py       cosine, RRF hybrid, MMR, max-per-document
-    base.py            KnowledgeBase ingest/ingest_connector/search, format_context, query, as_tool
-    eval.py            метрики retrieval + evaluate_kb
+    base.py            KnowledgeBase ingest/ingest_connector/search, sources, format_context, as_tool
+    eval.py            метрики retrieval + evaluate_kb + evaluate_rag (LLM judge)
   evals/
     cases.py           EvalCase, JSON/JSONL
     metrics.py         exact_match/contains/regex/numeric_tolerance

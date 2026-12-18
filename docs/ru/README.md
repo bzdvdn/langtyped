@@ -20,7 +20,7 @@ Studio/Server остаются нативными.
 | [Быстрый старт](quickstart.md) | Установка, первый граф с `typed_node`, `TypedGraph`, provenance, outbox, tracing, evals и FastAPI-чат |
 | [Руководство](guide.md) | Полный справочник по `typed_node`, `TypedGraph`, DI, каналам, provenance, хэшированию, replay, outbox и `ChatAssistant`/web-роутерам |
 | [Эксплуатация](operations.md) | Tracing, FastAPI dashboard, OTLP, evals/gates, CLI, безопасность и границы доверия |
-| [Knowledge / RAG](knowledge.md) | `KnowledgeBase`, документы/чанкеры, коннекторы GitLab/S3/Confluence/filesystem/HTTP + инкрементальная синхронизация, LangChain embedding-провайдеры, SQLite/hybrid-индекс, MMR/rerank, оценка retrieval, tracing |
+| [Knowledge / RAG](knowledge.md) | `KnowledgeBase`, документы/чанкеры, коннекторы GitLab/S3/Confluence/filesystem/HTTP + retry/синхронизация, PDF/Office extractors, LangChain embeddings + кэш, SQLite/in-memory + LangChain vector store индексы, MMR/rerank, оценка retrieval + RAG, `/knowledge` UI, пример ассистента, tracing |
 | [Миграция](migration.md) | Пошаговая миграция с обычных узлов `StateGraph` на `typed_node` |
 | [Архитектура](design.md) | Архитектура, границы модулей, гарантии и ограничения |
 
@@ -73,7 +73,11 @@ core, evals и OTLP используют только стандартную б�
 Опциональный extra `web` добавляет FastAPI/uvicorn для роутеров
 `ChatAssistant` и trace dashboard; `langchain` — LangChain 1.x провайдеры
 (включая `langchain-openai`) для примеров `create_agent` и knowledge/RAG;
-`knowledge` добавляет `httpx` для HTTP/GitLab/Confluence-коннекторов, а
-`knowledge-s3`/`knowledge-gcs`/`knowledge-azure` — соответствующие cloud SDK.
+`knowledge` добавляет `httpx` для HTTP/GitLab/Confluence-коннекторов,
+`knowledge-pdf` — `pypdf`, `knowledge-office` — python-docx/openpyxl/python-pptx,
+а `knowledge-s3`/`knowledge-gcs`/`knowledge-azure` — соответствующие cloud SDK.
+LangChain vector-store провайдеры (например `langchain-qdrant`,
+`langchain-chroma`, `langchain-postgres`) ставятся отдельно и подключаются через
+`LangChainVectorStoreIndex`.
 
 Команды установки и чек-лист разработки — в корневом [README](../../README.md).

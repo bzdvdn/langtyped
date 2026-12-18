@@ -11,7 +11,9 @@ Document(sections) → Chunker → Chunk → LangChain Embeddings → Index/Sear
 реальные embedding-провайдеры — это **провайдеры LangChain**; fast_assistant
 не переписывает HTTP-клиенты провайдеров. Коннекторы источников для файлов,
 HTTP, GitLab, Confluence, S3, GCS и Azure Blob включены через опциональные
-extras (см. [Коннекторы](#коннекторы-и-инкрементальная-синхронизация)).
+extras (см. [Коннекторы](#коннекторы-и-инкрементальная-синхронизация));
+extractors для PDF/Office, персистентный SQLite-кэш эмбеддингов, адаптер
+LangChain `VectorStore`, реранкеры и end-to-end оценка RAG дополняют пайплайн.
 
 ## Быстрый старт
 
@@ -73,7 +75,11 @@ DeepSeek/OpenRouter — chat-провайдеры; для RAG берите пр�
   - `incremental=True` пропускает неизменённые документы по fingerprint из
     состояния source в индексе;
   - `replace=True` синхронизирует source с переданным снимком,
-    `replace=False` сохраняет остальные документы source.
+    `replace=False` сохраняет остальные документы source;
+  - `IngestReport.deleted` — число удалённых чанков, а
+    `IngestReport.deleted_documents` — число удалённых URI документов;
+  - `KnowledgeBase.sources()` возвращает по source число документов/чанков,
+    listing fingerprints и последний отчёт/время ингестии.
 - Хелперы: `add_text`, `add_markdown`, `add_file` (`.md`, `.markdown`,
   `.txt`), `add_directory(pattern="**/*")`, `add_documents`, `delete_source`,
   `count`. Кастомные коннекторы просто создают `Document`.
@@ -102,7 +108,13 @@ DeepSeek/OpenRouter — chat-провайдеры; для RAG берите пр�
 
 Все HTTP-коннекторы принимают `client=`/`transport=` (`httpx`) для тестов;
 токены авторизации передаются в заголовках из аргументов и не попадают в
-трассы или metadata.
+трассы или metadata. `retry=RetryPolicy(attempts=3, base_delay=0.25,
+max_delay=8.0, ...)` включён по умолчанию для транзиентных
+`408/425/429/5xx`/сетевых ошибок с exponential backoff и поддержкой
+`Retry-After`; `retry=None` отключает повторы, параметры `statuses`/
+`multiplier`/`jitter` настраиваются. S3/GCS/Azure принимают ту же политику
+`retry=` для вызовов провайдера. `ConfluenceConnector(page_ids=...)` принимает
+голые id, URL с `pageId=...` и URL `/spaces/.../pages/<id>/...`.
 
 `KnowledgeBase.ingest_connector(connector, ...)` (sync-обёртка) и
 `await kb.aingest_connector(connector, ...)`:
@@ -120,8 +132,11 @@ DeepSeek/OpenRouter — chat-провайдеры; для RAG берите пр�
 - `extractor=callable(raw) -> Document` переопределяет встроенный
   `extract_document(raw)`: Markdown → `Document.from_markdown`, text/CSV/XML →
   `Document.from_text`, HTML → `html_to_document` с секциями по заголовкам
-  (stdlib-парсер), JSON → pretty-printed текст. Неподдерживаемые типы дают
-  `SourceError`.
+  (stdlib-парсер), JSON → pretty-printed текст, PDF → секции по страницам
+  (`fast_assistant[knowledge-pdf]`, pypdf), DOCX → секции по заголовкам +
+  таблицы, XLSX → секция на лист, PPTX → секция на слайд
+  (`fast_assistant[knowledge-office]`, python-docx/openpyxl/python-pptx).
+  Неподдерживаемые типы дают `SourceError`.
 - `metadata=` добавляет metadata извлечённым документам; `close=True` вызывает
   `await connector.aclose()` после синхронизации.
 - Пишет спан `knowledge.connector` с вложенными `knowledge.connector.list` /
@@ -179,14 +194,48 @@ kb.ingest_connector(s3, source_id="handbook-s3")
 
 Протокол `Indexer` (sync): `upsert`, `upsert_batch`, `reconcile`, `search`,
 `keyword_search`, `document_hashes`, `delete_source`, `count`, `close`.
+Встроенные индексы также дают `metadata`/`set_metadata`, listing fingerprints,
+`source_ids`/`source_counts`, `point_ids`/`point_records` и `reset`.
 
 - `MemoryIndex(dimensions=None)` — in-process для тестов/демо.
 - `SqliteIndex(path="knowledge.db", dimensions=None)` — персистентный
   zero-infrastructure SQLite: стабильные point id, reconcile по source, проверка
-  размерности и WAL на файловых БД.
+  размерности, metadata/listing state и WAL на файловых БД.
+- `LangChainVectorStoreIndex(vectorstore, state_path=...)` — адаптер для любого
+  LangChain `VectorStore` (Qdrant, Chroma, PGVector, InMemory, ... через их
+  LangChain-пакеты). Векторы/поиск уходят провайдеру; sidecar SQLite хранит
+  хэши документов, listing fingerprints, metadata источников и локальный
+  BM25-индекс для hybrid retrieval, поэтому фильтры работают единообразно без
+  трансляции под каждого провайдера. Используйте `score_transform=`, если
+  провайдер возвращает distance, `candidate_k=` для overfetch и
+  `state_path="knowledge.db"` для персистентности.
+
+```python
+from langchain_qdrant import QdrantVectorStore  # или langchain_chroma / langchain_postgres
+from fast_assistant import HashEmbedder, KnowledgeBase, LangChainVectorStoreIndex
+
+store = QdrantVectorStore.from_existing_collection(
+    embedding=HashEmbedder(), collection_name="handbook", url="http://localhost:6333"
+)
+kb = KnowledgeBase(
+    LangChainVectorStoreIndex(store, state_path="knowledge-state.db"),
+    embedder=HashEmbedder(),
+)
+```
+
 - Dense-score — cosine similarity; `keyword_search` — BM25 (латиница +
   кириллица). `filters` сравнивают metadata чанка; `source_id` ограничивает
-  одним source. Оба индекса поддерживают `with`/`close()`.
+  одним source. Все индексы поддерживают `with`/`close()`.
+- **Signature guard:** индекс хранит в metadata подписи `embedder` и `chunker`.
+  Создание `KnowledgeBase` с другим embedder поднимает `ConfigError`, а
+  ингестия с другим chunker — тоже, не давая тихо смешать несовместимые
+  векторы/чанки. Передайте `reset=True`, чтобы очистить индекс и metadata перед
+  reindex с новой конфигурацией. Query-only создание с другим chunker по
+  умолчанию разрешено.
+- **Персистентный кэш эмбеддингов:** `SqliteEmbeddingCache(path)` реализует
+  `EmbeddingCache` для `CachingEmbedder` и переиспользует векторы
+  `(signature, text)` между процессами (`get`/`set`/`delete`/`clear`/`count`/
+  `close`).
 
 ## Retrieval
 
@@ -200,7 +249,9 @@ kb.ingest_connector(s3, source_id="handbook-s3")
   `documentId`, иначе `source_uri`);
 - `mmr=MMR(lambda_=0.5)` — maximal marginal relevance по кандидатам;
 - `rerank=callable(query, hits) -> hits` — последний шаг (sync; исключения
-  пробрасываются);
+  пробрасываются); `LangChainReranker(obj, top_k=...)` адаптирует любой
+  LangChain document compressor/reranker с `compress_documents(documents, query)`
+  (сохраняя `relevance_score`);
 - результат `SearchHit`: `text`, `source_uri`, `metadata`, `score`, `chunk_id`,
   `title`, `heading`, `score_kind`, ranks.
 
@@ -251,23 +302,87 @@ Quick-фильтры dashboard (`retriever`, `embedding`, `index`), дерево
 `document_key` берёт `metadata.document_id`/`documentId` иначе `source_uri`;
 `chunk_key` — стабильный id чанка.
 
+`evaluate_rag(kb, cases, answer, k=5, judge=..., search_kwargs=...)` запускает
+retrieval + генерацию ответа end-to-end и возвращает стандартный `EvalReport`
+(гейтится/диффится/рендерится в HTML как обычный eval):
+
+- `RagCase(query, expected="", relevant=(), name="", metadata={})`;
+- `answer(query, hits)` возвращает строку, mapping или `RagAnswer(answer,
+  contexts, sources, hits)`; contexts/sources заполняются из hits, если пусты;
+- детерминированные метрики `retrieval_hit_rate`/`recall`/`precision`/`mrr`/
+  `ndcg`, если заданы `relevant` документы (порог настраивается);
+- при `judge=<LangChain model или callable>` добавляются LLM-judge метрики
+  `faithfulness` (ответ подтверждается контекстами) и `answer_relevance` через
+  общий `llm_judge` (поддерживает `judge_cache=`/`judge_budget=`);
+- `evaluate_rag_async` поддерживает async-ответ и async-модель судьи.
+
+```python
+from fast_assistant import RagCase, evaluate_rag
+
+report = evaluate_rag(
+    kb,
+    [RagCase("refund window", relevant=("docs/refund.md",), expected="30 days")],
+    answer=lambda q, hits: "Refunds within 30 days.",
+    k=4,
+    judge=chat_model,          # например ChatOpenAI(...) из LangChain
+    search_kwargs={"hybrid": True},
+)
+assert report.passed == report.total
+```
+
+## Web dashboard и RAG-ассистент
+
+`fast_assistant.web.create_knowledge_router(kb, connectors=..., sync=...)`
+подключает FastAPI-роутер и страницу `/knowledge` в том же reactifact-стиле,
+что `/traces` и `/sessions` (с опциональным HTTP Basic auth):
+
+- `GET /api/knowledge/status` — источники, счётчики документов/чанков/listing,
+  последний отчёт/время ингестии, metadata embedder/chunker/индекса;
+- `GET /api/knowledge/search?q=&top_k=&source_id=&hybrid=` — hits, score,
+  metadata и отформатированный `format_context`;
+- `POST /api/knowledge/sync` с `{"source_id": "..."}` или `{}` запускает
+  настроенные `connectors={source: Connector}` / `sync={source: callable}`
+  обработчики (sync или async, возвращают `IngestReport`/mapping);
+- `DELETE /api/knowledge/sources/{source_id}` — удалить source и его чанки;
+- `GET /knowledge` — плитки статистики, таблица источников с sync/delete и
+  retrieval playground.
+
+`create_dashboard_app(store, knowledge=kb, ...)` включает этот роутер и
+страницу в standalone trace dashboard; без `knowledge` `/knowledge`
+редиректит на `/traces`.
+
+В `examples/knowledge_rag` есть полноценный RAG-чат: `ScriptedRagModel`
+(офлайн tool-calling модель LangChain) или любая LangChain chat model →
+`create_agent` с `kb.as_tool()` → `TypedGraph` → `ChatAssistant` + FastAPI SSE
+чат с цитатами, `/knowledge` и `/traces`:
+
+```bash
+uv run python -m examples.knowledge_rag --web     # http://127.0.0.1:8000
+uv run python -m examples.knowledge_rag.assistant  # вывод CLI-демо
+```
+
+`ChatAssistant` теперь подключает LangChain callbacks трейсера к запуску
+графа, поэтому `llm`/`tool`/retriever спаны моделей и инструментов
+автоматически вложены в трассы чата.
+
 ## Соответствие reactifact.knowledge
 
 | reactifact | fast_assistant.knowledge |
 | --- | --- |
 | `Document`, `Section`, `Chunk`, `SearchHit` | те же сущности, sync Pydantic-модели |
-| `Connector` / extractors (`Filesystem`, S3, Confluence, GitLab, HTTP, memory) | протоколы `Connector`/`ListingConnector` + `FilesystemConnector`, `GitLabConnector`, `ConfluenceConnector`, `S3Connector`, `HttpConnector`, `InMemoryConnector`, `GcsConnector`, `AzureBlobConnector`; sync `ingest_connector` / async `aingest_connector`; `extract_document`/`html_to_document` и свой `extractor=` |
+| `Connector` / extractors (`Filesystem`, S3, Confluence, GitLab, HTTP, memory) | протоколы `Connector`/`ListingConnector` + `FilesystemConnector`, `GitLabConnector`, `ConfluenceConnector`, `S3Connector`, `HttpConnector`, `InMemoryConnector`, `GcsConnector`, `AzureBlobConnector`; sync `ingest_connector` / async `aingest_connector`; `extract_document`/`html_to_document` (Markdown/text/CSV/XML/HTML/JSON/PDF/DOCX/XLSX/PPTX) и свой `extractor=`; `RetryPolicy` |
 | `SectionsChunker` / `AutoChunker` / `SizeChunker` | те же имена, sync `chunk()` |
 | `ProviderEmbedder` / provider-пакеты | LangChain `Embeddings` напрямую / `init_embedder` / `LangChainEmbedder` + `HashEmbedder`, `CachingEmbedder` |
-| `SqliteIndex` / `MemoryIndex` | те же имена/контракт, sync + cosine/BM25/hybrid |
+| `SqliteIndex` / `MemoryIndex` / vector stores | те же имена/контракт, sync + cosine/BM25/hybrid; `LangChainVectorStoreIndex` для Qdrant/Chroma/PGVector/InMemory; `SqliteEmbeddingCache` |
 | `KnowledgePipeline.run` | `KnowledgeBase.ingest` / `ingest_connector` (+ `add_*`); reconcile, content hashes и listing fingerprints в индексе |
 | `pipeline.query` / `query` / `query_by_vector` | `KnowledgeBase.search` / `query`, `format_context` |
 | rerank / MMR / `reciprocal_rank_fusion` | `MMR`, `mmr_select`, `max_per_document`, `reciprocal_rank_fusion`, `rerank=` |
-| `evaluate_pipeline` / метрики | `evaluate_kb`, `evaluate_retrieval`, `retrieval_metrics` |
-| job ledger / status web page / async offload | пока не включены; операции видны в traces |
+| `evaluate_pipeline` / метрики | `evaluate_kb`, `evaluate_retrieval`, `retrieval_metrics`, `evaluate_rag`/`evaluate_rag_async` с LLM-judge faithfulness/relevance |
+| job ledger / status web page / async offload | `create_knowledge_router` + страница `/knowledge` (status/search/sync/delete); job ledger и фонового планировщика пока нет |
 
-Ограничения первого среза: sync-first (async-обёртки через потоки), есть
-извлечение Markdown/text/HTML/JSON и ингестия через коннекторы, но пока нет
-PDF/DOCX/XLSX/PPTX-парсеров (передайте свой `extractor=`), нет job ledger и
-`/knowledge` web-страницы. Кастомные коннекторы и LangChain-провайдеры
-подключаются без изменения core-зависимостей.
+Ограничения: основной API ингестии/поиска sync-first (async-обёртки через
+потоки); для PDF/Office-извлечения нужны опциональные extras или свой
+`extractor=`; фонового планировщика синхронизации/job ledger пока нет (sync
+запускается вручную/через API/CLI и трассируется). Кастомные коннекторы,
+LangChain-провайдеры и LangChain vector stores подключаются без изменения
+core-зависимостей.

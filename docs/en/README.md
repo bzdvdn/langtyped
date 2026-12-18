@@ -20,7 +20,7 @@ Studio/Server compatibility stay native.
 | [Quickstart](quickstart.md) | Install, first `typed_node` graph, `TypedGraph`, provenance, outbox, tracing, evals and FastAPI chat |
 | [Guide](guide.md) | Complete reference for `typed_node`, `TypedGraph`, DI, channels, provenance, hashing, replay, outbox and `ChatAssistant`/web routers |
 | [Operations](operations.md) | Tracing, FastAPI dashboard, OTLP, evals/gates, CLI, security and trust boundaries |
-| [Knowledge / RAG](knowledge.md) | `KnowledgeBase`, documents/chunkers, GitLab/S3/Confluence/filesystem/HTTP connectors + incremental sync, LangChain embeddings providers, SQLite/hybrid index, MMR/rerank, retrieval eval, tracing |
+| [Knowledge / RAG](knowledge.md) | `KnowledgeBase`, documents/chunkers, GitLab/S3/Confluence/filesystem/HTTP connectors + retry/sync, PDF/Office extractors, LangChain embeddings + cache, SQLite/in-memory + LangChain vector store indexes, MMR/rerank, retrieval + RAG evals, `/knowledge` UI, assistant example, tracing |
 | [Migration](migration.md) | Incremental migration from plain `StateGraph` nodes to `typed_node` |
 | [Design](design.md) | Architecture, module boundaries, guarantees and limits |
 
@@ -74,8 +74,11 @@ dependencies. The optional `web` extra adds FastAPI/uvicorn for
 `ChatAssistant` routers and the trace dashboard; `langchain` adds LangChain 1.x
 providers (`langchain-openai` included) for the `create_agent` and knowledge/
 RAG examples; `knowledge` adds `httpx` for the HTTP/GitLab/Confluence
-connectors, while `knowledge-s3`/`knowledge-gcs`/`knowledge-azure` add their
-cloud SDKs.
+connectors, `knowledge-pdf` adds `pypdf`, `knowledge-office` adds
+python-docx/openpyxl/python-pptx, and `knowledge-s3`/`knowledge-gcs`/
+`knowledge-azure` add their cloud SDKs. LangChain vector-store providers
+(e.g. `langchain-qdrant`, `langchain-chroma`, `langchain-postgres`) are
+installed separately and plug into `LangChainVectorStoreIndex`.
 
 See the root [README](../../README.md) for install commands and the project
 checklist.

@@ -8,7 +8,7 @@
 `fast_assistant` does not replace LangGraph. It wraps handlers into normal LangGraph nodes while keeping your state schema, reducers, checkpointer, `Command`/`Send`, `interrupt`, streaming and Studio/Server compatibility unchanged.
 
 **Documentation:** [English](docs/en/README.md) · [Русский](docs/ru/README.md)  
-**Version:** `0.1.0` · **Python:** 3.11–3.13 · **Core deps:** `langgraph`, `pydantic` (tracing/evals core and OTLP are stdlib; optional extras: `web`, `langchain`, `knowledge`/`knowledge-s3`/`knowledge-gcs`/`knowledge-azure`)
+**Version:** `0.1.0` · **Python:** 3.11–3.13 · **Core deps:** `langgraph`, `pydantic` (tracing/evals core and OTLP are stdlib; optional extras: `web`, `langchain`, `knowledge`/`knowledge-pdf`/`knowledge-office`/`knowledge-s3`/`knowledge-gcs`/`knowledge-azure`)
 
 ## Install
 
@@ -104,7 +104,7 @@ compiled = tg.compile(checkpointer=my_checkpointer)   # normal CompiledStateGrap
 | **Outbox** | Atomic side-effect intents in state, deterministic dedupe, kind-routed dispatchers, fail-loud drain, explicit retry, at-least-once contract |
 | **Tracing** | SQLite `TraceStore`, production FastAPI trace dashboard (pagination/stats/export/tags/sessions/live, reactifact-style UI, configurable `TraceColumn` fields), LangChain callback spans, embeddings/vector-store wrappers, redaction, pricing, OTLP export |
 | **Chat & FastAPI web** | `ChatAssistant` (SSE events, sessions, HITL resume, traces) + pluggable `create_chat_router` / `create_trace_router` (optional `web` extra) |
-| **Knowledge & RAG** | `KnowledgeBase` ingestion/chunking/sync, connectors (GitLab, S3, Confluence, filesystem, HTTP, memory, GCS/Azure), LangChain embedding providers, SQLite/in-memory cosine+BM25 indexes, hybrid RRF, MMR/rerank, `format_context`, `@typed_tool` retrieval, retrieval evals, nested traces |
+| **Knowledge & RAG** | `KnowledgeBase` ingestion/chunking/sync, connectors (GitLab, S3, Confluence, filesystem, HTTP, memory, GCS/Azure) with retry/backoff, PDF/Office extractors, LangChain embedding providers + `SqliteEmbeddingCache`, SQLite/in-memory + `LangChainVectorStoreIndex` (Qdrant/Chroma/PGVector), hybrid RRF, MMR/`LangChainReranker`, `format_context`, `@typed_tool`, retrieval + LLM-judge RAG evals, `/knowledge` dashboard page/router, RAG chat assistant example, nested traces |
 | **Evals & gates** | Deterministic metrics, LLM judge with cache/budget, sync/async runners, JSON/HTML reports, baseline regression gates, config CLI |
 
 ## Documentation
@@ -127,6 +127,7 @@ uv run ruff check src tests examples benchmarks
 uv run ruff format --check src tests examples benchmarks
 uv run mypy
 uv run pytest -q
+uv run pytest -q --cov=fast_assistant --cov-report=term-missing
 uv run python examples/refund.py
 uv run python -m examples.migration_demo.run_demo
 uv run python -m examples.knowledge_rag
@@ -137,8 +138,8 @@ uv run python -m examples.knowledge_rag
 | Example | What it shows |
 | --- | --- |
 | [`examples/support_chat`](examples/support_chat/README.md) | FastAPI web chat, typed refund workflow, HITL manager approval, provenance, trace dashboard |
-| [`examples/devops`](examples/devops/README.md) | Product-shaped ops assistant: specialist routing, clarify/approval HITL, guardrails, roles, outbox memory, custom frontend, optional DeepSeek/OpenRouter LLM from `.env` |
-| [`examples/knowledge_rag`](examples/knowledge_rag/README.md) | RAG block: markdown ingest / connector sync → chunks → LangChain-provider embeddings → hybrid index → context → tool + retrieval evals + traces |
+| [`examples/devops`](examples/devops/README.md) | Product-shaped ops assistant: specialist routing, clarify/approval HITL, guardrails, roles, outbox memory, custom frontend, optional DeepSeek/OpenRouter via LangChain `ChatOpenAI` from `.env` |
+| [`examples/knowledge_rag`](examples/knowledge_rag/README.md) | RAG block + assistant: markdown/connector sync → chunks → LangChain embeddings → hybrid index → context/tool → retrieval + RAG evals + traces; FastAPI SSE chat with citations and `/knowledge` UI |
 | [`examples/langchain_agent`](examples/langchain_agent/README.md) | LangChain `create_agent` wrapped in `typed_node`/`TypedGraph` with nested traces + record/replay |
 | [`examples/migration_demo`](examples/migration_demo/README.md) | State-dict LangGraph migration parity + tracing + eval gates |
 | [`examples/refund.py`](examples/refund.py) | Fan-in typed nodes, DI and provenance Mermaid report |
@@ -151,6 +152,7 @@ uv sync --all-extras
 uv run python -m examples.support_chat   # http://127.0.0.1:8000
 uv run python -m examples.devops         # http://127.0.0.1:8000
 uv run python -m examples.langchain_agent
+uv run python -m examples.knowledge_rag --web    # RAG chat console
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and [CHANGELOG.md](CHANGELOG.md).

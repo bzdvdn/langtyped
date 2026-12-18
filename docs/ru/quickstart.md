@@ -5,7 +5,7 @@
 - Python 3.11–3.13
 - Основные зависимости: `langgraph>=1.0,<2`, `pydantic>=2.10`
 - Для tracing/evals/OTLP в core третьи зависимости не нужны (стандартная библиотека)
-- Опциональные extras: `web` (`fastapi`, `uvicorn`) для FastAPI-чата/dashboard; `langchain` (провайдеры `langchain` + `langchain-openai`) для `create_agent` и knowledge/RAG-эмбеддингов; `knowledge` (`httpx`) для GitLab/Confluence/HTTP-коннекторов; `knowledge-s3`/`knowledge-gcs`/`knowledge-azure` для облачных хранилищ
+- Опциональные extras: `web` (`fastapi`, `uvicorn`) для FastAPI-чата/dashboard; `langchain` (провайдеры `langchain` + `langchain-openai`) для `create_agent` и knowledge/RAG-эмбеддингов; `knowledge` (`httpx`) для GitLab/Confluence/HTTP-коннекторов; `knowledge-pdf`/`knowledge-office` для извлечения PDF/DOCX/XLSX/PPTX, `knowledge-s3`/`knowledge-gcs`/`knowledge-azure` для облачных хранилищ
 
 ```bash
 pip install fast_assistant

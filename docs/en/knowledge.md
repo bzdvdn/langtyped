@@ -12,7 +12,10 @@ The block is importable with only core dependencies (`HashEmbedder` works
 offline), while real embedding providers are **LangChain providers** —
 `fast_assistant` does not reimplement provider HTTP clients. Source connectors
 for files, HTTP, GitLab, Confluence, S3, GCS and Azure Blob are included with
-optional extras (see [Connectors](#connectors-and-incremental-sync)).
+optional extras (see [Connectors](#connectors-and-incremental-sync)); PDF and
+Office extractors, a persistent SQLite embedding cache, a LangChain
+`VectorStore` adapter, rerankers and end-to-end RAG evaluation complete the
+pipeline.
 
 ## Quick start
 
@@ -75,7 +78,11 @@ deterministic offline stand-in for tests and demos only.
   - `incremental=True` skips unchanged documents using document fingerprints
     stored with the source's points;
   - `replace=True` reconciles the source to the provided snapshot;
-    `replace=False` keeps other documents in the source.
+    `replace=False` keeps other documents in the source;
+  - `IngestReport.deleted` is the number of removed chunks and
+    `IngestReport.deleted_documents` is the number of removed document URIs;
+  - `KnowledgeBase.sources()` lists per-source document/chunk counts, listing
+    fingerprint counts and the last ingest report/timestamp.
 - Convenience helpers: `add_text`, `add_markdown`, `add_file` (`.md`,
   `.markdown`, `.txt`), `add_directory(pattern="**/*")`, `add_documents`,
   `delete_source`, `count`. Custom connectors simply build `Document`s.
@@ -104,6 +111,12 @@ Built-in connectors:
 
 All HTTP-based connectors accept `client=`/`transport=` (`httpx`) for tests and
 keep their auth tokens in headers from arguments (never in traces or metadata).
+`retry=RetryPolicy(attempts=3, base_delay=0.25, max_delay=8.0, ...)` is enabled
+by default for transient `408/425/429/5xx`/network failures with exponential
+backoff and `Retry-After` support; pass `retry=None` to disable it or tune
+`statuses`/`multiplier`/`jitter`. S3/GCS/Azure connectors accept the same
+`retry=` policy for provider calls. `ConfluenceConnector(page_ids=...)` accepts
+bare ids, `pageId=...` URLs and `/spaces/.../pages/<id>/...` URLs.
 
 `KnowledgeBase.ingest_connector(connector, ...)` (sync wrapper) and
 `await kb.aingest_connector(connector, ...)`:
@@ -120,7 +133,10 @@ keep their auth tokens in headers from arguments (never in traces or metadata).
 - `extractor=callable(raw) -> Document` overrides the built-in
   `extract_document(raw)`: Markdown → `Document.from_markdown`, text/CSV/XML →
   `Document.from_text`, HTML → heading-aware `html_to_document` (stdlib parser),
-  JSON → pretty-printed text. Unsupported types raise `SourceError`.
+  JSON → pretty-printed text, PDF → page sections (`fast_assistant[knowledge-pdf]`,
+  pypdf), DOCX → heading sections + tables, XLSX → one section per worksheet,
+  PPTX → one section per slide (`fast_assistant[knowledge-office]`,
+  python-docx/openpyxl/python-pptx). Unsupported types raise `SourceError`.
 - `metadata=` adds metadata to extracted documents; `close=True` awaits
   `connector.aclose()` afterwards.
 - Emits `knowledge.connector` with nested `knowledge.connector.list` /
@@ -178,14 +194,47 @@ listing protocol); existing wrappers can also just build `Document`s and call
 
 `Indexer` protocol (sync): `upsert`, `upsert_batch`, `reconcile`, `search`,
 `keyword_search`, `document_hashes`, `delete_source`, `count`, `close`.
+Built-in indexes also expose `metadata`/`set_metadata`, listing fingerprints,
+`source_ids`/`source_counts`, `point_ids`/`point_records` and `reset`.
 
 - `MemoryIndex(dimensions=None)` — in-process, for tests/demos.
 - `SqliteIndex(path="knowledge.db", dimensions=None)` — persistent,
   zero-infrastructure SQLite: deterministic point ids, per-source
-  reconciliation, dimension checks and optional WAL on file paths.
+  reconciliation, dimension checks, metadata/listing state and WAL on file paths.
+- `LangChainVectorStoreIndex(vectorstore, state_path=...)` — adapter for any
+  LangChain `VectorStore` (Qdrant, Chroma, PGVector, InMemory, ... via their
+  LangChain provider packages). Vectors/search go to the provider; a sidecar
+  SQLite state keeps document hashes, listing fingerprints, source metadata and
+  a local BM25 keyword index for hybrid retrieval, so filters work uniformly
+  without provider-specific filter translation. Use `score_transform=` when a
+  provider returns distances, `candidate_k=` to tune local overfetch, and pass
+  `state_path="knowledge.db"` for persistence.
+
+```python
+from langchain_qdrant import QdrantVectorStore  # or langchain_chroma / langchain_postgres
+from fast_assistant import HashEmbedder, KnowledgeBase, LangChainVectorStoreIndex
+
+store = QdrantVectorStore.from_existing_collection(
+    embedding=HashEmbedder(), collection_name="handbook", url="http://localhost:6333"
+)
+kb = KnowledgeBase(
+    LangChainVectorStoreIndex(store, state_path="knowledge-state.db"),
+    embedder=HashEmbedder(),
+)
+```
+
 - Dense scores are cosine similarity; `keyword_search` is BM25 (Latin +
   Cyrillic tokenization). `filters` match chunk metadata keys/values;
-  `source_id` scopes to one ingested source. Both indexes support `with`/`close()`.
+  `source_id` scopes to one ingested source. All indexes support `with`/`close()`.
+- **Signature guard:** the index stores `embedder` and `chunker` signatures in
+  metadata. Constructing a `KnowledgeBase` with a different embedder raises
+  `ConfigError`, and ingesting with a different chunker raises too, preventing
+  silent mixing of incompatible vectors/chunks. Pass `reset=True` to clear the
+  index and metadata before reindexing with a new configuration. Query-only
+  construction with a different default chunker is allowed.
+- **Persistent embedding cache:** `SqliteEmbeddingCache(path)` implements
+  `EmbeddingCache` for `CachingEmbedder`, reusing `(signature, text)` vectors
+  across processes (`get`/`set`/`delete`/`clear`/`count`/`close`).
 
 ## Retrieval
 
@@ -199,7 +248,9 @@ listing protocol); existing wrappers can also just build `Document`s and call
   `documentId`, falling back to `source_uri`);
 - `mmr=MMR(lambda_=0.5)` applies maximal marginal relevance over candidates;
 - `rerank=callable(query, hits) -> hits` runs last (sync callable; exceptions
-  propagate so relevance regressions are visible);
+  propagate so relevance regressions are visible); `LangChainReranker(obj,
+  top_k=...)` adapts any LangChain document compressor/reranker implementing
+  `compress_documents(documents, query)` (preserving `relevance_score`);
 - returns `SearchHit`s with `text`, `source_uri`, `metadata`, `score`,
   `chunk_id`, `title`, `heading`, `score_kind`, optional ranks.
 
@@ -251,23 +302,86 @@ over `KnowledgeBase.search`; `RetrievalReport.render()` prints a compact
 summary. `document_key` uses `metadata.document_id`/`documentId` fallback
 `source_uri`; `chunk_key` uses the stable chunk id.
 
+`evaluate_rag(kb, cases, answer, k=5, judge=..., search_kwargs=...)` runs
+retrieval + answer generation end-to-end and returns a standard `EvalReport`
+(gateable/diffable/HTML-renderable):
+
+- `RagCase(query, expected="", relevant=(), name="", metadata={})`;
+- `answer(query, hits)` may return a string, mapping or `RagAnswer(answer,
+  contexts, sources, hits)`; contexts/sources are filled from hits if omitted;
+- deterministic `retrieval_hit_rate`/`recall`/`precision`/`mrr`/`ndcg` metrics
+  when `relevant` documents are given (threshold configurable);
+- with `judge=<LangChain model or callable>`, adds LLM-judge `faithfulness`
+  (answer supported by contexts) and `answer_relevance` metrics via the shared
+  `llm_judge` (supports `judge_cache=`/`judge_budget=`);
+- `evaluate_rag_async` supports async answer callbacks and async judge models.
+
+```python
+from fast_assistant import RagCase, evaluate_rag
+
+report = evaluate_rag(
+    kb,
+    [RagCase("refund window", relevant=("docs/refund.md",), expected="30 days")],
+    answer=lambda q, hits: "Refunds within 30 days.",
+    k=4,
+    judge=chat_model,          # e.g. ChatOpenAI(...) from LangChain
+    search_kwargs={"hybrid": True},
+)
+assert report.passed == report.total
+```
+
+## Web dashboard and RAG assistant
+
+`fast_assistant.web.create_knowledge_router(kb, connectors=..., sync=...)`
+mounts a FastAPI router and a `/knowledge` page in the same reactifact-style
+UI as `/traces` and `/sessions` (with optional HTTP Basic auth):
+
+- `GET /api/knowledge/status` — sources, document/chunk/listing counts, last
+  ingest report/timestamp, embedder/chunker/index metadata;
+- `GET /api/knowledge/search?q=&top_k=&source_id=&hybrid=` — hits, scores,
+  metadata and formatted `format_context` output;
+- `POST /api/knowledge/sync` with `{"source_id": "..."}` or `{}` to run
+  configured `connectors={source: Connector}` / `sync={source: callable}`
+  handlers (sync or async, returning `IngestReport`/mapping);
+- `DELETE /api/knowledge/sources/{source_id}` — drop a source and its chunks;
+- `GET /knowledge` — stats tiles, sources table with sync/delete actions and a
+  retrieval playground.
+
+`create_dashboard_app(store, knowledge=kb, ...)` includes this router and page
+in the standalone trace dashboard; without `knowledge`, `/knowledge` redirects
+to `/traces`.
+
+`examples/knowledge_rag` includes a full RAG chat assistant:
+`ScriptedRagModel` (offline tool-calling LangChain model) or any LangChain chat
+model -> `create_agent` with `kb.as_tool()` -> `TypedGraph` -> `ChatAssistant`
++ FastAPI SSE chat with citations, `/knowledge`, `/traces`:
+
+```bash
+uv run python -m examples.knowledge_rag --web     # http://127.0.0.1:8000
+uv run python -m examples.knowledge_rag.assistant  # CLI demo output
+```
+
+`ChatAssistant` now attaches its tracer's LangChain callbacks to graph runs, so
+`llm`/`tool`/retriever spans from models and tools appear nested under chat
+traces automatically.
+
 ## Mapping from reactifact.knowledge
 
 | reactifact | fast_assistant.knowledge |
 | --- | --- |
 | `Document`, `Section`, `Chunk`, `SearchHit` | same concept, sync Pydantic models |
-| `Connector` / extractors (`Filesystem`, S3, Confluence, GitLab, HTTP, memory) | `Connector`/`ListingConnector` protocols + `FilesystemConnector`, `GitLabConnector`, `ConfluenceConnector`, `S3Connector`, `HttpConnector`, `InMemoryConnector`, `GcsConnector`, `AzureBlobConnector`; sync `ingest_connector` / async `aingest_connector`; `extract_document`/`html_to_document` and custom `extractor=` |
+| `Connector` / extractors (`Filesystem`, S3, Confluence, GitLab, HTTP, memory) | `Connector`/`ListingConnector` protocols + `FilesystemConnector`, `GitLabConnector`, `ConfluenceConnector`, `S3Connector`, `HttpConnector`, `InMemoryConnector`, `GcsConnector`, `AzureBlobConnector`; sync `ingest_connector` / async `aingest_connector`; `extract_document`/`html_to_document` (Markdown/text/CSV/XML/HTML/JSON/PDF/DOCX/XLSX/PPTX) and custom `extractor=`; `RetryPolicy` |
 | `SectionsChunker` / `AutoChunker` / `SizeChunker` | same names, sync `chunk()` |
 | `ProviderEmbedder` / provider packages | LangChain `Embeddings` provider directly / `init_embedder` / `LangChainEmbedder` + `HashEmbedder`, `CachingEmbedder` |
-| `SqliteIndex` / `MemoryIndex` | same names/contract, sync methods + cosine/BM25/hybrid |
+| `SqliteIndex` / `MemoryIndex` / vector stores | same names/contract, sync methods + cosine/BM25/hybrid; `LangChainVectorStoreIndex` for Qdrant/Chroma/PGVector/InMemory; `SqliteEmbeddingCache` |
 | `KnowledgePipeline.run` | `KnowledgeBase.ingest` / `ingest_connector` (+ `add_*` helpers); reconciliation, content hashes and listing fingerprints in index state |
 | `pipeline.query` / `query` / `query_by_vector` | `KnowledgeBase.search` / `query`, `format_context` |
 | rerank / MMR / `reciprocal_rank_fusion` | `MMR`, `mmr_select`, `max_per_document`, `reciprocal_rank_fusion`, `rerank=` |
-| `evaluate_pipeline` / retrieval metrics | `evaluate_kb`, `evaluate_retrieval`, `retrieval_metrics` |
-| job ledger / status web page / async offload | not included yet; operations are traced |
+| `evaluate_pipeline` / retrieval metrics | `evaluate_kb`, `evaluate_retrieval`, `retrieval_metrics`, `evaluate_rag`/`evaluate_rag_async` with LLM-judge faithfulness/relevance |
+| job ledger / status web page / async offload | `create_knowledge_router` + `/knowledge` page (status/search/sync/delete); no job ledger or background scheduler yet |
 
-Limitations: this first cut is sync-first (async wrappers run in threads),
-supports Markdown/text/HTML/JSON extraction and connector ingestion but not
-PDF/DOCX/XLSX/PPTX parsers yet (pass a custom `extractor=` for those), and has
-no job ledger or `/knowledge` web status page. Custom connectors and LangChain
-provider packages plug in without core dependency changes.
+Limitations: the core ingestion/search API is sync-first (async wrappers run
+in threads); PDF/Office extraction needs optional extras or a custom
+`extractor=`; there is no background sync scheduler/job ledger yet (sync is
+manual/API/CLI-driven and traced). Custom connectors, LangChain provider
+packages and LangChain vector stores plug in without core dependency changes.

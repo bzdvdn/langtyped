@@ -39,7 +39,7 @@ jobs:
       - name: Types
         run: uv run mypy
       - name: Tests
-        run: uv run pytest -q
+        run: uv run pytest -q --cov=fast_assistant --cov-report=term-missing --cov-fail-under=85
       - name: Build wheel and smoke install
         if: matrix.python-version == '3.12'
         run: |
@@ -49,6 +49,29 @@ jobs:
           .smoke-venv/bin/python -c "import fast_assistant; print(fast_assistant.__version__)"
           .smoke-venv/bin/fast_assistant-eval --help >/dev/null
           .smoke-venv/bin/fast_assistant-dashboard --help >/dev/null
+          .smoke-venv/bin/python - <<'PY'
+          import importlib.util
+          from fast_assistant import (
+              ConfluenceConnector, GitLabConnector, HashEmbedder, InMemoryConnector,
+              KnowledgeBase, MemoryIndex, S3Connector,
+          )
+          assert importlib.util.find_spec("boto3") is None
+          kb = KnowledgeBase(MemoryIndex(), HashEmbedder(32))
+          connector = InMemoryConnector({"a.md": "# A\n\ncore smoke body"}, source_id="smoke")
+          assert kb.ingest_connector(connector).changed == 1
+          assert kb.search("core smoke body", top_k=1, source_id="smoke")
+          print("core wheel knowledge/connectors smoke ok")
+          PY
+          uv venv .smoke-full --python ${{ matrix.python-version }}
+          uv pip install --python .smoke-full/bin/python "$(ls dist/*.whl)[web,langchain,knowledge]"
+          .smoke-full/bin/python - <<'PY'
+          from fast_assistant import (
+              LangChainReranker, LangChainVectorStoreIndex, SqliteEmbeddingCache,
+          )
+          from fast_assistant.web import create_knowledge_router
+          from langchain_openai import ChatOpenAI, OpenAIEmbeddings
+          print("full extras smoke ok")
+          PY
       - name: Example refund demo
         if: matrix.python-version == '3.12'
         run: uv run python examples/refund.py
@@ -60,3 +83,21 @@ jobs:
       - name: Migration demo parity + eval gate
         if: matrix.python-version == '3.12'
         run: uv run python -m examples.migration_demo.run_demo --db ci_traces.db --report ci_report.json
+      - name: Example app smoke checks
+        if: matrix.python-version == '3.12'
+        run: |
+          uv run python -m examples.knowledge_rag
+          uv run python -m examples.knowledge_rag.assistant >/dev/null
+          uv run python -m examples.langchain_agent >/dev/null
+          uv run python -m examples.devops.demo --db :memory: >/dev/null
+          uv run python - <<'PY'
+          from examples.support_chat.web import create_app
+          from examples.knowledge_rag.web import create_app as create_rag_app
+          from fastapi.testclient import TestClient
+          with TestClient(create_app(trace_store=":memory:")) as client:
+              assert client.get("/").status_code == 200
+          with TestClient(create_rag_app(trace_store=":memory:")) as client:
+              assert client.get("/").status_code == 200
+              assert client.get("/knowledge").status_code == 200
+          print("example web apps smoke ok")
+          PY
