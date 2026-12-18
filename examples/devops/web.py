@@ -9,14 +9,13 @@ from typing import Any
 
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
-from langgraph.checkpoint.memory import InMemorySaver
 
 from fast_assistant.chat import ChatAssistant, ChatTurn
 from fast_assistant.web import create_chat_router, create_trace_router
 from fast_assistant.web.common import install_security_headers
 
 from .columns import DEVOPS_TRACE_COLUMNS
-from .graph import OpsState, build_ops_typed_graph
+from .graph import build_ops_typed_graph
 from .llm import LLMClient, resolve_llm_config
 from .models import OpsContext, UserMsg
 from .services import USERS, MemoryStore
@@ -36,16 +35,13 @@ def build_components(
         config = None if offline else resolve_llm_config(env_file=env_file)
         llm = LLMClient(config)
     typed_graph = build_ops_typed_graph(memory, llm)
-    compiled = typed_graph.compile(checkpointer=InMemorySaver())
 
     def build_context(turn: ChatTurn) -> OpsContext:
         user = str((turn.request or {}).get("user", "admin1"))
         return OpsContext(user=USERS[user])
 
-    assistant = ChatAssistant(
-        compiled,
-        typed_graph=typed_graph,
-        state_schema=OpsState,
+    assistant = ChatAssistant.from_typed_graph(
+        typed_graph,
         input_builder=lambda turn: {
             "message": UserMsg(
                 text=turn.message,

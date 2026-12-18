@@ -398,16 +398,31 @@ startup/timers and retry/backoff policy in your application.
 ## 9. ChatAssistant and FastAPI web routers
 
 `fast_assistant.chat.ChatAssistant` is a full transport-independent assistant for
-any compiled graph with a checkpointer:
+any compiled graph with a checkpointer. For `TypedGraph` the classmethod
+`ChatAssistant.from_typed_graph(...)` removes compilation/state wiring boilerplate:
 
 ```python
-from langgraph.checkpoint.memory import InMemorySaver
 from fast_assistant.chat import ChatAssistant
 
+assistant = ChatAssistant.from_typed_graph(
+    tg,
+    # checkpointer=InMemorySaver(),  # defaults to ephemeral InMemorySaver for local demos
+    input_builder=lambda turn: {"question": Question(text=turn.message)},
+    # or: input_model=Question, input_field="question",
+    # context_builder=lambda turn: RequestContext(user=(turn.request or {}).get("user")),
+    trace_store="fast_assistant_traces.db",
+    trace_name="support",
+)
+```
+
+It compiles `tg`, wires `typed_graph`/`state_schema` automatically (outbox drain
+and `state_hash` work out of the box), and returns a normal `ChatAssistant`. For
+full control over an already compiled graph:
+
+```python
 assistant = ChatAssistant(
     graph.compile(checkpointer=InMemorySaver()),
     input_builder=lambda turn: {"question": Question(text=turn.message)},
-    # context_builder=lambda turn: RequestContext(user=(turn.request or {}).get("user")),
     typed_graph=tg,               # optional: drains typed outbox after a turn
     state_schema=State,           # optional: adds state_hash to reply events
     trace_store="fast_assistant_traces.db",
@@ -433,8 +448,25 @@ FastAPI routes.
 
 Install the optional `web` extra for FastAPI integration
 (`pip install 'fast_assistant[web]'` -> `fastapi`, `uvicorn`). FastAPI is imported
-lazily; core `fast_assistant` stays usable without it. Choose only the routers you
-need:
+lazily; core `fast_assistant` stays usable without it. For a standard app use
+`create_chat_app` (chat + trace routers + optional `/knowledge` + security
+headers + lifespan):
+
+```python
+from fast_assistant.web import create_chat_app
+
+app = create_chat_app(
+    assistant,
+    title="Northstar Support",
+    static_dir="web",             # optional app-owned frontend
+    trace_columns=[...],          # optional TraceColumn list
+    knowledge=kb,                 # optional: adds /knowledge + /api/knowledge/*
+    username="admin",             # optional Basic auth for trace/knowledge routers
+    password="secret",
+)
+```
+
+Or compose only the routers you need:
 
 ```python
 from fastapi import FastAPI

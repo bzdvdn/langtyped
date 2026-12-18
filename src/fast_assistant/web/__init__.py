@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .chat import create_chat_router
+from .chat_app import create_chat_app
 from .common import ChatAnswer, ChatMessage, ChatRoutes, sse_frame
 from .knowledge import create_knowledge_router
 from .trace import create_dashboard_app, create_trace_router, serve_dashboard
@@ -11,6 +12,7 @@ __all__ = [
     "ChatAnswer",
     "ChatMessage",
     "ChatRoutes",
+    "create_chat_app",
     "create_chat_router",
     "create_dashboard_app",
     "create_knowledge_router",

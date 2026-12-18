@@ -186,7 +186,7 @@ GitLab/S3/Confluence/filesystem/HTTP connectors sync incrementally through
 | **Reproducibility** | Canonical domain-separated hashing, LangChain model/tool record-replay, `@typed_tool` decorator, `ReplayMiss`, `verify_run`, read-only checkpoint reconstruction |
 | **Outbox** | Atomic side-effect intents in state, deterministic dedupe, kind-routed dispatchers, fail-loud drain, explicit retry, at-least-once contract |
 | **Tracing** | SQLite `TraceStore`, FastAPI trace dashboard (pagination/stats/export/tags/sessions/live, configurable `TraceColumn` columns), LangChain callback spans, embeddings/vector-store wrappers, redaction, pricing, OTLP export |
-| **Chat & FastAPI web** | `ChatAssistant` (SSE events, sessions, HITL resume, traces) + pluggable `create_chat_router`, `create_trace_router`, `create_knowledge_router` (optional `web` extra) |
+| **Chat & FastAPI web** | `ChatAssistant` (SSE events, sessions, HITL resume, traces), `ChatAssistant.from_typed_graph`, `create_chat_app` helper + pluggable `create_chat_router`, `create_trace_router`, `create_knowledge_router` (optional `web` extra) |
 | **Knowledge & RAG** | `KnowledgeBase` ingestion/chunking/sync, connectors (GitLab, S3, Confluence, filesystem, HTTP, memory, GCS/Azure) with retry/backoff, PDF/Office extractors, LangChain embeddings + `SqliteEmbeddingCache`, SQLite/in-memory + `LangChainVectorStoreIndex`, hybrid RRF, MMR/`LangChainReranker`, `format_context`, `@typed_tool`, retrieval + LLM-judge RAG evals, persistent sync job ledger, `/knowledge` dashboard page/router |
 | **Evals & gates** | Deterministic metrics, LLM judge with cache/budget, sync/async runners, JSON/HTML reports, baseline regression gates, config CLI |
 

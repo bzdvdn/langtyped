@@ -47,6 +47,36 @@ class _PendingAnswer:
     extra: dict[str, Any] = field(default_factory=dict)
 
 
+def _infer_input_field(state_schema: Any, input_model: type[Any]) -> str:
+    if state_schema is None:
+        raise ValueError("input_field=... is required when state_schema is unavailable")
+    from ..graph.schema import schema_fields, types_match
+
+    matches = [
+        name
+        for name, field in schema_fields(state_schema).items()
+        if not field.collection and types_match(field.element_type, input_model)
+    ]
+    if not matches:
+        raise ValueError(
+            f"no state field carries input_model {input_model.__name__}; "
+            "pass input_field=..."
+        )
+    if len(matches) > 1:
+        raise ValueError(
+            f"several state fields carry {input_model.__name__} "
+            f"({', '.join(sorted(matches))}); pass input_field=..."
+        )
+    return matches[0]
+
+
+def _ensure_input_field(state_schema: Any, field_name: str) -> None:
+    from ..graph.schema import schema_fields
+
+    if field_name not in schema_fields(state_schema):
+        raise ValueError(f"state schema has no field {field_name!r} for input_model")
+
+
 class ChatAssistant:
     """Session, HITL, trace, audit and outbox orchestration for a graph.
 
@@ -68,6 +98,10 @@ class ChatAssistant:
         trace_store: TraceStore | str = ":memory:",
         trace_name: str = "chat",
     ) -> None:
+        if state_schema is None and typed_graph is not None:
+            derived = getattr(typed_graph, "state_schema", None)
+            if isinstance(derived, type):
+                state_schema = derived
         self.graph = graph
         self.input_builder = input_builder
         self.context_builder = context_builder
@@ -85,6 +119,88 @@ class ChatAssistant:
         self._sessions: dict[str, list[dict[str, Any]]] = {}
         self._pending: dict[str, _PendingAnswer] = {}
         self._closed = False
+
+    @classmethod
+    def from_typed_graph(
+        cls,
+        typed_graph: Any,
+        *,
+        checkpointer: Any | None = None,
+        compile_kwargs: Mapping[str, Any] | None = None,
+        input_builder: Callable[[ChatTurn], Any] | None = None,
+        input_model: type[Any] | None = None,
+        input_field: str | None = None,
+        input_text_field: str = "text",
+        context_builder: Callable[[ChatTurn], Any] | None = None,
+        output_field: str = "reply",
+        trace_store: TraceStore | str = ":memory:",
+        trace_name: str = "chat",
+        state_schema: type[Any] | None = None,
+    ) -> ChatAssistant:
+        """Build a ChatAssistant from a ``TypedGraph`` without manual boilerplate.
+
+        Compiles the graph with ``checkpointer`` (defaults to an ephemeral
+        ``InMemorySaver`` for local demos — pass a persistent saver in
+        production), stores ``typed_graph`` so outbox draining and
+        ``state_hash`` work automatically, and derives ``state_schema``.
+
+        Provide either ``input_builder=`` (full control) or
+        ``input_model=``/``input_field=`` to build the default
+        ``{input_field: input_model(text=turn.message)}`` mapping. With
+        ``input_model=`` and no ``input_field=``, a unique state field of that
+        model type is inferred automatically.
+        """
+        if not callable(getattr(typed_graph, "compile", None)):
+            raise TypeError(
+                "ChatAssistant.from_typed_graph() requires a TypedGraph-like "
+                "object with compile() and state_schema"
+            )
+        resolved_schema = state_schema
+        graph_schema = getattr(typed_graph, "state_schema", None)
+        if resolved_schema is None and isinstance(graph_schema, type):
+            resolved_schema = graph_schema
+        if input_builder is not None and input_model is not None:
+            raise ValueError("pass either input_builder= or input_model=, not both")
+
+        resolved_builder: Callable[[ChatTurn], Any]
+        if input_builder is not None:
+            resolved_builder = input_builder
+        elif input_model is not None:
+            resolved_field = input_field or _infer_input_field(
+                graph_schema, input_model
+            )
+            if resolved_schema is not None and input_field is not None:
+                _ensure_input_field(resolved_schema, resolved_field)
+            model_cls = input_model
+            text_field = input_text_field
+
+            def model_builder(turn: ChatTurn) -> dict[str, Any]:
+                return {resolved_field: model_cls(**{text_field: turn.message})}
+
+            resolved_builder = model_builder
+        else:
+            raise ValueError(
+                "ChatAssistant.from_typed_graph() requires input_builder=... "
+                "or input_model=..."
+            )
+
+        if checkpointer is None:
+            from langgraph.checkpoint.memory import InMemorySaver
+
+            checkpointer = InMemorySaver()
+        options = dict(compile_kwargs or {})
+        options.setdefault("checkpointer", checkpointer)
+        compiled = typed_graph.compile(**options)
+        return cls(
+            compiled,
+            input_builder=resolved_builder,
+            context_builder=context_builder,
+            typed_graph=typed_graph,
+            state_schema=resolved_schema,
+            output_field=output_field,
+            trace_store=trace_store,
+            trace_name=trace_name,
+        )
 
     # ------------------------------------------------------------ lifecycle
     def close(self) -> None:

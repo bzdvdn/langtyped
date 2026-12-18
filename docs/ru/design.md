@@ -113,7 +113,7 @@ src/fast_assistant/
   chat/                assistant.py: ChatAssistant, ChatEvent, ChatTurn, HITL/сессии
   web/                 lazy FastAPI-граница (опциональный ``web`` extra):
                        common.py (ChatRoutes/модели/security headers), chat.py
-                       (create_chat_router), trace.py (create_trace_router,
+                       (create_chat_router), chat_app.py (create_chat_app), trace.py (create_trace_router,
                        create_dashboard_app), knowledge.py (create_knowledge_router),
                        templates/ (traces.html, sessions.html, knowledge.html, traces.css)
   _extras.py           guard опциональных зависимостей с подсказкой установки

@@ -235,11 +235,9 @@ def build_rag_assistant(
         top_k=top_k,
         hybrid=True,
     )
-    typed_graph, compiled, _gateway = build_rag_typed_graph(model=model, tools=[tool])
-    return ChatAssistant(
-        compiled,
-        typed_graph=typed_graph,
-        state_schema=RagState,
+    typed_graph, _compiled, _gateway = build_rag_typed_graph(model=model, tools=[tool])
+    return ChatAssistant.from_typed_graph(
+        typed_graph,
         input_builder=lambda turn: {"question": RagQuestion(text=turn.message)},
         trace_store=trace_store,
         trace_name="rag",
