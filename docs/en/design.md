@@ -1,6 +1,6 @@
 # Design and architecture
 
-Version `0.1.0`. Core dependencies: `langgraph>=1.0,<2` and `pydantic>=2.10`;
+Version `0.1.0` (unreleased). Core dependencies: `langgraph>=1.0,<2` and `pydantic>=2.10`;
 tracing core, evals and OTLP use only the standard library. Optional extras:
 `web` (`fastapi`, `uvicorn`) for `ChatAssistant` routers and the FastAPI trace
 dashboard; `langchain` for the `create_agent` example and embedding providers;
@@ -41,8 +41,9 @@ replacement graph engine.
   `add_conditional_edges`, `compile`. Outbox dispatchers are
   registered by `action.kind` with optional default; `dispatch`,
   `drain_outbox[_sync]`, `retry_failed` delegate to outbox helpers.
-- **Provenance opt-in.** Declaring
-  `__fast_assistant_provenance__: Annotated[list[dict[str, Any]], provenance_reducer]`
+- **Provenance opt-in.** `@assistant_state(provenance_limit=n)` on a
+  `TypedDict` (or manually declaring
+  `__fast_assistant_provenance__: Annotated[list[dict[str, Any]], provenance_reducer]`)
   records deterministic content-addressed artifacts, edges (`derived_from` /
   `Relate("...")`), and `Command` updates. `state_provenance`,
   `provenance_report` (JSON/Markdown) and `verify_provenance` provide query,
@@ -71,8 +72,9 @@ replacement graph engine.
   checkpoints without executing nodes.
 - **Outbox.** `OutboxAction` (`id`, `kind`, `key`, canonical `payload`,
   `status`, `attempts`, `error`) lives in an opt-in
-  `__fast_assistant_outbox__: Annotated[list[OutboxAction], outbox_reducer]`.
-  `id` is content-derived from `(kind, key)`. `Outbox.act/enqueue` collect
+  `__fast_assistant_outbox__: Annotated[list[OutboxAction], outbox_reducer]`
+  channel (added automatically by `@assistant_state(outbox=True)`). `id` is
+  content-derived from `(kind, key)`. `Outbox.act/enqueue` collect
   intents inside `typed_node`; actions commit atomically with the node result
   and are discarded on exception/`interrupt()`. `dispatched` is terminal;
   `failed` is reset only by explicit retry. `drain_outbox[_sync]` dispatches
@@ -91,10 +93,12 @@ src/fast_assistant/
                        JudgeBudgetExceeded, MissingDispatcherError
   hashing.py           canonical JSON, content/domain hashes, transient fields
   injection/           registry, factories, per-run scope, context lookup
-  state/               channels/reducers, provenance graph/report
+  state/               channels/reducers, provenance graph/report,
+                       schema.py: @assistant_state TypedDict decorator
   graph/
     typed_graph.py     TypedGraph composition facade
     typed_node.py      thin public typed_node facade + query re-exports
+    router.py          typed_router / build_typed_router conditional-edge path
     compiler.py        handler contract -> validated NodePlan
     wrapper.py         sync/async LangGraph node runtime wrapper
     signature.py       parameter/return signature analysis
@@ -127,7 +131,7 @@ src/fast_assistant/
     otlp.py            OTLP/HTTP JSON export
     dashboard.py       CLI entry point delegating to the FastAPI dashboard
   knowledge/
-    models.py          Document/DocumentMeta/RawDocument/Section/Chunk/SearchHit/IngestReport
+    models.py          Document/DocumentMeta/RawDocument/Section/Chunk/SearchHit/IngestReport/SyncJob
     chunk.py           SectionsChunker/AutoChunker/SizeChunker
     extract.py         extract_document/html_to_document (markdown/text/html/json/pdf/docx/xlsx/pptx)
     connectors/        Connector/ListingConnector protocols + filesystem/http/memory/
@@ -174,9 +178,12 @@ No module in `state/`, `injection/` or `hashing.py` imports the graph wrappers.
   `create_chat_router` (SSE `/api/chat`, `/api/answer`, history, health) and
   `create_trace_router` (`/api/traces` paginated query/stats, export, review
   tags, sessions, `/api/prune`, SSE `/api/events`, `/traces` + `/sessions` UI,
-  optional HTTP Basic auth, mount-prefix/reverse-proxy aware links). Examples
-  compose FastAPI + `StaticFiles` with their own frontends; the framework owns
-  no frontend. `create_dashboard_app` is the standalone/CLI wrapper.
+  optional HTTP Basic auth, mount-prefix/reverse-proxy aware links) and
+  `create_knowledge_router` (`/api/knowledge/status|search|sync|jobs`,
+  `DELETE /api/knowledge/sources/{id}`, `/knowledge` page). Examples compose
+  FastAPI + `StaticFiles` with their own frontends; the framework owns no
+  frontend. `create_dashboard_app` is the standalone/CLI wrapper and accepts an
+  optional `knowledge=kb` router.
 - OTLP export builds `ExportTraceServiceRequest` JSON with resource/service
   attributes, parent span links, GenAI model/token attributes, status and cost;
   `export_otlp` POSTs with configurable timeout/headers and closes a store it
@@ -188,7 +195,7 @@ No module in `state/`, `injection/` or `hashing.py` imports the graph wrappers.
 ## 6. Limits and non-goals
 
 - No own graph runtime/checkpointer/streaming/LLM/tool abstraction; no hosted
-  SaaS, background queue or scheduler.
+  SaaS, background queue/scheduler or asynchronous knowledge sync worker.
 - Record/replay covers LangChain model/tool calls only; arbitrary network/DB
   side effects and parallel reducer ordering are application responsibilities.
 - Outbox is at-least-once with external idempotency keys; runtime cannot make

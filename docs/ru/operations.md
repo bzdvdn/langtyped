@@ -132,7 +132,7 @@ ASGI `root_path` для reverse proxy. Обращения к SQLite выполн
 threadpool, не блокируя event loop. `install_security_headers(app)` из
 `fast_assistant.web.common` добавляет `nosniff`, frame-deny, referrer и CSP.
 UI использует dark/light дизайн-систему в стиле reactifact: sidebar
-Traces/Sessions, toolbar с pills и filter chips, сортируемую таблицу трейсов
+Traces/Sessions/Knowledge, toolbar с pills и filter chips, сортируемую таблицу трейсов
 с выбором строк/массовыми тегами, отдельную страницу трейса с review-
 аннотациями и фильтрами/поиском по спанам. Tool-спаны видны в UI: счётчики
 в списке (`tools` колонка/статистика), `Work` summary, цветные `TOOL` pills и
@@ -194,9 +194,53 @@ app.include_router(
 Опциональный retention при старте (`prune_days`, `keep_last`) применяется в
 `create_dashboard_app`/CLI.
 
-**Граница безопасности:** без `username`/`password` trace router не имеет
-аутентификации. Отдельный CLI слушает `127.0.0.1`; защищайте Basic auth или
-аутентифицирующим reverse proxy перед публикацией trace payload'ов.
+### Knowledge dashboard (`/knowledge`)
+
+При использовании knowledge-блока подключите knowledge-роутер рядом с trace
+роутером (те же опциональные HTTP Basic auth и prefix):
+
+```python
+from fast_assistant.web import create_dashboard_app, create_knowledge_router
+
+app.include_router(
+    create_knowledge_router(
+        kb,
+        connectors={"handbook": gitlab_connector, "wiki": confluence_connector},
+        sync={"local": sync_local_docs},   # sync или async обработчик
+        username="admin",
+        password="secret",
+    )
+)
+# или оба роутера в standalone dashboard:
+app = create_dashboard_app(
+    "traces.db",
+    knowledge=kb,
+    knowledge_connectors={"handbook": gitlab_connector},
+    knowledge_sync={"local": sync_local_docs},
+)
+```
+
+- `GET /api/knowledge/status` — источники, счётчики документов/чанков/listing,
+  последний отчёт/время ингестии, metadata embedder/chunker/индекса.
+- `GET /api/knowledge/search?q=&top_k=&source_id=&hybrid=` — hits, score,
+  metadata и отформатированный `format_context`.
+- `POST /api/knowledge/sync` с `{"source_id": "handbook"}` (или `{}` для всех
+  настроенных обработчиков) — запускает connector sync (`ingest_connector`) или
+  sync-обработчик и пишет успех/ошибку в журнал задач.
+- `GET /api/knowledge/jobs?source_id=&limit=` — последние `SyncJob` (connector/
+  sync handler, статус, счётчики, длительность, ошибка).
+- `DELETE /api/knowledge/sources/{source_id}` — удалить источник и его чанки.
+- `GET /knowledge` — таблица источников с sync/delete, история sync-задач,
+  плитки статистики и retrieval playground.
+
+`create_dashboard_app(..., knowledge=None)` редиректит `/knowledge` на `/traces`.
+
+**Граница безопасности:** без `username`/`password` у trace- и
+knowledge-роутеров нет аутентификации. В standalone CLI они слушают
+`127.0.0.1`; защитите их Basic auth или аутентифицированным reverse proxy,
+прежде чем открывать trace payloads или sync/delete endpoints. Токены
+коннекторов передаются в заголовках из конфигурации приложения и не попадают в
+трассы/metadata; храните их в environment/secrets, а не в исходниках.
 
 ## 3. OTLP export
 
@@ -321,6 +365,9 @@ inline report), `baseline_gate`. Коды выхода: `0` успех, `1` пр
   пересечении границ доверия.
 - Доставка outbox — at-least-once, не exactly-once; idempotency keys обязательны
   для реальных внешних эффектов.
+- SQLite-индексы/кэши эмбеддингов knowledge и токены коннекторов — локальное
+  состояние/секреты: выставьте права на файлы, ротируйте токены и используйте
+  `reset=True`/отдельный индекс при смене embedder/chunker.
 - Replay моделей/инструментов покрывает только вызовы LangChain; произвольные
   side effects узлов и порядок параллельных reducer'ов — ответственность
   приложения.

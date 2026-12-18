@@ -37,6 +37,15 @@ boundaries explicit in production:
   reverse proxy in front. `install_security_headers` adds
   nosniff/frame/referrer/CSP headers. Review tag notes are user-controlled text
   rendered escaped in the UI; still validate/limit them at your proxy/ingress.
+- **Knowledge router / dashboard** (`create_knowledge_router`, `/knowledge`):
+  exposes source metadata, search results/contexts, sync triggers (connectors or
+  sync handlers), sync job history and source deletion. Without
+  `username`/`password` it has no authentication; protect it with Basic auth or
+  an authenticated reverse proxy before exposing it. Connector tokens are read
+  from application configuration/environment and sent in headers only; they are
+  never written to trace spans or metadata. Treat SQLite knowledge indexes,
+  embedding caches and synced documents as sensitive local files and apply
+  filesystem permissions/retention.
 - **Trace payloads**: `Tracer` redacts common secret keys/patterns by default,
   but redaction is best-effort and cannot detect arbitrary opaque secrets.
   Avoid putting credentials in inputs/outputs; configure a stricter

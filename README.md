@@ -3,12 +3,12 @@
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-**Typed node contracts, dependency injection, provenance, replay, outbox, tracing and evals — as a thin layer over your existing LangGraph `StateGraph`.**
+**Typed node contracts, dependency injection, provenance, replay, durable outbox, tracing, evals and a code-first RAG block — as a thin layer over your existing LangGraph `StateGraph`.**
 
 `fast_assistant` does not replace LangGraph. It wraps handlers into normal LangGraph nodes while keeping your state schema, reducers, checkpointer, `Command`/`Send`, `interrupt`, streaming and Studio/Server compatibility unchanged.
 
 **Documentation:** [English](docs/en/README.md) · [Русский](docs/ru/README.md)  
-**Version:** `0.1.0` · **Python:** 3.11–3.13 · **Core deps:** `langgraph`, `pydantic` (tracing/evals core and OTLP are stdlib; optional extras: `web`, `langchain`, `knowledge`/`knowledge-pdf`/`knowledge-office`/`knowledge-s3`/`knowledge-gcs`/`knowledge-azure`)
+**Status:** pre-release `0.1.0` · **Python:** 3.11–3.13 · **Core deps:** `langgraph>=1.0,<2`, `pydantic>=2.10`
 
 ## Install
 
@@ -16,9 +16,29 @@
 pip install fast_assistant
 # or with uv
 uv add fast_assistant
+
+# optional integrations
+pip install 'fast_assistant[web,langchain,knowledge]'
 # development checkout
 uv sync --all-extras
 ```
+
+### Optional extras
+
+| Extra | Adds | Used for |
+| --- | --- | --- |
+| `web` | `fastapi`, `uvicorn` | `ChatAssistant` routers, trace dashboard, `/knowledge` UI |
+| `langchain` | `langchain`, `langchain-openai` | `create_agent`, LangChain embeddings, DevOps `ChatOpenAI` |
+| `knowledge` | `httpx` | HTTP/GitLab/Confluence connectors |
+| `knowledge-pdf` | `pypdf` | PDF extraction |
+| `knowledge-office` | `python-docx`, `openpyxl`, `python-pptx` | DOCX/XLSX/PPTX extraction |
+| `knowledge-s3` | `boto3` | S3 connector |
+| `knowledge-gcs` | `google-cloud-storage` | GCS connector |
+| `knowledge-azure` | `azure-storage-blob` | Azure Blob connector |
+
+LangChain vector-store providers (`langchain-qdrant`, `langchain-chroma`,
+`langchain-postgres`, ...) are installed separately and plug into
+`LangChainVectorStoreIndex`.
 
 ## Quick example: `typed_node` in an existing graph
 
@@ -72,7 +92,18 @@ assert state["answer"] == Answer(text="A:hi")
 When several nodes share one schema, registry, context schema and outbox dispatchers, use the thin composition facade:
 
 ```python
-from fast_assistant import END, START, OutboxAction, TypedGraph
+from typing import TypedDict
+
+from langgraph.checkpoint.memory import InMemorySaver
+
+from fast_assistant import START, Outbox, OutboxAction, TypedGraph, assistant_state
+
+
+@assistant_state(provenance_limit=40, outbox=True)
+class State(TypedDict, total=False):
+    question: Question
+    answer: Answer
+
 
 tg = TypedGraph(State, registry=registry)
 
@@ -83,28 +114,80 @@ def send_notification(action: OutboxAction) -> None:
 
 tg.register_dispatcher("notify", send_notification)
 
+
 @tg.typed_node
-def draft(question: Question, llm: LLM) -> Answer:
+def draft(question: Question, llm: LLM, outbox: Outbox) -> Answer:
+    outbox.act("notify", key=f"draft:{question.text}")
     return Answer(text=llm.complete(question.text))
 
-tg.add_edge(START, "draft").add_edge("draft", END)
-compiled = tg.compile(checkpointer=my_checkpointer)   # normal CompiledStateGraph
+
+tg.add_edge(START, "draft")
+# add downstream nodes/edges (or conditional edges below)
+compiled = tg.compile(checkpointer=InMemorySaver())   # normal CompiledStateGraph
+report = tg.drain_outbox_sync(compiled, {"configurable": {"thread_id": "demo"}})
 ```
 
-`tg.builder` exposes the underlying native `StateGraph`; `typed_node(...)` remains available as a standalone function.
+`@assistant_state` hides the reserved provenance/outbox fields (`provenance_limit=`,
+`provenance_reducer=`, `outbox=`); plain `TypedDict` with manual fields still
+works. `tg.builder` exposes the underlying native `StateGraph`.
+
+## Typed routers and state
+
+```python
+from typing import Literal
+
+from fast_assistant import typed_router
+
+
+@typed_router(state_schema=State)
+def choose_route(answer: Answer) -> Literal["review", "publish"]:
+    return "review" if "draft" in answer.text else "publish"
+
+
+# continuing the TypedGraph above: auto path_map from Literal/Enum
+tg.add_conditional_edges("draft", choose_route)
+
+# or without a decorator:
+def pick_route(answer: Answer) -> Literal["review", "publish"]:
+    return "review" if "draft" in answer.text else "publish"
+
+tg.add_typed_conditional_edges("draft", pick_route)
+```
+
+Routers receive typed state fields/DI resources exactly like `typed_node`, never
+write state/provenance/outbox, and can be async. Raw LangGraph path functions
+and `builder.add_conditional_edges(...)` remain native escape hatches.
+
+## Quick example: Knowledge / RAG
+
+```python
+from fast_assistant import KnowledgeBase, SqliteIndex, format_context, init_embedder
+
+# fast_assistant[langchain] installs langchain + langchain-openai
+embedder = init_embedder("openai:text-embedding-3-small")
+kb = KnowledgeBase(SqliteIndex("knowledge.db"), embedder)
+kb.add_markdown(uri="docs/refund.md", text="# Refund Policy\n\nRefunds within 30 days.")
+hits = kb.search("How long do refunds take?", top_k=4, hybrid=True)
+context = format_context(hits)
+```
+
+GitLab/S3/Confluence/filesystem/HTTP connectors sync incrementally through
+`kb.ingest_connector(...)`; retrieval can be exposed as a LangChain tool via
+`kb.as_tool()` and evaluated with `evaluate_rag(...)`. See
+[Knowledge / RAG](docs/en/knowledge.md).
 
 ## What is included
 
 | Area | Highlights |
 | --- | --- |
-| **Typed nodes** | Signature-based inputs/outputs, Pydantic boundary coercion, explicit `Channel`/`Relate`, `typed_router` for typed conditional edges with auto `path_map`/validation, `@assistant_state` TypedDict decorator for provenance/outbox channels, raw-node escape hatches |
+| **Typed nodes** | Signature-based inputs/outputs, Pydantic boundary coercion, explicit `Channel`/`Relate`, `typed_router` for typed conditional edges with auto `path_map`/validation, `@assistant_state` decorator for provenance/outbox channels, raw-node escape hatches |
 | **Dependency injection** | `ResourceRegistry`, values/overrides, run/call-scoped factories, `Injected`, `ResourceKey`, `context_schema`, per-run `resource_scope` |
-| **Provenance & audit** | Opt-in content-addressed records, `state_provenance`, canonical `provenance_report` (JSON/Markdown), `verify_provenance`, stable `state_hash` |
+| **Provenance & audit** | Content-addressed records, `state_provenance`, canonical `provenance_report` (JSON/Markdown), `verify_provenance`, stable `state_hash` |
 | **Reproducibility** | Canonical domain-separated hashing, LangChain model/tool record-replay, `@typed_tool` decorator, `ReplayMiss`, `verify_run`, read-only checkpoint reconstruction |
 | **Outbox** | Atomic side-effect intents in state, deterministic dedupe, kind-routed dispatchers, fail-loud drain, explicit retry, at-least-once contract |
-| **Tracing** | SQLite `TraceStore`, production FastAPI trace dashboard (pagination/stats/export/tags/sessions/live, reactifact-style UI, configurable `TraceColumn` fields), LangChain callback spans, embeddings/vector-store wrappers, redaction, pricing, OTLP export |
-| **Chat & FastAPI web** | `ChatAssistant` (SSE events, sessions, HITL resume, traces) + pluggable `create_chat_router` / `create_trace_router` (optional `web` extra) |
-| **Knowledge & RAG** | `KnowledgeBase` ingestion/chunking/sync, connectors (GitLab, S3, Confluence, filesystem, HTTP, memory, GCS/Azure) with retry/backoff, PDF/Office extractors, LangChain embedding providers + `SqliteEmbeddingCache`, SQLite/in-memory + `LangChainVectorStoreIndex` (Qdrant/Chroma/PGVector), hybrid RRF, MMR/`LangChainReranker`, `format_context`, `@typed_tool`, retrieval + LLM-judge RAG evals, persistent sync job ledger, `/knowledge` dashboard page/router, RAG chat assistant example, nested traces |
+| **Tracing** | SQLite `TraceStore`, FastAPI trace dashboard (pagination/stats/export/tags/sessions/live, configurable `TraceColumn` columns), LangChain callback spans, embeddings/vector-store wrappers, redaction, pricing, OTLP export |
+| **Chat & FastAPI web** | `ChatAssistant` (SSE events, sessions, HITL resume, traces) + pluggable `create_chat_router`, `create_trace_router`, `create_knowledge_router` (optional `web` extra) |
+| **Knowledge & RAG** | `KnowledgeBase` ingestion/chunking/sync, connectors (GitLab, S3, Confluence, filesystem, HTTP, memory, GCS/Azure) with retry/backoff, PDF/Office extractors, LangChain embeddings + `SqliteEmbeddingCache`, SQLite/in-memory + `LangChainVectorStoreIndex`, hybrid RRF, MMR/`LangChainReranker`, `format_context`, `@typed_tool`, retrieval + LLM-judge RAG evals, persistent sync job ledger, `/knowledge` dashboard page/router |
 | **Evals & gates** | Deterministic metrics, LLM judge with cache/budget, sync/async runners, JSON/HTML reports, baseline regression gates, config CLI |
 
 ## Documentation
@@ -113,7 +196,7 @@ compiled = tg.compile(checkpointer=my_checkpointer)   # normal CompiledStateGrap
 | --- | --- | --- |
 | Documentation hub | [docs/en/README.md](docs/en/README.md) | [docs/ru/README.md](docs/ru/README.md) |
 | Quickstart | [docs/en/quickstart.md](docs/en/quickstart.md) | [docs/ru/quickstart.md](docs/ru/quickstart.md) |
-| Guide (`typed_node`, DI, provenance, replay, outbox) | [docs/en/guide.md](docs/en/guide.md) | [docs/ru/guide.md](docs/ru/guide.md) |
+| Guide (`typed_node`, `TypedGraph`, routers, DI, state, provenance, replay, outbox) | [docs/en/guide.md](docs/en/guide.md) | [docs/ru/guide.md](docs/ru/guide.md) |
 | Operations (tracing, dashboard, evals, security) | [docs/en/operations.md](docs/en/operations.md) | [docs/ru/operations.md](docs/ru/operations.md) |
 | Knowledge / RAG | [docs/en/knowledge.md](docs/en/knowledge.md) | [docs/ru/knowledge.md](docs/ru/knowledge.md) |
 | Migration from LangGraph | [docs/en/migration.md](docs/en/migration.md) | [docs/ru/migration.md](docs/ru/migration.md) |
@@ -131,13 +214,14 @@ uv run pytest -q --cov=fast_assistant --cov-report=term-missing
 uv run python examples/refund.py
 uv run python -m examples.migration_demo.run_demo
 uv run python -m examples.knowledge_rag
+uv build
 ```
 
 ## Examples
 
 | Example | What it shows |
 | --- | --- |
-| [`examples/support_chat`](examples/support_chat/README.md) | FastAPI web chat, typed refund workflow, HITL manager approval, provenance, trace dashboard |
+| [`examples/support_chat`](examples/support_chat/README.md) | FastAPI web chat, typed refund workflow, HITL manager approval, `@assistant_state`, `typed_router`, provenance, trace dashboard |
 | [`examples/devops`](examples/devops/README.md) | Product-shaped ops assistant: specialist routing, clarify/approval HITL, guardrails, roles, outbox memory, custom frontend, optional DeepSeek/OpenRouter via LangChain `ChatOpenAI` from `.env` |
 | [`examples/knowledge_rag`](examples/knowledge_rag/README.md) | RAG block + assistant: markdown/connector sync → chunks → LangChain embeddings → hybrid index → context/tool → retrieval + RAG evals + traces; FastAPI SSE chat with citations and `/knowledge` UI |
 | [`examples/langchain_agent`](examples/langchain_agent/README.md) | LangChain `create_agent` wrapped in `typed_node`/`TypedGraph` with nested traces + record/replay |
@@ -145,14 +229,14 @@ uv run python -m examples.knowledge_rag
 | [`examples/refund.py`](examples/refund.py) | Fan-in typed nodes, DI and provenance Mermaid report |
 | [`examples/typed_node_traced.py`](examples/typed_node_traced.py) | Minimal `typed_node` + `trace_graph` + FastAPI trace dashboard |
 
-Web examples need the optional web extra:
+Web examples need the optional `web` extra:
 
 ```bash
 uv sync --all-extras
 uv run python -m examples.support_chat   # http://127.0.0.1:8000
 uv run python -m examples.devops         # http://127.0.0.1:8000
-uv run python -m examples.langchain_agent
 uv run python -m examples.knowledge_rag --web    # RAG chat console
+uv run python -m examples.langchain_agent
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and [CHANGELOG.md](CHANGELOG.md).

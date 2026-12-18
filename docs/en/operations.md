@@ -128,7 +128,7 @@ or ASGI `root_path` for reverse proxies. Store calls run in the threadpool so
 SQLite I/O does not block the async event loop. `install_security_headers(app)`
 in `fast_assistant.web.common` adds `nosniff`, frame-deny, referrer and CSP headers.
 The dashboard UI uses the reactifact-style dark/light design system: sidebar
-shell with Traces/Sessions, toolbar pills and filter chips, sortable trace
+shell with Traces/Sessions/Knowledge, toolbar pills and filter chips, sortable trace
 table with row selection/bulk tagging, dedicated trace detail page with
 review annotations and span search/kind/error/slow filters. Tool spans are
 first-class in the UI: list counts (`tools` column / stats), detail `Work`
@@ -191,9 +191,53 @@ app.include_router(
 Optional startup retention (`prune_days`, `keep_last`) is applied by
 `create_dashboard_app`/the CLI.
 
-**Security boundary:** without `username`/`password` the trace router has no
-authentication. It binds to `127.0.0.1` in the standalone CLI; protect it with
-Basic auth or an authenticated reverse proxy before exposing trace payloads.
+### Knowledge dashboard (`/knowledge`)
+
+When using the `knowledge` block, mount the knowledge router next to the trace
+router (same optional HTTP Basic auth and prefix support):
+
+```python
+from fast_assistant.web import create_dashboard_app, create_knowledge_router
+
+app.include_router(
+    create_knowledge_router(
+        kb,
+        connectors={"handbook": gitlab_connector, "wiki": confluence_connector},
+        sync={"local": sync_local_docs},   # sync or async handler
+        username="admin",
+        password="secret",
+    )
+)
+# or include both routers in the standalone dashboard:
+app = create_dashboard_app(
+    "traces.db",
+    knowledge=kb,
+    knowledge_connectors={"handbook": gitlab_connector},
+    knowledge_sync={"local": sync_local_docs},
+)
+```
+
+- `GET /api/knowledge/status` — sources, document/chunk/listing counts, last
+  ingest report/time, embedder/chunker/index metadata.
+- `GET /api/knowledge/search?q=&top_k=&source_id=&hybrid=` — hits, scores,
+  metadata and formatted `format_context` output.
+- `POST /api/knowledge/sync` with `{"source_id": "handbook"}` (or `{}` for all
+  configured handlers) — runs connector sync (`ingest_connector`) or a sync
+  handler and records success/error entries in the job ledger.
+- `GET /api/knowledge/jobs?source_id=&limit=` — recent `SyncJob` history
+  (connector/sync handler, status, counts, duration, error).
+- `DELETE /api/knowledge/sources/{source_id}` — delete a source and its chunks.
+- `GET /knowledge` — sources table with sync/delete actions, sync job history,
+  stats tiles and a retrieval playground.
+
+`create_dashboard_app(..., knowledge=None)` redirects `/knowledge` to `/traces`.
+
+**Security boundary:** without `username`/`password` the trace and knowledge
+routers have no authentication. They bind to `127.0.0.1` in the standalone CLI;
+protect them with Basic auth or an authenticated reverse proxy before exposing
+trace payloads or knowledge sync/delete endpoints. Connector tokens are passed
+in request headers from application configuration and are never placed in
+traces/metadata; still keep them in environment/secrets, not source files.
 
 ## 3. OTLP export
 
@@ -318,6 +362,9 @@ run untrusted eval configs in privileged CI.
   cross trust boundaries.
 - Outbox delivery is at-least-once, not exactly-once; idempotency keys are
   mandatory for real external effects.
+- Knowledge SQLite indexes/embedding caches and connector credentials are local
+  state/secrets: apply filesystem permissions, rotate tokens, and use
+  `reset=True`/separate indexes when changing embedder/chunker configuration.
 - Model/tool replay covers LangChain calls only; arbitrary node side effects and
   parallel reducer ordering remain the application's responsibility.
 

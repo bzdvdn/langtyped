@@ -79,8 +79,10 @@ compiled = tg.compile(checkpointer=checkpointer)
 - `tg.builder` — сам нативный `StateGraph`: используйте его для raw-узлов,
   кастомных опций узлов, сложных условных переходов и всего остального из
   LangGraph.
-- `tg.add_edge` и `tg.add_conditional_edges` — тонкие делегаты, возвращающие
-  `self`; `tg.compile(**kwargs)` напрямую вызывает `StateGraph.compile`.
+- `tg.add_edge` — тонкий нативный делегат, возвращающий `self`;
+  `tg.add_conditional_edges` делегирует LangGraph и сам строит/валидирует
+  `path_map` для typed-роутеров (raw path-функции остаются нативными).
+  `tg.compile(**kwargs)` напрямую вызывает `StateGraph.compile`.
 - Ресурсы надо регистрировать до декорирования зависящего от них узла: контракт
   узла валидируется при декорировании.
 - `TypedGraph` не владеет runtime, checkpointer, циклом стриминга или своей
@@ -221,7 +223,8 @@ class SupportState(TypedDict, total=False):
 
 ## 5. Provenance и аудит
 
-Включение — одно скрытое поле состояния:
+Включите через `@assistant_state(provenance_limit=40)` на `TypedDict` (см. §4)
+или объявите скрытый канал вручную, если подключаете существующую схему:
 
 ```python
 __fast_assistant_provenance__: Annotated[list[dict[str, Any]], provenance_reducer]
@@ -354,13 +357,14 @@ view = state_at_checkpoint(graph, config, checkpoint_id, state_schema=State)
 
 ## 8. Durable outbox
 
-Объявите outbox-поле состояния и инжектируйте `Outbox`:
+Добавьте outbox-канал через `@assistant_state(outbox=True)` (см. §4) или
+объявите скрытое поле вручную, затем инжектируйте `Outbox`:
 
 ```python
+@assistant_state(provenance=False, outbox=True)
 class State(TypedDict, total=False):
     question: Question
     answer: Answer
-    __fast_assistant_outbox__: Annotated[list[OutboxAction], outbox_reducer]
 
 def answer(question: Question, outbox: Outbox) -> Answer:
     outbox.act(

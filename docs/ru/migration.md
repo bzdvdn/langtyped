@@ -134,8 +134,9 @@ def answer(
 
 ## 6. Опционально: provenance в существующей схеме
 
-Добавьте одно поле состояния, чтобы включить детерминированные provenance-
-записи:
+Добавьте одно поле состояния (или декорируйте новый `TypedDict` через
+`@assistant_state(provenance_limit=40)`), чтобы включить детерминированные
+provenance-записи:
 
 ```python
 from typing import Annotated, Any
@@ -166,7 +167,8 @@ assert verify_provenance(state, SupportState, Answer)
 ### Опционально: outbox вместо I/O внутри узла
 
 Если узел отправляет письмо/webhook/платёж, объявите намерение вместо I/O в
-обработчике. Добавьте:
+обработчике. Добавьте канал вручную или используйте
+`@assistant_state(provenance=False, outbox=True)`:
 
 ```python
 class SupportState(TypedDict, total=False):

@@ -75,7 +75,7 @@ assert state["answer"] == Answer(text="A:hi")
 outbox-диспетчеров:
 
 ```python
-from typing import Annotated, TypedDict
+from typing import TypedDict
 
 from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import BaseModel
@@ -86,7 +86,7 @@ from fast_assistant import (
     Outbox,
     OutboxAction,
     TypedGraph,
-    outbox_reducer,
+    assistant_state,
 )
 
 
@@ -98,10 +98,10 @@ class Answer(BaseModel):
     text: str
 
 
+@assistant_state(provenance=False, outbox=True)
 class State(TypedDict, total=False):
     question: Question
     answer: Answer
-    __fast_assistant_outbox__: Annotated[list[OutboxAction], outbox_reducer]
 
 
 tg = TypedGraph(State)
@@ -132,27 +132,31 @@ report = tg.drain_outbox_sync(graph, config)
 `tg.builder` — это нативный `StateGraph` для raw-узлов и сложной топологии.
 `tg.drain_outbox_sync(graph, config)` использует зарегистрированные диспетчеры;
 `await tg.drain_outbox(graph, config)` — асинхронная форма. Для сохранения
-статусов `dispatched/failed` нужен checkpointer.
+статусов `dispatched/failed` нужен checkpointer. `@assistant_state` сам
+добавляет outbox/provenance-каналы, так что вручную объявлять
+`__fast_assistant_*` поля не нужно; см.
+[Руководство](guide.md#декларативный-state-через-assistant_state).
 
 ## 3. Опциональный provenance и аудит
 
-Добавьте одно поле состояния, чтобы включить контент-адресуемые записи:
+Включите provenance через `@assistant_state(...)` (или добавьте скрытое поле
+состояния вручную), чтобы записывать контент-адресуемые входы, выходы и связи:
 
 ```python
-from typing import Annotated, Any, TypedDict
+from typing import TypedDict
 
 from fast_assistant import (
-    provenance_reducer,
+    assistant_state,
     provenance_report,
     state_provenance,
     verify_provenance,
 )
 
 
+@assistant_state(provenance_limit=40, outbox=False)
 class State(TypedDict, total=False):
     question: Question
     answer: Answer
-    __fast_assistant_provenance__: Annotated[list[dict[str, Any]], provenance_reducer]
 
 
 # ...compile and invoke the graph...
@@ -243,3 +247,20 @@ app.mount("/", StaticFiles(directory="web", html=True), name="web")
 [`examples/support_chat`](../../examples/support_chat/README.md),
 [`examples/devops`](../../examples/devops/README.md),
 [`examples/langchain_agent`](../../examples/langchain_agent/README.md).
+
+## 7. Knowledge / RAG (extras `knowledge` + `langchain`)
+
+```python
+from fast_assistant import KnowledgeBase, SqliteIndex, format_context, init_embedder
+
+embedder = init_embedder("openai:text-embedding-3-small")  # читает OPENAI_API_KEY
+kb = KnowledgeBase(SqliteIndex("knowledge.db"), embedder)
+kb.add_markdown(uri="docs/refund.md", text="# Refund Policy\n\nRefunds within 30 days.")
+hits = kb.search("How long do refunds take?", top_k=4, hybrid=True)
+context = format_context(hits)
+```
+
+Подробнее: [Knowledge / RAG](knowledge.md) — коннекторы (GitLab, S3,
+Confluence, filesystem, HTTP), extractors, `LangChainVectorStoreIndex`,
+реранкеры, `evaluate_rag`, страница `/knowledge` и
+[`examples/knowledge_rag`](../../examples/knowledge_rag/README.md).

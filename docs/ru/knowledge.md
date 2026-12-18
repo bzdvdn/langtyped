@@ -15,6 +15,20 @@ extras (см. [Коннекторы](#коннекторы-и-инкремент
 extractors для PDF/Office, персистентный SQLite-кэш эмбеддингов, адаптер
 LangChain `VectorStore`, реранкеры и end-to-end оценка RAG дополняют пайплайн.
 
+### Extras
+
+| Extra | Ставит | Для чего |
+| --- | --- | --- |
+| `langchain` | `langchain`, `langchain-openai` | Embedding/chat-провайдеры (`init_embedder`, `OpenAIEmbeddings`, ...) |
+| `knowledge` | `httpx` | HTTP/GitLab/Confluence-коннекторы |
+| `knowledge-pdf` | `pypdf` | Извлечение PDF |
+| `knowledge-office` | `python-docx`, `openpyxl`, `python-pptx` | Извлечение DOCX/XLSX/PPTX |
+| `knowledge-s3` / `knowledge-gcs` / `knowledge-azure` | cloud SDK | Коннекторы объектных хранилищ |
+
+LangChain vector-store интеграции (`langchain-qdrant`, `langchain-chroma`,
+`langchain-postgres`, ...) ставятся отдельно и передаются в
+`LangChainVectorStoreIndex`.
+
 ## Быстрый старт
 
 ```python

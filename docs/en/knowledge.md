@@ -17,6 +17,20 @@ Office extractors, a persistent SQLite embedding cache, a LangChain
 `VectorStore` adapter, rerankers and end-to-end RAG evaluation complete the
 pipeline.
 
+### Extras
+
+| Extra | Installs | For |
+| --- | --- | --- |
+| `langchain` | `langchain`, `langchain-openai` | Embedding/chat providers (`init_embedder`, `OpenAIEmbeddings`, ...) |
+| `knowledge` | `httpx` | HTTP/GitLab/Confluence connectors |
+| `knowledge-pdf` | `pypdf` | PDF extraction |
+| `knowledge-office` | `python-docx`, `openpyxl`, `python-pptx` | DOCX/XLSX/PPTX extraction |
+| `knowledge-s3` / `knowledge-gcs` / `knowledge-azure` | cloud SDKs | Object-storage connectors |
+
+LangChain vector-store integrations (`langchain-qdrant`, `langchain-chroma`,
+`langchain-postgres`, ...) are installed separately and passed to
+`LangChainVectorStoreIndex`.
+
 ## Quick start
 
 ```python

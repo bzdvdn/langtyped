@@ -1,6 +1,6 @@
 # Архитектура и дизайн
 
-Версия `0.1.0`. Core-зависимости: `langgraph>=1.0,<2` и `pydantic>=2.10`;
+Версия `0.1.0` (unreleased). Core-зависимости: `langgraph>=1.0,<2` и `pydantic>=2.10`;
 tracing core, evals и OTLP используют только стандартную библиотеку.
 Опциональные extras: `web` (`fastapi`, `uvicorn`) для роутеров `ChatAssistant`
 и FastAPI trace dashboard; `langchain` для примера `create_agent` и embedding-
@@ -42,8 +42,9 @@ LangGraph-графов.** Основная единица авторского A
   `add_conditional_edges`, `compile`. Outbox-диспетчеры регистрируются по
   `action.kind` с опциональным default; `dispatch`, `drain_outbox[_sync]`,
   `retry_failed` делегируют outbox-хелперам.
-- **Provenance opt-in.** Поле
-  `__fast_assistant_provenance__: Annotated[list[dict[str, Any]], provenance_reducer]`
+- **Provenance opt-in.** `@assistant_state(provenance_limit=n)` на `TypedDict`
+  (или ручное поле
+  `__fast_assistant_provenance__: Annotated[list[dict[str, Any]], provenance_reducer]`)
   включает детерминированные контент-адресуемые артефакты, рёбра
   (`derived_from` / `Relate("...")`) и обновления `Command`. `state_provenance`,
   `provenance_report` (JSON/Markdown) и `verify_provenance` дают запрос, аудит и
@@ -72,7 +73,8 @@ LangGraph-графов.** Основная единица авторского A
   `state_at_checkpoint` читают чекпоинты LangGraph без выполнения узлов.
 - **Outbox.** `OutboxAction` (`id`, `kind`, `key`, канонический `payload`,
   `status`, `attempts`, `error`) живёт в опциональном
-  `__fast_assistant_outbox__: Annotated[list[OutboxAction], outbox_reducer]`.
+  `__fast_assistant_outbox__: Annotated[list[OutboxAction], outbox_reducer]`
+  (канал добавляется автоматически через `@assistant_state(outbox=True)`).
   `id` выводится из `(kind, key)`. `Outbox.act/enqueue` собирают намерения
   внутри `typed_node`; действия коммитятся атомарно с результатом узла и
   отбрасываются при исключении/`interrupt()`. `dispatched` терминален; `failed`
@@ -93,10 +95,12 @@ src/fast_assistant/
                        JudgeBudgetExceeded, MissingDispatcherError
   hashing.py           канонический JSON, content/domain-хэши, transient-поля
   injection/           registry, фабрики, per-run scope, context lookup
-  state/               channels/reducers, provenance graph/report
+  state/               channels/reducers, provenance graph/report,
+                       schema.py: декоратор @assistant_state для TypedDict
   graph/
     typed_graph.py     фасад композиции TypedGraph
     typed_node.py      тонкий публичный typed_node + re-exports запросов
+    router.py          typed_router / build_typed_router для условных рёбер
     compiler.py        контракт обработчика -> валидированный NodePlan
     wrapper.py         sync/async runtime-обёртка узла LangGraph
     signature.py       анализ сигнатур параметров/возврата
@@ -129,7 +133,7 @@ src/fast_assistant/
     otlp.py            OTLP/HTTP JSON export
     dashboard.py       CLI-точка входа, делегирующая в FastAPI dashboard
   knowledge/
-    models.py          Document/DocumentMeta/RawDocument/Section/Chunk/SearchHit/IngestReport
+    models.py          Document/DocumentMeta/RawDocument/Section/Chunk/SearchHit/IngestReport/SyncJob
     chunk.py           SectionsChunker/AutoChunker/SizeChunker
     extract.py         extract_document/html_to_document (markdown/text/html/json/pdf/docx/xlsx/pptx)
     connectors/        протоколы Connector/ListingConnector + коннекторы filesystem/http/
@@ -173,11 +177,13 @@ tracing-хелперы; `replay` использует `state_hash` и hashing; o
 - Web-слой: `ChatAssistant` транспортно-независим (сессии, структурный поток
   `ChatEvent`, HITL resume, трассы, provenance, outbox). `fast_assistant.web`
   лениво импортирует FastAPI и даёт подключаемые роутеры: `create_chat_router`
-  (SSE `/api/chat`, `/api/answer`, history, health) и `create_trace_router`
+  (SSE `/api/chat`, `/api/answer`, history, health), `create_trace_router`
   (`/api/traces`, `/api/prune`, SSE `/api/events`, `/traces` UI, опциональный
-  HTTP Basic auth). Примеры сами собирают FastAPI + `StaticFiles` со своим
-  фронтендом; фреймворк UI не навязывает. `create_dashboard_app` — отдельная
-  обёртка для CLI.
+  HTTP Basic auth) и `create_knowledge_router` (`/api/knowledge/status|search|
+  sync|jobs`, `DELETE /api/knowledge/sources/{id}`, страница `/knowledge`).
+  Примеры сами собирают FastAPI + `StaticFiles` со своим фронтендом; фреймворк
+  UI не навязывает. `create_dashboard_app` — отдельная обёртка для CLI с
+  опциональным `knowledge=kb`.
 - OTLP export строит JSON `ExportTraceServiceRequest` с resource/service
   атрибутами, parent links, GenAI model/token атрибутами, статусом и
   стоимостью; `export_otlp` отправляет POST с timeout/headers и закрывает
@@ -189,7 +195,7 @@ tracing-хелперы; `replay` использует `state_hash` и hashing; o
 ## 6. Ограничения и non-goals
 
 - Нет своего graph runtime/checkpointer/streaming/LLM/tool-слоя, hosted SaaS,
-  фоновой очереди или scheduler'а.
+  фоновой очереди/scheduler'а или async-воркера knowledge-синка.
 - Record/replay покрывает только вызовы LangChain-моделей/инструментов;
   произвольные сетевые/БД side effects и порядок параллельных reducer'ов —
   ответственность приложения.

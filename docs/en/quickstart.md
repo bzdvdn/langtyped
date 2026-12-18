@@ -75,12 +75,19 @@ early with `ContractError`.
 the outbox dispatcher registry:
 
 ```python
-from typing import Annotated, TypedDict
+from typing import TypedDict
 
 from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import BaseModel
 
-from fast_assistant import END, START, Outbox, OutboxAction, TypedGraph, outbox_reducer
+from fast_assistant import (
+    END,
+    START,
+    Outbox,
+    OutboxAction,
+    TypedGraph,
+    assistant_state,
+)
 
 
 class Question(BaseModel):
@@ -91,10 +98,10 @@ class Answer(BaseModel):
     text: str
 
 
+@assistant_state(provenance=False, outbox=True)
 class State(TypedDict, total=False):
     question: Question
     answer: Answer
-    __fast_assistant_outbox__: Annotated[list[OutboxAction], outbox_reducer]
 
 
 tg = TypedGraph(State)
@@ -126,27 +133,30 @@ report = tg.drain_outbox_sync(graph, config)
 topology. `tg.drain_outbox_sync(graph, config)` uses the registered dispatchers;
 `await tg.drain_outbox(graph, config)` is the async form. Note that draining
 requires a checkpointer on the compiled graph when you want `dispatched/failed`
-bookkeeping persisted.
+bookkeeping persisted. `@assistant_state` injects the outbox/provenance channels
+so you do not have to declare `__fast_assistant_*` fields manually; see
+[Guide](guide.md#declarative-state-with-assistant_state).
 
 ## 3. Opt-in provenance and audit
 
-Add one state field to record content-addressed inputs, outputs and relations:
+Enable provenance with `@assistant_state(...)` (or add the hidden state field
+manually) to record content-addressed inputs, outputs and relations:
 
 ```python
-from typing import Annotated, Any, TypedDict
+from typing import TypedDict
 
 from fast_assistant import (
-    provenance_reducer,
+    assistant_state,
     provenance_report,
     state_provenance,
     verify_provenance,
 )
 
 
+@assistant_state(provenance_limit=40, outbox=False)
 class State(TypedDict, total=False):
     question: Question
     answer: Answer
-    __fast_assistant_provenance__: Annotated[list[dict[str, Any]], provenance_reducer]
 
 
 # ...compile and invoke the graph...
@@ -236,3 +246,20 @@ See [Guide](guide.md) §9, [Operations](operations.md), and the
 [`examples/support_chat`](../../examples/support_chat/README.md) /
 [`examples/devops`](../../examples/devops/README.md) /
 [`examples/langchain_agent`](../../examples/langchain_agent/README.md) apps.
+
+## 7. Knowledge / RAG (`knowledge` + `langchain` extras)
+
+```python
+from fast_assistant import KnowledgeBase, SqliteIndex, format_context, init_embedder
+
+embedder = init_embedder("openai:text-embedding-3-small")  # reads OPENAI_API_KEY
+kb = KnowledgeBase(SqliteIndex("knowledge.db"), embedder)
+kb.add_markdown(uri="docs/refund.md", text="# Refund Policy\n\nRefunds within 30 days.")
+hits = kb.search("How long do refunds take?", top_k=4, hybrid=True)
+context = format_context(hits)
+```
+
+See [Knowledge / RAG](knowledge.md) for connectors (GitLab, S3, Confluence,
+filesystem, HTTP), extractors, `LangChainVectorStoreIndex`, rerankers,
+`evaluate_rag`, the `/knowledge` dashboard page and the
+[`examples/knowledge_rag`](../../examples/knowledge_rag/README.md) assistant.

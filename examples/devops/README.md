@@ -111,7 +111,7 @@ it on each request. This is demo authentication, not identity proof; replace
 ```text
 devops/
 ├── models.py       # UserMsg, Intent, K8sSnapshot, MergeRequests, PlayRecap, ...
-├── llm.py          # DeepSeek/OpenRouter client, .env loading, LLM intent/reply
+├── llm.py          # LangChain ChatOpenAI provider (DeepSeek/OpenRouter), .env loading, prompts
 ├── services.py     # simulated clients (traced as tool spans), ReplyWriter, MemoryStore
 ├── graph.py        # TypedGraph with guardrail/router/specialists/respond + outbox
 ├── columns.py      # example TraceColumn config (Question/Intent/Tool/LLM/Reply)
@@ -152,8 +152,9 @@ devops/
 ## Production notes
 
 - Replace simulated clients with real adapters, keep the typed state/intent
-  contracts and the same guardrail/HITL boundaries. The LLM client uses standard
-  library HTTP for the example; swap in your own transport/client if needed.
+  contracts and the same guardrail/HITL boundaries. The LLM client uses LangChain
+  `ChatOpenAI` with an OpenAI-compatible `base_url`; swap in any other LangChain
+  chat model via `LLMClient(config, model=...)` if needed.
 - Keep `.env` out of git (already ignored); prefer secret managers in production.
   `/api/config` exposes only provider/model/base URL, never the API key.
 - Replace in-memory sessions/memory with persistent stores and add real auth

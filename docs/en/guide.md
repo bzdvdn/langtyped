@@ -76,8 +76,10 @@ compiled = tg.compile(checkpointer=checkpointer)
   the native `StateGraph`.
 - `tg.builder` is that native `StateGraph`; use it for raw nodes, custom node
   options, advanced conditional edges and anything else LangGraph supports.
-- `tg.add_edge` and `tg.add_conditional_edges` are thin native delegates that
-  return `self`. `tg.compile(**kwargs)` delegates directly to `StateGraph`.
+- `tg.add_edge` is a thin native delegate returning `self`;
+  `tg.add_conditional_edges` delegates to LangGraph and auto-builds/validates
+  `path_map` for typed routers (raw path callables stay native).
+  `tg.compile(**kwargs)` delegates directly to `StateGraph`.
 - Resources must be registered before decorating a node that depends on them,
   because the node contract is validated during decoration.
 - `TypedGraph` owns no runtime, checkpointer, streaming loop or custom
@@ -218,7 +220,8 @@ class SupportState(TypedDict, total=False):
 
 ## 5. Provenance and audit
 
-Opt in by declaring one hidden state channel:
+Opt in with `@assistant_state(provenance_limit=40)` on your `TypedDict` (see
+§4), or declare the hidden channel manually when integrating an existing schema:
 
 ```python
 __fast_assistant_provenance__: Annotated[list[dict[str, Any]], provenance_reducer]
@@ -349,13 +352,14 @@ reducer ordering and checkpoint storage remain application responsibilities.
 
 ## 8. Durable outbox
 
-Declare the outbox state field and inject `Outbox`:
+Add the outbox channel with `@assistant_state(outbox=True)` (see §4), or declare
+the hidden field manually, then inject `Outbox`:
 
 ```python
+@assistant_state(provenance=False, outbox=True)
 class State(TypedDict, total=False):
     question: Question
     answer: Answer
-    __fast_assistant_outbox__: Annotated[list[OutboxAction], outbox_reducer]
 
 def answer(question: Question, outbox: Outbox) -> Answer:
     outbox.act(

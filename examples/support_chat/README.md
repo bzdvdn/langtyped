@@ -46,7 +46,9 @@ support_chat/
 ## What it demonstrates
 
 - `TypedGraph` shares the state schema, `ResourceRegistry` and typed node
-  decorator across all nodes.
+  decorator across all nodes; `@assistant_state` adds provenance without
+  manual hidden fields and `@typed_router` types the approval route with an
+  automatic `path_map` from `Literal["approval", "finalize"]`.
 - `ChatAssistant` is transport-independent: sessions, streaming
   `ChatEvent`s, HITL interrupts, trace creation, provenance/audit metadata.
 - `create_chat_router(assistant)` exposes SSE `/api/chat`, HITL `/api/answer`,

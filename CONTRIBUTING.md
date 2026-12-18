@@ -18,7 +18,6 @@ Run the end-to-end checks before opening a PR:
 ```bash
 uv run python examples/refund.py
 uv run python -m examples.migration_demo.run_demo --db /tmp/fast_assistant-demo.db --report /tmp/fast_assistant-report.json
-uv run python -m examples.devops.demo
 uv run python -m examples.knowledge_rag
 uv run python -m examples.knowledge_rag.assistant
 uv run python -m examples.langchain_agent
@@ -36,7 +35,10 @@ uv build
 - Preserve existing `StateGraph`/state-schema semantics, reducers, checkpointers,
   `Command`/`Send`, `interrupt`, and streaming compatibility.
 - Add or update tests for every behavior change, including failure paths.
-- Keep core runtime dependencies limited to `langgraph` and `pydantic`; optional integrations belong in extras (`web`, `langchain`, `knowledge`, `knowledge-pdf`, `knowledge-office`, `knowledge-s3`, `knowledge-gcs`, `knowledge-azure`).
+- Keep core runtime dependencies limited to `langgraph` and `pydantic`; optional
+  integrations belong in extras (`web`, `langchain`, `knowledge`,
+  `knowledge-pdf`, `knowledge-office`, `knowledge-s3`, `knowledge-gcs`,
+  `knowledge-azure`).
 - Update `README.md`, `docs/en/`, `docs/ru/` and `CHANGELOG.md` when public behavior changes.
 - Keep public docstrings accurate; do not reference removed APIs.
 
@@ -46,3 +48,5 @@ uv build
 2. Update `CHANGELOG.md` and docs/test counts.
 3. Run `uv lock` and all checks above.
 4. Build `dist/` with `uv build` and smoke-install the wheel in a clean venv.
+5. Tag `v0.1.0` (or the next version); `.github/workflows/publish.yml` publishes
+   the built distributions to PyPI via trusted publishing.

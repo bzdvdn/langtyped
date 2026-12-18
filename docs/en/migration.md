@@ -133,7 +133,9 @@ automatically if none exists.
 
 ## 6. Optional: provenance in the existing schema
 
-Add one state field to enable deterministic provenance records:
+Add one state field (or decorate a new `TypedDict` with
+`@assistant_state(provenance_limit=40)`) to enable deterministic provenance
+records:
 
 ```python
 from typing import Annotated, Any
@@ -163,7 +165,8 @@ For long-running graphs use `bounded_provenance_reducer(n)` to cap the journal.
 ### Optional: outbox instead of in-node I/O
 
 If a node sends email/webhooks/payments, declare an intent instead of doing the
-I/O in the handler. Add:
+I/O in the handler. Add the channel manually or use
+`@assistant_state(provenance=False, outbox=True)`:
 
 ```python
 class SupportState(TypedDict, total=False):

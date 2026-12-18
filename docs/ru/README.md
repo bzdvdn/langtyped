@@ -17,9 +17,9 @@ Studio/Server остаются нативными.
 
 | Документ | Что внутри |
 | --- | --- |
-| [Быстрый старт](quickstart.md) | Установка, первый граф с `typed_node`, `TypedGraph`, provenance, outbox, tracing, evals и FastAPI-чат |
-| [Руководство](guide.md) | Полный справочник по `typed_node`, `TypedGraph`, DI, каналам, provenance, хэшированию, replay, outbox и `ChatAssistant`/web-роутерам |
-| [Эксплуатация](operations.md) | Tracing, FastAPI dashboard, OTLP, evals/gates, CLI, безопасность и границы доверия |
+| [Быстрый старт](quickstart.md) | Установка, первый граф с `typed_node`, `TypedGraph`, `@assistant_state`, provenance, outbox, tracing, evals, FastAPI-чат и Knowledge/RAG |
+| [Руководство](guide.md) | Полный справочник по `typed_node`, `TypedGraph`, `typed_router`, `@assistant_state`, DI, каналам, provenance, хэшированию, replay, outbox и `ChatAssistant`/web-роутерам |
+| [Эксплуатация](operations.md) | Tracing, FastAPI trace/knowledge dashboards, OTLP, evals/gates, CLI, безопасность и границы доверия |
 | [Knowledge / RAG](knowledge.md) | `KnowledgeBase`, документы/чанкеры, коннекторы GitLab/S3/Confluence/filesystem/HTTP + retry/синхронизация, PDF/Office extractors, LangChain embeddings + кэш, SQLite/in-memory + LangChain vector store индексы, MMR/rerank, оценка retrieval + RAG, журнал sync-задач, `/knowledge` UI, пример ассистента, tracing |
 | [Миграция](migration.md) | Пошаговая миграция с обычных узлов `StateGraph` на `typed_node` |
 | [Архитектура](design.md) | Архитектура, границы модулей, гарантии и ограничения |
@@ -71,7 +71,7 @@ graph = builder.compile()
 Требования: Python 3.11+, `langgraph>=1.0,<2`, `pydantic>=2.10`. Tracing
 core, evals и OTLP используют только стандартную библиотеку и core-зависимости.
 Опциональный extra `web` добавляет FastAPI/uvicorn для роутеров
-`ChatAssistant` и trace dashboard; `langchain` — LangChain 1.x провайдеры
+`ChatAssistant`, trace dashboard и страницу `/knowledge`; `langchain` — LangChain 1.x провайдеры
 (включая `langchain-openai`) для примеров `create_agent` и knowledge/RAG;
 `knowledge` добавляет `httpx` для HTTP/GitLab/Confluence-коннекторов,
 `knowledge-pdf` — `pypdf`, `knowledge-office` — python-docx/openpyxl/python-pptx,
