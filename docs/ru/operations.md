@@ -1,0 +1,328 @@
+# Эксплуатация: tracing, dashboard, evals и безопасность
+
+## 1. Локальный tracing
+
+`TraceStore` — SQLite-хранилище (WAL, timeout 30с и `busy_timeout`). Для тестов
+используйте `:memory:`, для долговременных локальных трасс — файл.
+
+```python
+from fast_assistant import Tracer, TraceStore, trace_graph
+
+store = TraceStore("fast_assistant_traces.db")
+tracer = Tracer(store)                  # redaction включён по умолчанию
+traced = trace_graph(graph, tracer=tracer, name="qa")
+result = traced.invoke(
+    {"question": {"text": "hi"}},
+    config={"configurable": {"thread_id": "t1"}},
+)
+```
+
+`TracedGraph` проксирует `invoke`, `ainvoke`, `stream`, `astream` (и
+делегирует остальные атрибуты компилированному графу). Он записывает статус
+корневой трассы, thread/run id, превью payload'ов, длительности, ошибки и
+открывает per-run scope ресурсов. Существующие callbacks из `config`
+сохраняются.
+
+### Спаны
+
+- **`node`** спаны автоматически создаёт `typed_node`.
+- **LangChain callbacks** автоматически записывают `llm` спаны (модель,
+  превью сообщений, output, token usage, опциональная стоимость, ошибки),
+  `tool` спаны (имя/вход/выход/ошибки) и `retriever` спаны (query, количество
+  документов, ограниченные превью source/metadata).
+- **Ручные спаны** для остального:
+
+  ```python
+  from fast_assistant import span
+
+  with span("my-step", kind="tool", input={"query": "q"}) as handle:
+      value = do_work()
+      handle.set_output(value)
+  ```
+
+- **Интеграции**:
+  - `TracedEmbeddings(embedder, model=..., token_counter=...)` оборачивает
+    `embed_documents`/`embed_query` (и async-варианты) в `embedding` спаны,
+    записывая только count, dimensions и ограниченные превью — без сырых
+    векторов. Опциональный `token_counter` добавляет token usage для расчёта
+    `cost_usd` через `Pricing`.
+  - `TracedVectorStore(store, name=..., kind="index", collection=...)` (алиас
+    `TracedIndex`) оборачивает `add_documents`, `delete`, `similarity_search`,
+    `similarity_search_with_score` в `index` спаны; остальные атрибуты
+    делегируются обёрнутому store.
+  - `@traced(kind="index", name="rebuild")` оборачивает любую sync/async
+    функцию в спан.
+
+### Redaction, pricing, лимиты payload
+
+- `Tracer(store, redactor=True)` редактирует ключи mapping с типичными именами
+  секретов и текстовые значения, похожие на ключи OpenAI/Anthropic, AWS id,
+  GitHub token, Bearer token и JWT. Можно передать `redactor=False` или
+  кастомный `Redactor`. Redaction — best-effort и не гарантирует обнаружение
+  произвольных непрозрачных секретов.
+- `Tracer(store, pricing=Pricing({"gpt-4o-mini": ModelPrice(0.15, 0.60)}))`
+  добавляет `metadata.cost_usd` в `llm`/`embedding` спаны по token usage.
+  `Pricing.default()` содержит небольшую иллюстративную таблицу цен.
+- `max_payload_chars` ограничивает сохраняемый JSON; слишком большие значения
+  сохраняются как
+  `{"__fast_assistant_truncated__": true, "original_chars": ..., "preview": ...}`.
+
+## 2. Dashboard (FastAPI, опциональный extra `web`)
+
+Dashboard — FastAPI-приложение/роутер; установите `pip install 'fast_assistant[web]'`
+(`fastapi`, `uvicorn`). Подключайте trace router в свой app:
+
+```python
+from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
+
+from fast_assistant.web import create_chat_router, create_trace_router
+
+app = FastAPI(title="Support")
+app.include_router(create_chat_router(assistant, request_factory=...))
+app.include_router(create_trace_router(assistant.store))
+app.mount("/", StaticFiles(directory="web", html=True), name="web")
+```
+
+Отдельный dashboard:
+
+```python
+from fast_assistant.web import create_dashboard_app, serve_dashboard
+
+app = create_dashboard_app("fast_assistant_traces.db", prune_days=30, keep_last=1000)
+serve_dashboard("fast_assistant_traces.db", host="127.0.0.1", port=8000)
+```
+
+CLI:
+
+```bash
+fast_assistant-dashboard --db fast_assistant_traces.db --port 8000 \
+  --prune-days 30 --keep-last 1000 --username admin --password secret
+```
+
+Маршруты:
+
+- UI: `/traces` (список/фильтры/сортировка), `/traces/{id}` (shareable
+  deep-link), `/sessions` (сессии по `session_id` из metadata/`thread_id`).
+- Read API: `GET /api/traces` возвращает `{items, total, limit, offset,
+  stats}` с фильтрами `q`, `status`, `name`, `kind`, `tag`, `thread_id`,
+  `session_id`, сортировкой `sort` (`started_at`, `finished_at`,
+  `duration_ms`, `name`, `status`, `span_count`), `order`, `limit` (≤ 500) и
+  `offset`. `stats` агрегирует подходящие трейсы/спаны: статусы, duration/avg,
+  число спанов, LLM/tool спаны, токены и `cost_usd`.
+  `GET /api/traces/{id}?span_limit=&span_offset=` пагинирует спаны (по
+  умолчанию 500, максимум 5000) и отдаёт `span_total`; `GET
+  /api/traces/export` скачивает отфильтрованные полные трейсы JSON (лимит
+  `export_limit`, по умолчанию 500).
+- Review-аннотации: `GET/POST /api/traces/{id}/tags` и `DELETE
+  /api/traces/{id}/tags/{tag}` сохраняют теги + заметки ревьюера в SQLite
+  (каскадно удаляются с трейсом); `POST /api/traces/tags` и
+  `POST /api/traces/tags/remove` массово ставят/снимают теги; `GET /api/tags` —
+  словарь тегов.
+- Сессии: `GET /api/sessions` (поиск + пагинация) и
+  `DELETE /api/sessions/{session_id}` (удаляет все трейсы сессии).
+- Мутации/live: `DELETE /api/traces/{id}`, `POST /api/prune` (возраст/keep-last),
+  `GET /api/events` (SSE-поток изменений + периодические keepalive-комментарии),
+  `/health` (отдельный app).
+
+`create_trace_router(..., username=..., password=...)` включает HTTP Basic auth
+для всех эндпоинтов/UI-страниц/мутаций тегов. `prefix=` монтирует роутер под
+своим путём; ссылки UI также учитывают внешний `include_router(prefix=...)` и
+ASGI `root_path` для reverse proxy. Обращения к SQLite выполняются в
+threadpool, не блокируя event loop. `install_security_headers(app)` из
+`fast_assistant.web.common` добавляет `nosniff`, frame-deny, referrer и CSP.
+UI использует dark/light дизайн-систему в стиле reactifact: sidebar
+Traces/Sessions, toolbar с pills и filter chips, сортируемую таблицу трейсов
+с выбором строк/массовыми тегами, отдельную страницу трейса с review-
+аннотациями и фильтрами/поиском по спанам. Tool-спаны видны в UI: счётчики
+в списке (`tools` колонка/статистика), `Work` summary, цветные `TOOL` pills и
+quick filters; payload'ы и JSON-строки выводятся pretty-printed. На странице
+трейса также есть карточка `Chain` (trace → узлы → вложенные tool/LLM вызовы,
+клик прокручивает/раскрывает спан) и иерархическое дерево спанов по
+`parent_id`: раскрывая node, видно полученные артефакты (`Received
+artifacts`), результат (`Produced artifact`), metadata и вложенные tool/LLM
+спаны; у tool — `Tool args` / `Tool result`; фильтры сохраняют цепочку
+предков найденных спанов. В раскрытых карточках показываются компактные
+превью артефактов (обрезанные, с градиентом) и ссылка `expand`; клик по
+превью/`expand` открывает полный pretty-printed payload в модальном окне
+(есть copy, закрытие по Esc/клику вне окна), чтобы большие input/output не
+загромождали страницу.
+
+### Настраиваемые колонки (`TraceColumn`)
+
+Добавляйте проектные колонки в таблицу/детали трейса, как `TraceColumn` в
+reactifact:
+
+```python
+from fast_assistant import TraceColumn
+from fast_assistant.web import create_trace_router
+
+app.include_router(
+    create_trace_router(
+        store,
+        columns=[
+            TraceColumn(
+                label="Question",
+                span="route",
+                field="message.text",
+                direction="input",
+                index=0,
+                scope="session",
+            ),
+            TraceColumn(label="Intent", span="route", field="domain", direction="output"),
+            TraceColumn(label="Tool", kind="tool", field="order_id", direction="input"),
+            TraceColumn(label="Reply", field="reply", direction="output"),
+        ],
+    )
+)
+```
+
+- `field` — dotted-path в trace/span `input` / `output` / `metadata` (пусто =
+  весь payload; числовые сегменты индексируют список, нечисловые берут первый
+  элемент; JSON-строки парсятся).
+- `span=` фильтрует по имени span/узла (аналог `agent=` в reactifact);
+  `kind=` — по kind спана (`node`, `llm`, `tool`, `retriever`, `embedding`,
+  `index`, аналог типа артефакта).
+- `direction`: `input` / `output` / `metadata` / `any`; `index` выбирает среди
+  подходящих спанов/трейсов (`-1` последний, `0` первый); `scope="session"`
+  читает хронологически по всем трейсам сессии (`scope="run"` — алиас для
+  `"trace"`).
+- Нет значения — `default` (`—`). `GET /api/columns` отдаёт настроенные
+  колонки; в списке они в `items[].fields`, в детали — `fields`, в export —
+  `items[].fields`. В UI списка есть column chooser (хранится в localStorage),
+  а в детали — карточка `Fields` с pretty-printing JSON.
+Опциональный retention при старте (`prune_days`, `keep_last`) применяется в
+`create_dashboard_app`/CLI.
+
+**Граница безопасности:** без `username`/`password` trace router не имеет
+аутентификации. Отдельный CLI слушает `127.0.0.1`; защищайте Basic auth или
+аутентифицирующим reverse proxy перед публикацией trace payload'ов.
+
+## 3. OTLP export
+
+```python
+from fast_assistant import build_otlp_payload, export_otlp
+
+payload = build_otlp_payload(
+    [store.get_trace(trace_id)],
+    service_name="support-agent",
+)
+export_otlp(
+    store,
+    "http://collector:4318/v1/traces",
+    trace_id=None,          # опционально: фильтр по одной трассе
+    limit=1000,
+    headers={"Authorization": "Bearer ..."},
+    timeout=5.0,
+    service_name="support-agent",
+)
+```
+
+`build_otlp_payload` формирует `ExportTraceServiceRequest` JSON с resource-
+атрибутами, корневым/дочерними спанами, parent links, GenAI model/token
+атрибутами, статусом и стоимостью. `export_otlp` отправляет его POST-запросом;
+если передан путь, сам создаёт и закрывает `TraceStore`. Используйте TLS и
+доверенный endpoint.
+
+## 4. Evals и CI gates
+
+```python
+from fast_assistant import (
+    EvalCase,
+    Gate,
+    check_gate,
+    evaluate_graph,
+    exact_match,
+    llm_judge,
+)
+
+cases = [
+    EvalCase(
+        id="one",
+        input={"question": {"text": "hello"}},
+        expected={"text": "A:hello"},
+    )
+]
+report = evaluate_graph(
+    graph,
+    cases,
+    extract="answer",
+    metrics={
+        "exact_match": exact_match(),
+        "judge": llm_judge(my_judge_model, rubric="accurate?", threshold=0.7),
+    },
+)
+report.save("eval_report.json")
+report.save_html("eval_report.html")
+
+gate = Gate(min_pass_rate=1.0, min_scores={"exact_match": 1.0}, max_errors=0)
+result = check_gate(report, gate)
+result.assert_passed()
+```
+
+### Датасеты и метрики
+
+- `EvalCase`: `id`, `input`, `expected`, `metadata`, `tags`; `load_cases` читает
+  JSON-массив / `{"cases": [...]}` / JSONL; `save_cases` пишет JSON/JSONL.
+- Детерминированные метрики: `exact_match`, `contains`, `regex`,
+  `numeric_tolerance`; кастомные callable возвращают `MetricResult`, `bool` или
+  число (и могут быть async в async-раннерах).
+- `llm_judge(model, rubric=..., threshold=..., prompt_builder=..., parser=...,
+  cache=JudgeCache(...), budget=JudgeBudget(max_calls=..., max_chars=...))`:
+  - принимает callable, sync/async `invoke`/`ainvoke` LangChain-модели;
+  - парсит JSON-вердикт `{"score": 0..1, "passed": bool, "reason": ...}` с
+    терпимым fallback по code fence/тексту;
+  - cache hits не тратят модель и бюджет; превышение бюджета —
+    `JudgeBudgetExceeded`.
+- Раннеры: `evaluate` (thread pool через `max_workers`), `evaluate_async`
+  (семафор `max_concurrency`), `evaluate_graph`, `evaluate_graph_async`.
+  Исключения кейсов сохраняются в `CaseResult.error`, остальные кейсы
+  продолжают выполняться.
+- Отчёты: `EvalReport` со summary/metric scores, JSON
+  (`save`/`load_report`) и self-contained HTML (`to_html`/`save_html`);
+  `CaseResult` содержит duration, trace id и error.
+- Baseline gates: `compare_reports(baseline, current)` строит `ReportDiff`
+  (regressions/improvements/new/removed/metric deltas);
+  `BaselineGate(max_regressions, max_pass_rate_drop, max_metric_drops,
+  fail_on_removed_cases).check(...)` возвращает `GateResult`.
+
+### Config-driven CLI
+
+```bash
+fast_assistant-eval run config.json [more.json ...] --jobs 4 [--json]
+fast_assistant-eval gate report.json --min-pass-rate 1 --min-score exact_match=1 \
+  --max-errors 0 --json
+fast_assistant-eval diff baseline.json current.json --max-regressions 0 \
+  --max-metric-drop exact_match=0.05
+fast_assistant-eval show report.json --html
+# через модуль
+python -m fast_assistant.evals run examples/eval_config.json
+```
+
+Ключи JSON/TOML конфига: `target` (`module:attr` граф/callable), `cases` (путь
+или inline список), `extract`/`output`, `metrics`, `mode` (`sync`/`async`),
+`max_concurrency`, `tracer`, `name`, `report`, `gate`, `baseline` (путь или
+inline report), `baseline_gate`. Коды выхода: `0` успех, `1` провал gate/report,
+`2` ошибка использования/конфига.
+
+**Граница доверия:** конфиги импортируют ссылки `module:attribute` через
+`importlib`. Считайте конфиги и импортируемые модули доверенным кодом; не
+запускайте недоверенные eval-конфиги в привилегированном CI.
+
+## 5. Production-заметки
+
+- Поддерживаемые версии Python: 3.11, 3.12, 3.13; core-зависимости только
+  `langgraph` и `pydantic`.
+- `TraceStore` использует SQLite WAL и busy timeouts; всё равно ограничивайте
+  права на файл и retention (`prune_days`/`keep_last`). `close()` идемпотентен.
+- Не передавайте секреты в трассируемые payload'ы намеренно. Redaction —
+  страховка, а не гарантия для непрозрачных данных.
+- Replay-файлы и чекпоинты — доверенные локальные данные; валидируйте их при
+  пересечении границ доверия.
+- Доставка outbox — at-least-once, не exactly-once; idempotency keys обязательны
+  для реальных внешних эффектов.
+- Replay моделей/инструментов покрывает только вызовы LangChain; произвольные
+  side effects узлов и порядок параллельных reducer'ов — ответственность
+  приложения.
+
+См. также `../../SECURITY.md` в корне репозитория.

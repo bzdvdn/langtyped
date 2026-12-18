@@ -1,0 +1,79 @@
+# Документация fast_assistant
+
+[Индекс документации](README.md) · [Быстрый старт](quickstart.md) · [Руководство](guide.md) · [Эксплуатация](operations.md) · [Миграция](migration.md) · [Архитектура](design.md)  
+[English documentation](../en/README.md)
+
+`fast_assistant` — тонкий типизированный слой для существующих LangGraph-графов:
+типизированные сигнатуры узлов, DI по аннотациям, provenance и аудит,
+детерминированный replay, durable outbox, локальный tracing и evals/gates.
+
+Библиотека **не заменяет LangGraph**. Обработчик `typed_node` компилируется в
+обычный узел LangGraph; `TypedGraph` — опциональный фасад композиции, который
+собирает обычный `StateGraph`/`CompiledStateGraph`. Схема состояния, reducer'ы,
+checkpointer, `Command`/`Send`, `interrupt`, стриминг и совместимость со
+Studio/Server остаются нативными.
+
+## Карта документации
+
+| Документ | Что внутри |
+| --- | --- |
+| [Быстрый старт](quickstart.md) | Установка, первый граф с `typed_node`, `TypedGraph`, provenance, outbox, tracing, evals и FastAPI-чат |
+| [Руководство](guide.md) | Полный справочник по `typed_node`, `TypedGraph`, DI, каналам, provenance, хэшированию, replay, outbox и `ChatAssistant`/web-роутерам |
+| [Эксплуатация](operations.md) | Tracing, FastAPI dashboard, OTLP, evals/gates, CLI, безопасность и границы доверия |
+| [Knowledge / RAG](knowledge.md) | `KnowledgeBase`, документы/чанкеры, коннекторы GitLab/S3/Confluence/filesystem/HTTP + инкрементальная синхронизация, LangChain embedding-провайдеры, SQLite/hybrid-индекс, MMR/rerank, оценка retrieval, tracing |
+| [Миграция](migration.md) | Пошаговая миграция с обычных узлов `StateGraph` на `typed_node` |
+| [Архитектура](design.md) | Архитектура, границы модулей, гарантии и ограничения |
+
+## Коротко
+
+```python
+from typing import TypedDict
+
+from langgraph.graph import END, START, StateGraph
+from pydantic import BaseModel
+
+from fast_assistant import ResourceRegistry, typed_node
+
+
+class Question(BaseModel):
+    text: str
+
+
+class Answer(BaseModel):
+    text: str
+
+
+class State(TypedDict, total=False):
+    question: Question
+    answer: Answer
+
+
+class LLM:
+    def complete(self, prompt: str) -> str:
+        return "A:" + prompt
+
+
+registry = ResourceRegistry()
+registry.register(LLM, LLM())
+
+
+def answer(question: Question, llm: LLM) -> Answer:
+    return Answer(text=llm.complete(question.text))
+
+
+builder = StateGraph(State)
+builder.add_node("answer", typed_node(answer, state_schema=State, registry=registry))
+builder.add_edge(START, "answer")
+builder.add_edge("answer", END)
+graph = builder.compile()
+```
+
+Требования: Python 3.11+, `langgraph>=1.0,<2`, `pydantic>=2.10`. Tracing
+core, evals и OTLP используют только стандартную библиотеку и core-зависимости.
+Опциональный extra `web` добавляет FastAPI/uvicorn для роутеров
+`ChatAssistant` и trace dashboard; `langchain` — LangChain 1.x провайдеры
+(включая `langchain-openai`) для примеров `create_agent` и knowledge/RAG;
+`knowledge` добавляет `httpx` для HTTP/GitLab/Confluence-коннекторов, а
+`knowledge-s3`/`knowledge-gcs`/`knowledge-azure` — соответствующие cloud SDK.
+
+Команды установки и чек-лист разработки — в корневом [README](../../README.md).

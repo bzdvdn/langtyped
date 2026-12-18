@@ -1,0 +1,402 @@
+# Guide
+
+This guide covers the authoring and runtime contracts of `fast_assistant`:
+`typed_node`, `TypedGraph`, dependency injection, typed channels, provenance,
+state hashing, record/replay and the durable outbox.
+
+## 1. `typed_node`
+
+`typed_node` wraps one Python handler into a normal LangGraph node. It does not
+replace the graph runtime or state schema.
+
+```python
+builder = StateGraph(State)
+builder.add_node("answer", typed_node(answer, state_schema=State, registry=registry))
+```
+
+Signature rules:
+
+- Every parameter and the return value must be annotated.
+- Inputs are bound in this order: explicit `Annotated[T, Channel("field")]`,
+  parameter name matching a state field, then a unique compatible model type.
+- If several state fields share one type, pass `Channel("field")`. Ambiguity
+  raises `ContractError` when the node is created.
+- Scalar state values require an explicit channel on both input and output.
+- A handler returns a Pydantic model, a `list[Model]`, `None`, or a LangGraph
+  `Command`/`Send` (annotated as `Command[Literal[...]]` etc.).
+- Returning a list for a single-value state field raises `ContractError`.
+- JSON-shaped dictionaries in state are coerced to the declared Pydantic model
+  at the node boundary. Missing required values raise `MissingInputError`.
+
+Optional parameters (`T | None`) allow a missing input to become `None`; a
+`list[T]` parameter receives `[]` when its state field is empty (unless the
+parameter itself is optional). The decorator form `@typed_node(...)` is also
+supported, including `name="..."`.
+
+### `Command` and `Send`
+
+A handler annotated as returning `Command[Literal["next"]]` may return
+`Command(goto=..., update=..., resume=...)`. Provenance and outbox entries are
+merged into `Command.update` automatically when those state channels are
+declared. `Send` is passed through unchanged; outbox actions collected in a
+node that returns `Send` raise an error because `Send` has no state update.
+
+## 2. `TypedGraph`
+
+`TypedGraph` is an optional thin composition facade for graphs whose nodes
+share a schema, resource registry, context schema and dispatchers:
+
+```python
+tg = TypedGraph(
+    State,
+    registry=registry,              # optional; otherwise creates a new registry
+    resources={LLM: llm},           # optional convenience registrations
+    context_schema=RequestContext,  # optional LangGraph context schema
+    dispatchers={"notify": notify}, # optional outbox kind -> dispatcher map
+    default_dispatcher=fallback,    # optional outbox fallback
+)
+
+tg.register(DB, db).factory(Client, make_client, scope="run")
+tg.override(LLM, fake_llm)          # useful in tests
+
+@tg.typed_node
+def retrieve(question: Question, llm: LLM) -> Evidence:
+    ...
+
+@tg.typed_node(name="answer")
+def reply(evidence: list[Evidence]) -> Answer:
+    ...
+
+tg.add_edge(START, "retrieve").add_edge("retrieve", "answer").add_edge("answer", END)
+compiled = tg.compile(checkpointer=checkpointer)
+```
+
+- `@tg.typed_node` (or `@tg.typed_node(name="...")`, or `tg.typed_node(fn)`)
+  compiles the function with the graph's schema/registry/context and adds it to
+  the native `StateGraph`.
+- `tg.builder` is that native `StateGraph`; use it for raw nodes, custom node
+  options, advanced conditional edges and anything else LangGraph supports.
+- `tg.add_edge` and `tg.add_conditional_edges` are thin native delegates that
+  return `self`. `tg.compile(**kwargs)` delegates directly to `StateGraph`.
+- Resources must be registered before decorating a node that depends on them,
+  because the node contract is validated during decoration.
+- `TypedGraph` owns no runtime, checkpointer, streaming loop or custom
+  channel model; the compiled result is a normal LangGraph `CompiledStateGraph`.
+
+### Outbox dispatchers on `TypedGraph`
+
+`register_dispatcher(kind, fn)` maps an `OutboxAction.kind` to a handler;
+`default_dispatcher(fn)` supplies a fallback. `dispatch(action)` runs the
+selected handler (sync or async) and raises `MissingDispatcherError` when none
+matches.
+
+```python
+tg.register_dispatcher("notify", send_email)
+tg.default_dispatcher(fallback_handler)
+
+report = tg.drain_outbox_sync(compiled, config)
+# async:
+report = await tg.drain_outbox(compiled, config)
+tg.retry_failed(compiled, config)
+```
+
+`drain_outbox` / `drain_outbox_sync` / `retry_failed` delegate to the module
+helpers using `self.dispatch`.
+
+## 3. Dependency injection
+
+`ResourceRegistry` is keyed by type, `ResourceKey`, or another validated key:
+
+```python
+registry = ResourceRegistry()
+registry.register(LLM, real_llm)
+registry.override(LLM, fake_llm)
+registry.factory(DB, make_db, scope="run")   # "run" or "call"
+```
+
+Resolution order for a resource parameter: active `resource_scope` overrides →
+static registry value → factory → LangGraph `Runtime.context` → `None` if
+optional; otherwise `MissingResourceError`.
+
+- `Injected[T]` / `Depends[T]` is the annotation alias that forces injection.
+- `ResourceKey[T]("primary")` distinguishes multiple resources of one type.
+- `scope="run"` caches the factory result for the current run scope;
+  `scope="call"` creates it per node invocation. A sync node cannot resolve an
+  async factory (`TypeError`); use an async node/graph for async factories.
+- `context_schema=...` on `typed_node`/`TypedGraph` lets LangGraph
+  `Runtime.context` satisfy resources by whole value, field, or `ResourceKey`
+  name.
+- `with resource_scope({Key: value}):` opens a per-run scope manually.
+  `TracedGraph` opens one automatically when no outer scope is active, so
+  run-scoped factories are shared across nodes of one traced run and do not
+  leak across runs. An explicit outer `resource_scope` is preserved.
+- Built-in injected values: `Runtime[Context]`, `RunnableConfig`,
+  `StreamWriter`, `BaseStore`, and the per-invocation `Outbox` collector.
+
+## 4. Channels, reducers and state
+
+`Channel("name")` explicitly binds a parameter/return to a state field.
+`Relate("relation")` sets the provenance relation for an input parameter
+(default `derived_from`).
+
+Built-in reducers live in `fast_assistant.state`:
+
+- `append_reducer` appends values to a list channel;
+- `provenance_reducer` stores provenance records keyed by deterministic id;
+- `bounded_provenance_reducer(n)` keeps only the newest `n` provenance records;
+- `outbox_reducer` merges outbox actions by deterministic id and enforces
+  status transitions.
+
+The library never changes your existing single/list field semantics; list
+fields keep your reducers unless you opt into provenance/outbox fields.
+
+## 5. Provenance and audit
+
+Opt in by declaring one hidden state channel:
+
+```python
+__fast_assistant_provenance__: Annotated[list[dict[str, Any]], provenance_reducer]
+```
+
+Then `typed_node` records content-addressed artifact hashes, inputs, outputs,
+`derived_from`/`Relate(...)` edges, and `Command` updates. Record ids are
+derived from canonical content (not random task/checkpoint ids), so repeated
+runs produce stable records and state fingerprints.
+
+Queries:
+
+```python
+from fast_assistant import (
+    provenance_report,
+    state_hash,
+    state_provenance,
+    verify_provenance,
+    verify_state_hash,
+)
+
+view = state_provenance(state, State, Answer)   # or "answer" / a value
+view.edges
+view.value(view.target)
+view.to_mermaid()
+
+report = provenance_report(state, State, Answer)
+report.to_dict()
+report.to_json()        # canonical JSON
+report.to_markdown()
+
+assert verify_provenance(state, State, Answer)
+assert verify_state_hash(state, State, state_hash(state, State))
+```
+
+`state_hash(state, State, include_provenance=True, exclude_fields=())`
+hashes declared schema fields plus normalized/sorted provenance and outbox
+records while ignoring volatile runtime ids and timestamps. `verify_state_hash`
+uses constant-time comparison.
+
+## 6. Canonical hashing
+
+`fast_assistant.hashing` defines the one canonical JSON profile used everywhere:
+
+- sorted keys, compact separators, UTF-8, finite numbers only (`NaN`/`Infinity`
+  raise `CanonicalizationError`);
+- deterministic set ordering; support for Pydantic models (including nested
+  models), dataclasses, enums, datetime/date/time and bytes;
+- recursive transient exclusion: `transient_fields` class attribute on
+  Pydantic models/dataclasses, or `field(metadata={"transient": True})` on
+  dataclasses;
+- `content_hash(value, domain=...)` returns bare sha256 hex;
+  `domain_hash(domain, value)` returns `sha256:...`;
+  `verify_domain_hash` uses `hmac.compare_digest`;
+- mapping keys colliding after string conversion raise `CanonicalizationError`.
+
+## 7. Record/replay and checkpoints
+
+Model wrappers are normal `BaseChatModel` instances and can be injected through
+`ResourceRegistry`:
+
+```python
+from fast_assistant import RecordingChatModel, ReplayChatModel
+
+recorder = RecordingChatModel(real_model, "llm.jsonl", model_label="model-a")
+replay = ReplayChatModel("llm.jsonl", model_label="model-a")
+```
+
+LLM calls are keyed by model label, messages, stop sequence and bound kwargs
+(including normalized `bind_tools` schemas); responses preserve message
+content, tool calls and usage metadata. A divergent prompt/key raises
+`ReplayMiss` and never calls a live model.
+
+Prefer fast_assistant's decorator over LangChain's `@tool` when defining tools:
+
+```python
+from fast_assistant import typed_tool
+
+@typed_tool
+def lookup_order(order_id: str) -> str:
+    """Look up an order by id."""
+    return f"order:{order_id}"
+
+# LangChain-compatible (StructuredTool subclass), works with create_agent/ToolNode.
+agent_tools = [lookup_order]
+
+# Built-in record/replay wrappers (no manual wrapper construction needed):
+recorded_tool = lookup_order.recording("tools.jsonl")
+replayed_tool = lookup_order.replaying("tools.jsonl")
+```
+
+`@typed_tool` infers a Pydantic args schema from the typed signature, uses the
+docstring (or `description=`) as tool description, supports sync and async
+functions, optional `args_schema=`, `name=`, `return_direct=`,
+`response_format=`, tags/metadata, and returns a `TypedTool` that behaves like
+a normal LangChain `StructuredTool`.
+
+Manual wrappers remain available for existing LangChain `@tool` objects:
+
+```python
+from fast_assistant import RecordingTool, ReplayTool
+
+recorded_tool = RecordingTool(my_tool, "tools.jsonl")
+replayed_tool = ReplayTool(my_tool, "tools.jsonl")
+```
+
+Tool calls are keyed by `(tool name, normalized input)`, replayed FIFO for
+repeated identical calls, replayed exceptions raise `RuntimeError` when
+replayed, and mismatches raise `ReplayMiss`.
+
+Reproducibility helpers:
+
+```python
+report = verify_run(lambda: graph.invoke(...), state_schema=State, repeat=2)
+report.ok / report.hashes / report.assert_ok()
+
+views = checkpoint_history(graph, config, state_schema=State, limit=10)
+view = state_at_checkpoint(graph, config, checkpoint_id, state_schema=State)
+```
+
+`checkpoint_history` and `state_at_checkpoint` are read-only reads of LangGraph
+`get_state_history`/`get_state`; they never execute nodes or dispatch outbox
+actions. A nonexistent checkpoint returns `None`.
+
+Limits: replay covers LangChain model/tool calls, not arbitrary network or
+database side effects inside your own handlers. Deterministic external I/O,
+reducer ordering and checkpoint storage remain application responsibilities.
+
+## 8. Durable outbox
+
+Declare the outbox state field and inject `Outbox`:
+
+```python
+class State(TypedDict, total=False):
+    question: Question
+    answer: Answer
+    __fast_assistant_outbox__: Annotated[list[OutboxAction], outbox_reducer]
+
+def answer(question: Question, outbox: Outbox) -> Answer:
+    outbox.act(
+        "notify",
+        key=f"notify:{question.text}",       # stable idempotency key
+        payload={"to": "user@example.com"},
+    )
+    return Answer(text=question.text)
+```
+
+- `outbox.act(kind, key, payload=...)` and `outbox.enqueue(action)` record
+  intents; the node performs no network/IO itself.
+- Action ids are derived from canonical `(kind, key)`, so re-runs, retries, or
+  parallel producers with the same key collapse to one intent.
+- Actions commit atomically with the node state update (including
+  `Command.update`). Actions collected before an exception or `interrupt()` are
+  discarded.
+- `dispatched` is terminal and cannot be reset by a re-emitted `pending`;
+  `failed` is reset only by explicit `retry_failed` / `aretry_failed`.
+- Dispatchers receive one `OutboxAction`; sync and async dispatchers are both
+  supported. A dispatcher exception marks the action `failed` with incremented
+  `attempts` and `error`, calls `on_error` if supplied, leaves other actions
+  pending and re-raises (fail-loud).
+- `drain_outbox_sync` / `await drain_outbox` process pending actions in creation
+  order and persist status via `update_state`/`aupdate_state`; the graph must
+  have a checkpointer.
+- Helper APIs: `outbox_actions(state)`, `pending_outbox(state)`,
+  `OutboxDrainReport(dispatched, failed, remaining)`,
+  `flush_pending_actions[_sync]` aliases.
+
+Delivery is **at-least-once**: a crash between an external send and writing
+`dispatched` can re-send, so the external system must be idempotent on
+`action.key`. `fast_assistant` owns no background scheduler or broker; run drain on
+startup/timers and retry/backoff policy in your application.
+
+## 9. ChatAssistant and FastAPI web routers
+
+`fast_assistant.chat.ChatAssistant` is a full transport-independent assistant for
+any compiled graph with a checkpointer:
+
+```python
+from langgraph.checkpoint.memory import InMemorySaver
+from fast_assistant.chat import ChatAssistant
+
+assistant = ChatAssistant(
+    graph.compile(checkpointer=InMemorySaver()),
+    input_builder=lambda turn: {"question": Question(text=turn.message)},
+    # context_builder=lambda turn: RequestContext(user=(turn.request or {}).get("user")),
+    typed_graph=tg,               # optional: drains typed outbox after a turn
+    state_schema=State,           # optional: adds state_hash to reply events
+    trace_store="fast_assistant_traces.db",
+    trace_name="support",
+)
+```
+
+It handles session history, turn/thread ids, `ChatEvent` streaming (`stage`,
+`question`, `approval`, `reply`, `error`), `ask(...)` interrupts and resume,
+provenance counts, outbox draining and LangGraph traces. Public API:
+
+- `async for event in assistant.stream(message, session_id, request={...})`
+- `terminal = await assistant.invoke(message, session_id, request={...})`
+- `async for event in assistant.answer(thread_id, approved=..., text=..., note=..., request={...})`
+- `assistant.history(session_id)`, `assistant.clear(session_id)`,
+  `assistant.has_pending(thread_id)`, `assistant.pending_kind(thread_id)`,
+  `assistant.close()`
+
+`ChatTurn` passed to `input_builder`/`context_builder` contains `message`,
+`session_id`, `turn_id`, `thread_id` and the per-request `request: Mapping`.
+Users/auth, extra context and metrics belong to those hooks and the app's
+FastAPI routes.
+
+Install the optional `web` extra for FastAPI integration
+(`pip install 'fast_assistant[web]'` -> `fastapi`, `uvicorn`). FastAPI is imported
+lazily; core `fast_assistant` stays usable without it. Choose only the routers you
+need:
+
+```python
+from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
+
+from fast_assistant.web import create_chat_router, create_trace_router
+
+app = FastAPI(title="Northstar Support")
+app.include_router(create_chat_router(assistant))
+app.include_router(create_trace_router(assistant.store))
+app.mount("/", StaticFiles(directory="web", html=True), name="web")
+```
+
+Default chat endpoints (`prefix="/api"`):
+`POST /api/chat` (SSE `ChatEvent` frames), `POST /api/answer` (SSE HITL
+resume), `GET /api/history`, `DELETE /api/session`, `GET /api/health`.
+Override them via `ChatRoutes` or `prefix`; supply `request_factory` to build
+per-request mapping (for `X-User` or verified auth). `create_trace_router`
+provides the paginated `/api/traces` API (filters, sorting, aggregate
+stats), configurable `TraceColumn` fields (`columns=[...]`), `/api/traces/export`,
+review tags, sessions, `/api/prune`, SSE `/api/events` and the `/traces` +
+`/sessions` UI, with optional HTTP Basic auth (`username`/`password`) and
+mount-prefix/reverse-proxy aware links.
+
+Frontends live in each example (`StaticFiles(...)`); the framework does not
+impose a UI. See `examples/support_chat` and `examples/devops` for complete
+FastAPI apps.
+
+## 10. Interaction and streaming helpers
+
+- `ask(request, response_model=..., kind=...)` wraps `interrupt()` with a typed
+  request payload and validates the resumed value with Pydantic; resume with
+  `Command(resume=value)` on the same thread/checkpointer.
+- `emit(event)` and `parse_event(Event, chunk)` wrap LangGraph custom streaming
+  (`stream_mode="custom"`) with typed Pydantic/dataclass events.

@@ -1,0 +1,198 @@
+# Design and architecture
+
+Version `0.1.0`. Core dependencies: `langgraph>=1.0,<2` and `pydantic>=2.10`;
+tracing core, evals and OTLP use only the standard library. Optional extras:
+`web` (`fastapi`, `uvicorn`) for `ChatAssistant` routers and the FastAPI trace
+dashboard; `langchain` for the `create_agent` example and embedding providers;
+`knowledge` (`httpx`) plus `knowledge-s3`/`knowledge-gcs`/`knowledge-azure` for
+remote source connectors.
+
+## 1. Product boundary
+
+**`fast_assistant` is a thin typed/operations layer for existing LangGraph graphs.**
+The primary authoring unit is `typed_node`: it compiles a Python handler into a
+normal LangGraph node without changing the state schema, edges, checkpointer,
+`Command`/`Send`, `interrupt`, streaming or Studio/Server compatibility.
+
+`TypedGraph` is an optional thin composition facade over a native `StateGraph`:
+it owns shared schema/resources/context/dispatcher configuration and node
+registration, but **no runtime**. It must not become an `App`-style runtime or
+replacement graph engine.
+
+## 2. `typed_node` and `TypedGraph`
+
+- **Signature contracts.** Inputs are bound by explicit
+  `Annotated[T, Channel("field")]`, parameter name, or unique model type.
+  Ambiguity fails at node creation with `ContractError`, never silently routes
+  to the wrong field. Pydantic coercion happens at the node boundary; missing
+  inputs raise `MissingInputError`.
+- **State semantics.** Single fields stay single, lists keep user reducers.
+  Scalar fields require explicit channels. `Command`/`Send`/conditional edges/
+  `interrupt`/raw nodes remain native escape hatches.
+- **DI.** `ResourceRegistry` resolves overrides → static values → factories
+  (`scope="run"|"call"`) → `Runtime.context` via `context_schema` → optional
+  `None`. `Injected`/`Depends`, `ResourceKey`, and per-run `resource_scope`
+  cover explicit injection and lifecycle. `TracedGraph` opens an implicit run
+  scope when none is active.
+- **`TypedGraph`.** Shared schema/registry/context + decorator
+  `@tg.typed_node` (auto-adds the node to `builder`) + native delegates
+  `add_edge`, `add_conditional_edges`, `compile`. Outbox dispatchers are
+  registered by `action.kind` with optional default; `dispatch`,
+  `drain_outbox[_sync]`, `retry_failed` delegate to outbox helpers.
+- **Provenance opt-in.** Declaring
+  `__fast_assistant_provenance__: Annotated[list[dict[str, Any]], provenance_reducer]`
+  records deterministic content-addressed artifacts, edges (`derived_from` /
+  `Relate("...")`), and `Command` updates. `state_provenance`,
+  `provenance_report` (JSON/Markdown) and `verify_provenance` provide query,
+  audit and verification; `bounded_provenance_reducer(n)` bounds the journal.
+
+## 3. Hashing, replay and outbox
+
+- **Canonical hashing (`fast_assistant.hashing`).** Sorted compact UTF-8 JSON,
+  finite numbers only (`CanonicalizationError` for NaN/Infinity), deterministic
+  sets, recursive Pydantic/dataclass/enum/datetime/bytes handling, explicit
+  `transient_fields` exclusion, mapping key collision rejection.
+  `content_hash(value, domain=...)`, `domain_hash`, constant-time
+  `verify_domain_hash`.
+- **State fingerprints.** `state_hash`/`verify_state_hash` hash declared fields
+  plus normalized, sorted provenance/outbox records while ignoring volatile
+  task/checkpoint/trace ids and timestamps. `exclude_fields` and
+  `include_provenance=False` are available.
+- **Record/replay.** `RecordingChatModel`/`ReplayChatModel` are
+  `BaseChatModel` wrappers injected via `ResourceRegistry`; calls are keyed by
+  model label, messages, stop and bound kwargs (`bind_tools`, temperature,
+  structured output), responses preserve content/tool_calls/usage_metadata;
+  divergence raises `ReplayMiss`. `RecordingTool`/`ReplayTool` key by
+  `(tool, input)`, FIFO replay repeated calls, replay exceptions and raise
+  `ReplayMiss` on mismatch. `verify_run`/`averify_run` compare `state_hash`
+  across repeats; `checkpoint_history`/`state_at_checkpoint` read LangGraph
+  checkpoints without executing nodes.
+- **Outbox.** `OutboxAction` (`id`, `kind`, `key`, canonical `payload`,
+  `status`, `attempts`, `error`) lives in an opt-in
+  `__fast_assistant_outbox__: Annotated[list[OutboxAction], outbox_reducer]`.
+  `id` is content-derived from `(kind, key)`. `Outbox.act/enqueue` collect
+  intents inside `typed_node`; actions commit atomically with the node result
+  and are discarded on exception/`interrupt()`. `dispatched` is terminal;
+  `failed` is reset only by explicit retry. `drain_outbox[_sync]` dispatches
+  committed pending actions in creation order with sync/async dispatchers,
+  persists status via `update_state`/`aupdate_state`, marks failures and
+  re-raises fail-loud. `MissingDispatcherError` covers unregistered kinds.
+  Delivery is at-least-once; external idempotency on `action.key`, retry/backoff
+  policy and periodic drain belong to the application.
+
+## 4. Modules
+
+```
+src/fast_assistant/
+  annotations.py       Inject/Injected/Depends/Channel/Relate/ResourceKey
+  errors.py            ContractError, Missing*Error, GateFailure,
+                       JudgeBudgetExceeded, MissingDispatcherError
+  hashing.py           canonical JSON, content/domain hashes, transient fields
+  injection/           registry, factories, per-run scope, context lookup
+  state/               channels/reducers, provenance graph/report
+  graph/
+    typed_graph.py     TypedGraph composition facade
+    typed_node.py      thin public typed_node facade + query re-exports
+    compiler.py        handler contract -> validated NodePlan
+    wrapper.py         sync/async LangGraph node runtime wrapper
+    signature.py       parameter/return signature analysis
+    schema.py          state schema fields, binding and coercion
+    provenance_records.py / provenance_query.py / provenance_normalize.py
+    state_hash.py      deterministic state fingerprints
+    node.py            compatibility facade for internal imports
+  replay/              models.py, tools.py, verify.py, checkpoints.py, common.py
+  outbox/              model.py, state.py, dispatch.py
+  chat/                assistant.py: ChatAssistant, ChatEvent, ChatTurn, HITL/sessions
+  web/                 lazy FastAPI boundary (optional ``web`` extra):
+                       common.py (ChatRoutes/models/security headers), chat.py
+                       (create_chat_router), trace.py (create_trace_router,
+                       create_dashboard_app), templates/ (traces.html, sessions.html, traces.css)
+  _extras.py           optional dependency guard with install hint
+  interaction.py       ask(...) typed interrupt
+  streaming.py         emit / parse_event
+  tools.py             @typed_tool -> TypedTool (LangChain StructuredTool + record/replay helpers)
+  tracing/
+    columns.py         TraceColumn: configurable trace/span field columns
+    store.py           SQLite traces/spans, search, tags, sessions, prune/retention
+    tracer.py          Tracer, ActiveTrace, SpanHandle, span()
+    graph_proxy.py     TracedGraph, trace_graph, implicit run scope
+    callbacks.py       LangChain callbacks -> llm/tool/retriever spans
+    callback_payloads.py  callback payload extraction helpers
+    integrations.py    TracedEmbeddings, TracedVectorStore/Index, @traced
+    redact.py          secret redactor
+    pricing.py         ModelPrice/Pricing, cost_usd
+    otlp.py            OTLP/HTTP JSON export
+    dashboard.py       CLI entry point delegating to the FastAPI dashboard
+  knowledge/
+    models.py          Document/DocumentMeta/RawDocument/Section/Chunk/SearchHit/IngestReport
+    chunk.py           SectionsChunker/AutoChunker/SizeChunker
+    extract.py         extract_document/html_to_document (markdown/text/html/json)
+    connectors/        Connector/ListingConnector protocols + filesystem/http/memory/
+                       gitlab/confluence/s3/gcs/azure connectors
+    embed.py           LangChain Embeddings providers + Hash/Caching/LangChain adapters
+    index.py           MemoryIndex/SqliteIndex (cosine + BM25, reconcile, dimensions, listing fps)
+    retrieval.py       cosine, RRF hybrid fusion, MMR, max-per-document
+    base.py            KnowledgeBase ingest/ingest_connector/search, format_context, query, as_tool
+    eval.py            retrieval metrics + evaluate_kb
+  evals/
+    cases.py           EvalCase, JSON/JSONL loaders
+    metrics.py         exact_match/contains/regex/numeric_tolerance
+    judge.py           llm_judge, JudgeCache, JudgeBudget
+    report.py          CaseResult, EvalReport, JSON/HTML persistence
+    report_html.py     HTML report rendering
+    gate.py            Gate, GateResult, check_gate
+    runner.py          evaluate/evaluate_async/evaluate_graph*
+    baseline.py        compare_reports, ReportDiff, BaselineGate
+    config.py          JSON/TOML config runner (`module:attr` refs)
+    cli.py             fast_assistant-eval run/gate/diff/show
+```
+
+Dependency direction: `typed_node`/`TypedGraph` → state/injection/outbox →
+tracing helpers; `replay` uses graph state_hash and hashing; outbox model is
+independent of graph wrappers; tracing/evals share only serialization/errors.
+No module in `state/`, `injection/` or `hashing.py` imports the graph wrappers.
+
+## 5. Tracing and evals
+
+- `TraceStore` is SQLite WAL with 30s busy timeout and idempotent `close()`.
+  `Tracer` records root traces, durations/status/error, and `span()` child
+  spans; `TracedGraph` wraps any graph/Runnable `invoke/ainvoke/stream/astream`
+  and attaches LangChain callbacks preserving existing ones.
+- `TracerCallbackHandler` creates `llm`/`tool`/`retriever` spans (model,
+  messages, output, token usage, cost, source metadata). Embeddings/vector
+  stores/custom calls have `TracedEmbeddings`, `TracedVectorStore`/`TracedIndex`,
+  `@traced`, or manual `span()`.
+- Redaction and payload truncation (`Redactor`, `max_payload_chars`) are
+  applied before persistence; pricing adds `cost_usd` for llm/embedding spans.
+- Web layer: `ChatAssistant` is transport-independent (sessions, structured
+  `ChatEvent` streaming, HITL resume, traces, provenance, outbox draining).
+  `fast_assistant.web` imports FastAPI lazily and provides pluggable routers:
+  `create_chat_router` (SSE `/api/chat`, `/api/answer`, history, health) and
+  `create_trace_router` (`/api/traces` paginated query/stats, export, review
+  tags, sessions, `/api/prune`, SSE `/api/events`, `/traces` + `/sessions` UI,
+  optional HTTP Basic auth, mount-prefix/reverse-proxy aware links). Examples
+  compose FastAPI + `StaticFiles` with their own frontends; the framework owns
+  no frontend. `create_dashboard_app` is the standalone/CLI wrapper.
+- OTLP export builds `ExportTraceServiceRequest` JSON with resource/service
+  attributes, parent span links, GenAI model/token attributes, status and cost;
+  `export_otlp` POSTs with configurable timeout/headers and closes a store it
+  created itself.
+- Evals: `evaluate*`, deterministic metrics, `llm_judge` with cache/budget,
+  JSON/HTML reports, `Gate` and `BaselineGate`, config-driven CLI. Eval configs
+  resolve `module:attr` references: treat them as trusted code.
+
+## 6. Limits and non-goals
+
+- No own graph runtime/checkpointer/streaming/LLM/tool abstraction; no hosted
+  SaaS, background queue or scheduler.
+- Record/replay covers LangChain model/tool calls only; arbitrary network/DB
+  side effects and parallel reducer ordering are application responsibilities.
+- Outbox is at-least-once with external idempotency keys; runtime cannot make
+  external I/O exactly-once.
+- Provenance grows with node count; use `bounded_provenance_reducer(n)` or
+  application-level snapshots when needed.
+- Redaction is best-effort; never intentionally trace credentials. The trace
+  router has no auth by default (optional HTTP Basic auth); keep it local or
+  behind an authenticated proxy. Replay JSONL files and checkpoints are trusted
+  local data.
+- `Changelog` starts at `0.1.0`; API stabilizes only after real-world use.

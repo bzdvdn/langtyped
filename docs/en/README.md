@@ -1,0 +1,81 @@
+# fast_assistant documentation
+
+[Documentation index](README.md) · [Quickstart](quickstart.md) · [Guide](guide.md) · [Operations](operations.md) · [Migration](migration.md) · [Design](design.md)  
+[Русская документация](../ru/README.md)
+
+`fast_assistant` is a thin, typed toolkit for existing LangGraph graphs: typed node
+signatures, annotation-driven dependency injection, provenance and audit,
+deterministic replay, durable outbox, local-first tracing and evals/gates.
+
+The library does **not** replace LangGraph. A `typed_node` handler is compiled
+into a normal LangGraph node; `TypedGraph` is an optional composition facade
+that builds a normal `StateGraph`/`CompiledStateGraph`. Your state schema,
+reducers, checkpointer, `Command`/`Send`, `interrupt`, streaming and
+Studio/Server compatibility stay native.
+
+## Documentation map
+
+| Document | What is inside |
+| --- | --- |
+| [Quickstart](quickstart.md) | Install, first `typed_node` graph, `TypedGraph`, provenance, outbox, tracing, evals and FastAPI chat |
+| [Guide](guide.md) | Complete reference for `typed_node`, `TypedGraph`, DI, channels, provenance, hashing, replay, outbox and `ChatAssistant`/web routers |
+| [Operations](operations.md) | Tracing, FastAPI dashboard, OTLP, evals/gates, CLI, security and trust boundaries |
+| [Knowledge / RAG](knowledge.md) | `KnowledgeBase`, documents/chunkers, GitLab/S3/Confluence/filesystem/HTTP connectors + incremental sync, LangChain embeddings providers, SQLite/hybrid index, MMR/rerank, retrieval eval, tracing |
+| [Migration](migration.md) | Incremental migration from plain `StateGraph` nodes to `typed_node` |
+| [Design](design.md) | Architecture, module boundaries, guarantees and limits |
+
+## At a glance
+
+```python
+from typing import TypedDict
+
+from langgraph.graph import END, START, StateGraph
+from pydantic import BaseModel
+
+from fast_assistant import ResourceRegistry, typed_node
+
+
+class Question(BaseModel):
+    text: str
+
+
+class Answer(BaseModel):
+    text: str
+
+
+class State(TypedDict, total=False):
+    question: Question
+    answer: Answer
+
+
+class LLM:
+    def complete(self, prompt: str) -> str:
+        return "A:" + prompt
+
+
+registry = ResourceRegistry()
+registry.register(LLM, LLM())
+
+
+def answer(question: Question, llm: LLM) -> Answer:
+    return Answer(text=llm.complete(question.text))
+
+
+builder = StateGraph(State)
+builder.add_node("answer", typed_node(answer, state_schema=State, registry=registry))
+builder.add_edge(START, "answer")
+builder.add_edge("answer", END)
+graph = builder.compile()
+```
+
+Requirements: Python 3.11+, `langgraph>=1.0,<2`, `pydantic>=2.10`. Tracing
+core, evals and OTLP export depend only on the standard library plus core
+dependencies. The optional `web` extra adds FastAPI/uvicorn for
+`ChatAssistant` routers and the trace dashboard; `langchain` adds LangChain 1.x
+providers (`langchain-openai` included) for the `create_agent` and knowledge/
+RAG examples; `knowledge` adds `httpx` for the HTTP/GitLab/Confluence
+connectors, while `knowledge-s3`/`knowledge-gcs`/`knowledge-azure` add their
+cloud SDKs.
+
+See the root [README](../../README.md) for install commands and the project
+checklist.

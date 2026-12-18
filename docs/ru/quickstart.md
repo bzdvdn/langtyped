@@ -1,0 +1,245 @@
+# Быстрый старт
+
+## Требования и установка
+
+- Python 3.11–3.13
+- Основные зависимости: `langgraph>=1.0,<2`, `pydantic>=2.10`
+- Для tracing/evals/OTLP в core третьи зависимости не нужны (стандартная библиотека)
+- Опциональные extras: `web` (`fastapi`, `uvicorn`) для FastAPI-чата/dashboard; `langchain` (провайдеры `langchain` + `langchain-openai`) для `create_agent` и knowledge/RAG-эмбеддингов; `knowledge` (`httpx`) для GitLab/Confluence/HTTP-коннекторов; `knowledge-s3`/`knowledge-gcs`/`knowledge-azure` для облачных хранилищ
+
+```bash
+pip install fast_assistant
+# или
+uv add fast_assistant
+# локальная разработка
+uv sync --all-extras
+```
+
+## 1. `typed_node` внутри существующего графа
+
+Сохраните свой `StateGraph`, схему состояния, reducer'ы, checkpointer и рёбра.
+Оборачивайте обработчики по одному:
+
+```python
+from typing import TypedDict
+
+from langgraph.graph import END, START, StateGraph
+from pydantic import BaseModel
+
+from fast_assistant import ResourceRegistry, typed_node
+
+
+class Question(BaseModel):
+    text: str
+
+
+class Answer(BaseModel):
+    text: str
+
+
+class State(TypedDict, total=False):
+    question: Question
+    answer: Answer
+
+
+class LLM:
+    def complete(self, prompt: str) -> str:
+        return "A:" + prompt
+
+
+registry = ResourceRegistry()
+registry.register(LLM, LLM())
+
+
+def answer(question: Question, llm: LLM) -> Answer:
+    return Answer(text=llm.complete(question.text))
+
+
+builder = StateGraph(State)
+builder.add_node("answer", typed_node(answer, state_schema=State, registry=registry))
+builder.add_edge(START, "answer")
+builder.add_edge("answer", END)
+
+graph = builder.compile()
+state = graph.invoke({"question": {"text": "hi"}})
+assert state["answer"] == Answer(text="A:hi")
+```
+
+`typed_node` привязывает параметры к полям состояния по явному
+`Channel("field")`, затем по имени параметра, затем по уникальному типу модели.
+Неоднозначность полей одного типа сразу даёт `ContractError`.
+
+## 2. Общая конфигурация через `TypedGraph`
+
+`TypedGraph` убирает дублирование `state_schema`/`registry` и хранит реестр
+outbox-диспетчеров:
+
+```python
+from typing import Annotated, TypedDict
+
+from langgraph.checkpoint.memory import InMemorySaver
+from pydantic import BaseModel
+
+from fast_assistant import (
+    END,
+    START,
+    Outbox,
+    OutboxAction,
+    TypedGraph,
+    outbox_reducer,
+)
+
+
+class Question(BaseModel):
+    text: str
+
+
+class Answer(BaseModel):
+    text: str
+
+
+class State(TypedDict, total=False):
+    question: Question
+    answer: Answer
+    __fast_assistant_outbox__: Annotated[list[OutboxAction], outbox_reducer]
+
+
+tg = TypedGraph(State)
+tg.register(LLM, LLM())
+
+
+def send_notification(action: OutboxAction) -> None:
+    print("notify", action.key)
+
+
+tg.register_dispatcher("notify", send_notification)
+
+
+@tg.typed_node
+def answer(question: Question, llm: LLM, outbox: Outbox) -> Answer:
+    outbox.act("notify", key=f"answer:{question.text}")
+    return Answer(text=llm.complete(question.text))
+
+
+tg.add_edge(START, "answer").add_edge("answer", END)
+graph = tg.compile(checkpointer=InMemorySaver())
+
+config = {"configurable": {"thread_id": "demo"}}
+state = graph.invoke({"question": {"text": "hi"}}, config)
+report = tg.drain_outbox_sync(graph, config)
+```
+
+`tg.builder` — это нативный `StateGraph` для raw-узлов и сложной топологии.
+`tg.drain_outbox_sync(graph, config)` использует зарегистрированные диспетчеры;
+`await tg.drain_outbox(graph, config)` — асинхронная форма. Для сохранения
+статусов `dispatched/failed` нужен checkpointer.
+
+## 3. Опциональный provenance и аудит
+
+Добавьте одно поле состояния, чтобы включить контент-адресуемые записи:
+
+```python
+from typing import Annotated, Any, TypedDict
+
+from fast_assistant import (
+    provenance_reducer,
+    provenance_report,
+    state_provenance,
+    verify_provenance,
+)
+
+
+class State(TypedDict, total=False):
+    question: Question
+    answer: Answer
+    __fast_assistant_provenance__: Annotated[list[dict[str, Any]], provenance_reducer]
+
+
+# ...compile and invoke the graph...
+
+view = state_provenance(state, State, Answer)
+print(view.to_mermaid())
+
+report = provenance_report(state, State, Answer)
+print(report.to_markdown())
+assert verify_provenance(state, State, Answer)
+```
+
+## 4. Record/replay и воспроизводимость
+
+```python
+from fast_assistant import (
+    RecordingChatModel,
+    ReplayChatModel,
+    checkpoint_history,
+    state_at_checkpoint,
+    verify_run,
+)
+
+# Оберните реальную LangChain-модель: RecordingChatModel(model, "llm.jsonl", ...)
+# В replay-запуске используйте ReplayChatModel("llm.jsonl", ...).
+report = verify_run(
+    lambda: graph.invoke({"question": {"text": "hi"}}),
+    state_schema=State,
+    repeat=2,
+)
+report.assert_ok()
+```
+
+При расхождении запроса/ключа поднимается `ReplayMiss`; живая модель не
+вызывается. `checkpoint_history` и `state_at_checkpoint` читают чекпоинты и
+строят `CheckpointView` с `state_hash` без выполнения узлов.
+
+## 5. Tracing и evals
+
+```python
+from fast_assistant import Tracer, evaluate_graph, exact_match, trace_graph
+
+traced = trace_graph(graph, tracer=Tracer("traces.db"), name="quickstart")
+report = evaluate_graph(
+    traced,
+    [{"id": "one", "input": {"question": {"text": "hi"}}, "expected": {"text": "A:hi"}}],
+    extract="answer",
+    metrics={"exact_match": exact_match()},
+)
+report.save("eval_report.json")
+```
+
+См. [Эксплуатация](operations.md) — там полные примеры tracing, dashboard,
+OTLP, evals, `Gate`/`BaselineGate` и CLI.
+
+## 6. FastAPI web-чат (extra `web`)
+
+```bash
+uv sync --all-extras   # или: pip install 'fast_assistant[web]'
+uv run python -m examples.support_chat   # http://127.0.0.1:8000
+uv run python -m examples.devops         # http://127.0.0.1:8000
+```
+
+Переиспользуемые части — `fast_assistant.chat.ChatAssistant` и подключаемые
+роутеры `fast_assistant.web`:
+
+```python
+from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
+
+from fast_assistant.chat import ChatAssistant
+from fast_assistant.web import create_chat_router, create_trace_router
+
+assistant = ChatAssistant(graph, input_builder=lambda turn: {"question": Question(text=turn.message)})
+app = FastAPI(title="Support")
+app.include_router(create_chat_router(assistant))
+app.include_router(create_trace_router(assistant.store))
+app.mount("/", StaticFiles(directory="web", html=True), name="web")
+```
+
+`examples/devops` по умолчанию работает офлайн и детерминированно, а при
+желании использует реальный LLM DeepSeek или OpenRouter: скопируйте
+`examples/devops/.env.example` в `.env`, укажите `DEEPSEEK_API_KEY` или
+`OPENROUTER_API_KEY` и перезапустите приложение (все переменные — в его
+[README](../../examples/devops/README.md)).
+
+Подробнее: [Руководство](guide.md) §9, [Эксплуатация](operations.md) и примеры
+[`examples/support_chat`](../../examples/support_chat/README.md),
+[`examples/devops`](../../examples/devops/README.md),
+[`examples/langchain_agent`](../../examples/langchain_agent/README.md).

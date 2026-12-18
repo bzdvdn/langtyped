@@ -1,0 +1,324 @@
+# Operations: tracing, dashboard, evals and security
+
+## 1. Local-first tracing
+
+`TraceStore` is a SQLite-backed store (WAL mode, 30s busy timeout). Use
+`:memory:` for tests or a file for durable local traces.
+
+```python
+from fast_assistant import Tracer, TraceStore, trace_graph
+
+store = TraceStore("fast_assistant_traces.db")
+tracer = Tracer(store)                  # redaction on by default
+traced = trace_graph(graph, tracer=tracer, name="qa")
+result = traced.invoke(
+    {"question": {"text": "hi"}},
+    config={"configurable": {"thread_id": "t1"}},
+)
+```
+
+`TracedGraph` proxies `invoke`, `ainvoke`, `stream`, `astream` (and delegates
+all other attributes to the compiled graph). It records root trace status,
+thread/run ids, payload previews, durations, errors and a per-run resource
+scope. It preserves existing callbacks passed in `config`.
+
+### Spans
+
+- **`node`** spans are emitted automatically by `typed_node`.
+- **LangChain callbacks** automatically record `llm` spans (model, messages
+  preview, output, token usage, optional cost, errors), `tool` spans
+  (name/input/output/errors) and `retriever` spans (query, document count,
+  source/metadata bounded previews).
+- **Manual spans** for anything else:
+
+  ```python
+  from fast_assistant import span
+
+  with span("my-step", kind="tool", input={"query": "q"}) as handle:
+      value = do_work()
+      handle.set_output(value)
+  ```
+
+- **Integrations**:
+  - `TracedEmbeddings(embedder, model=..., token_counter=...)` wraps
+    `embed_documents`/`embed_query` (and async variants) with `embedding`
+    spans recording only counts, dimensions and bounded previews — never raw
+    vectors. Optional `token_counter` adds token usage so `Pricing` can compute
+    `cost_usd`.
+  - `TracedVectorStore(store, name=..., kind="index", collection=...)` (alias
+    `TracedIndex`) wraps `add_documents`, `delete`, `similarity_search`,
+    `similarity_search_with_score` with `index` spans; other attributes are
+    delegated to the wrapped store.
+  - `@traced(kind="index", name="rebuild")` wraps any sync/async function in a
+    span.
+
+### Redaction, pricing, payload limits
+
+- `Tracer(store, redactor=True)` redacts mapping keys matching common secret
+  names and text values matching OpenAI/Anthropic-style keys, AWS ids, GitHub
+  tokens, Bearer tokens and JWTs. Pass `redactor=False` or a custom `Redactor`.
+  Redaction is best-effort and cannot detect arbitrary opaque secrets.
+- `Tracer(store, pricing=Pricing({"gpt-4o-mini": ModelPrice(0.15, 0.60)}))`
+  adds `metadata.cost_usd` to `llm` and `embedding` spans from token usage.
+  `Pricing.default()` contains a small illustrative price table.
+- `max_payload_chars` bounds stored JSON payloads; oversized values are stored
+  as `{"__fast_assistant_truncated__": true, "original_chars": ..., "preview": ...}`.
+
+## 2. Dashboard (FastAPI, optional `web` extra)
+
+The dashboard is a FastAPI app/router; install `pip install 'fast_assistant[web]'`
+(`fastapi`, `uvicorn`). Mount the trace router into your own app:
+
+```python
+from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
+
+from fast_assistant.web import create_chat_router, create_trace_router
+
+app = FastAPI(title="Support")
+app.include_router(create_chat_router(assistant, request_factory=...))
+app.include_router(create_trace_router(assistant.store))
+app.mount("/", StaticFiles(directory="web", html=True), name="web")
+```
+
+Standalone dashboard:
+
+```python
+from fast_assistant.web import create_dashboard_app, serve_dashboard
+
+app = create_dashboard_app("fast_assistant_traces.db", prune_days=30, keep_last=1000)
+serve_dashboard("fast_assistant_traces.db", host="127.0.0.1", port=8000)
+```
+
+CLI:
+
+```bash
+fast_assistant-dashboard --db fast_assistant_traces.db --port 8000 \
+  --prune-days 30 --keep-last 1000 --username admin --password secret
+```
+
+Routes:
+
+- UI: `/traces` (list/filter/sort), `/traces/{id}` (shareable deep link),
+  `/sessions` (sessions grouped from trace `session_id`/`thread_id`).
+- Read API: `GET /api/traces` returns
+  `{items, total, limit, offset, stats}` with `q`, `status`, `name`, `kind`,
+  `tag`, `thread_id`, `session_id`, `sort` (`started_at`, `finished_at`,
+  `duration_ms`, `name`, `status`, `span_count`), `order`, `limit` (≤ 500)
+  and `offset`. `stats` aggregates matching traces/spans: status counts,
+  duration/avg, spans, LLM/tool spans, tokens and `cost_usd`.
+  `GET /api/traces/{id}?span_limit=&span_offset=` pages spans (default 500,
+  max 5000) and returns `span_total`; `GET /api/traces/export` downloads
+  filtered full traces (capped by `export_limit`, default 500) as JSON.
+- Review annotations: `GET/POST /api/traces/{id}/tags` and
+  `DELETE /api/traces/{id}/tags/{tag}` persist review tags + notes in SQLite
+  (cascade with trace deletion); `POST /api/traces/tags` and
+  `POST /api/traces/tags/remove` apply/remove tags in bulk; `GET /api/tags` is
+  the vocabulary.
+- Sessions: `GET /api/sessions` (search + pagination) and
+  `DELETE /api/sessions/{session_id}` (deletes all session traces).
+- Mutations/live: `DELETE /api/traces/{id}`, `POST /api/prune` (age/keep-last),
+  `GET /api/events` (SSE change feed with periodic keepalive comments),
+  `/health` (standalone app).
+
+`create_trace_router(..., username=..., password=...)` enables HTTP Basic auth
+for every endpoint/UI page/annotation mutation. `prefix=` mounts the router
+under your own path; UI links also follow an outer `include_router(prefix=...)`
+or ASGI `root_path` for reverse proxies. Store calls run in the threadpool so
+SQLite I/O does not block the async event loop. `install_security_headers(app)`
+in `fast_assistant.web.common` adds `nosniff`, frame-deny, referrer and CSP headers.
+The dashboard UI uses the reactifact-style dark/light design system: sidebar
+shell with Traces/Sessions, toolbar pills and filter chips, sortable trace
+table with row selection/bulk tagging, dedicated trace detail page with
+review annotations and span search/kind/error/slow filters. Tool spans are
+first-class in the UI: list counts (`tools` column / stats), detail `Work`
+summary, colored `TOOL` span pills and quick filters; payloads and JSON-string
+outputs are pretty-printed. Detail pages also show an `Execution chain` card
+(trace → nodes → nested tools/LLM calls, clickable to jump to a span) and a
+hierarchical span tree built from span `parent_id`: expanding a node reveals
+the artifacts it received (`Received artifacts`), what it produced
+(`Produced artifact`), its metadata, and nested tool/LLM child spans; tool
+cards show `Tool args` / `Tool result`; filtering by kind/query keeps matching
+spans and their ancestor chain visible. Expanded cards show compact artifact
+previews (truncated with gradient) with an `expand` action; clicking previews
+or `expand` opens the full pretty-printed payload in a modal (copy + Esc/click-
+outside close), keeping large inputs/outputs out of the way.
+
+### Configured trace columns (`TraceColumn`)
+
+Add project-specific table/detail columns, similar to reactifact's
+`TraceColumn`:
+
+```python
+from fast_assistant import TraceColumn
+from fast_assistant.web import create_trace_router
+
+app.include_router(
+    create_trace_router(
+        store,
+        columns=[
+            TraceColumn(
+                label="Question",
+                span="route",
+                field="message.text",
+                direction="input",
+                index=0,
+                scope="session",
+            ),
+            TraceColumn(label="Intent", span="route", field="domain", direction="output"),
+            TraceColumn(label="Tool", kind="tool", field="order_id", direction="input"),
+            TraceColumn(label="Reply", field="reply", direction="output"),
+        ],
+    )
+)
+```
+
+- `field` is a dotted path into trace/span `input` / `output` / `metadata`
+  (empty = whole payload; numeric list segments index directly, non-numeric
+  list steps take the first element; JSON-string payloads are parsed).
+- `span=` filters by span/node name (reactifact `agent=` equivalent);
+  `kind=` filters by span kind (`node`, `llm`, `tool`, `retriever`,
+  `embedding`, `index`, reactifact artifact-type analogue).
+- `direction` is `input` / `output` / `metadata` / `any` (output → input →
+  metadata); `index` selects among matching spans/traces (`-1` latest, `0`
+  first); `scope="session"` reads chronologically across all traces of the
+  session (`scope="run"` is accepted as an alias for `"trace"`).
+- Missing values yield `default` (`—`). `GET /api/columns` exposes configured
+  labels, list `items[].fields` and `GET /api/traces/{id}` `fields` /
+  export `items[].fields` carry resolved values. The list UI adds a column
+  chooser (persisted in localStorage) and the detail page adds a `Fields` card
+  that pretty-prints JSON values.
+Optional startup retention (`prune_days`, `keep_last`) is applied by
+`create_dashboard_app`/the CLI.
+
+**Security boundary:** without `username`/`password` the trace router has no
+authentication. It binds to `127.0.0.1` in the standalone CLI; protect it with
+Basic auth or an authenticated reverse proxy before exposing trace payloads.
+
+## 3. OTLP export
+
+```python
+from fast_assistant import build_otlp_payload, export_otlp
+
+payload = build_otlp_payload(
+    [store.get_trace(trace_id)],
+    service_name="support-agent",
+)
+export_otlp(
+    store,
+    "http://collector:4318/v1/traces",
+    trace_id=None,          # optional single trace filter
+    limit=1000,
+    headers={"Authorization": "Bearer ..."},
+    timeout=5.0,
+    service_name="support-agent",
+)
+```
+
+`build_otlp_payload` emits `ExportTraceServiceRequest` JSON with resource
+attributes, root/child spans, parent links, GenAI model/token attributes,
+status and cost. `export_otlp` POSTs it; if given a path it creates and closes
+its own `TraceStore`. Use TLS and a trusted endpoint.
+
+## 4. Evals and CI gates
+
+```python
+from fast_assistant import (
+    EvalCase,
+    Gate,
+    check_gate,
+    evaluate_graph,
+    exact_match,
+    llm_judge,
+)
+
+cases = [
+    EvalCase(
+        id="one",
+        input={"question": {"text": "hello"}},
+        expected={"text": "A:hello"},
+    )
+]
+report = evaluate_graph(
+    graph,
+    cases,
+    extract="answer",
+    metrics={
+        "exact_match": exact_match(),
+        "judge": llm_judge(my_judge_model, rubric="accurate?", threshold=0.7),
+    },
+)
+report.save("eval_report.json")
+report.save_html("eval_report.html")
+
+gate = Gate(min_pass_rate=1.0, min_scores={"exact_match": 1.0}, max_errors=0)
+result = check_gate(report, gate)
+result.assert_passed()
+```
+
+### Datasets and metrics
+
+- `EvalCase` has `id`, `input`, `expected`, `metadata`, `tags`;
+  `load_cases` reads JSON array / `{"cases": [...]}` / JSONL; `save_cases`
+  writes JSON/JSONL.
+- Deterministic metrics: `exact_match`, `contains`, `regex`,
+  `numeric_tolerance`; custom callables return `MetricResult`, `bool` or a
+  number (and may be async in async runners).
+- `llm_judge(model, rubric=..., threshold=..., prompt_builder=..., parser=...,
+  cache=JudgeCache(...), budget=JudgeBudget(max_calls=..., max_chars=...))`:
+  - accepts callable, sync/async `invoke`/`ainvoke` LangChain models;
+  - parses JSON verdict `{"score": 0..1, "passed": bool, "reason": ...}` with
+    tolerant code-fence/text fallback;
+  - cache hits skip model calls and budget; budget raises
+    `JudgeBudgetExceeded`.
+- Runners: `evaluate` (thread pool via `max_workers`), `evaluate_async`
+  (`max_concurrency` semaphore), `evaluate_graph`, `evaluate_graph_async`.
+  Case exceptions are captured as `CaseResult.error` and reported; other cases
+  continue.
+- Reports: `EvalReport` with summary/metric scores, JSON (`save`/`load_report`)
+  and self-contained HTML (`to_html`/`save_html`); `CaseResult` includes
+  duration, trace id and error.
+- Baseline gates: `compare_reports(baseline, current)` produces `ReportDiff`
+  (regressions/improvements/new/removed/metric deltas);
+  `BaselineGate(max_regressions, max_pass_rate_drop, max_metric_drops,
+  fail_on_removed_cases).check(...)` returns `GateResult`.
+
+### Config-driven CLI
+
+```bash
+fast_assistant-eval run config.json [more.json ...] --jobs 4 [--json]
+fast_assistant-eval gate report.json --min-pass-rate 1 --min-score exact_match=1 \
+  --max-errors 0 --json
+fast_assistant-eval diff baseline.json current.json --max-regressions 0 \
+  --max-metric-drop exact_match=0.05
+fast_assistant-eval show report.json --html
+# module form
+python -m fast_assistant.evals run examples/eval_config.json
+```
+
+JSON/TOML config keys: `target` (`module:attr` graph/callable), `cases` (path or
+inline list), `extract`/`output`, `metrics`, `mode` (`sync`/`async`),
+`max_concurrency`, `tracer`, `name`, `report`, `gate`, `baseline`
+(path or inline report), `baseline_gate`. Exit codes: `0` pass, `1` gate/report
+failure, `2` usage/config error.
+
+**Trust boundary:** configs import `module:attribute` references via
+`importlib`. Treat config files and referenced modules as trusted code; do not
+run untrusted eval configs in privileged CI.
+
+## 5. Production notes
+
+- Supported Python versions: 3.11, 3.12, 3.13; core deps only `langgraph` and
+  `pydantic`.
+- `TraceStore` uses SQLite WAL and busy timeouts; still apply filesystem
+  permissions and retention (`prune_days`/`keep_last`). `close()` is idempotent.
+- Never put credentials into traced payloads intentionally. Redaction is a
+  safety net, not a guarantee for opaque data.
+- Replay files and checkpoints are trusted local data; validate them if they
+  cross trust boundaries.
+- Outbox delivery is at-least-once, not exactly-once; idempotency keys are
+  mandatory for real external effects.
+- Model/tool replay covers LangChain calls only; arbitrary node side effects and
+  parallel reducer ordering remain the application's responsibility.
+
+See also `../../SECURITY.md` in the repository root.
