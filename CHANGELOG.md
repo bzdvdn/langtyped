@@ -21,8 +21,9 @@ First public release.
   functions with the same typed inputs, Pydantic coercion, DI resources and
   context resolution as `typed_node`; return `str`, `Literal[...]` or str
   `Enum`; auto-build/validate `path_map` in `TypedGraph.add_conditional_edges`
-  (raw path callables stay native); async routers supported; original function
-  exposed as `router.fn`.
+  (raw path callables stay native); `TypedGraph.add_typed_conditional_edges`
+  compiles an undecorated router with the graph's schema/resources/context;
+  async routers supported; original function exposed as `router.fn`.
 - **Dependency injection:** `ResourceRegistry` values/overrides, run/call
   scoped factories, `Injected`/`Depends`, `ResourceKey`, `context_schema`,
   per-run `resource_scope`, built-in `Runtime`/`RunnableConfig`/`StreamWriter`/

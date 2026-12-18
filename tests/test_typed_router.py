@@ -276,3 +276,86 @@ def test_typed_router_validation_errors_and_async_router() -> None:
     compiled = tg.compile()
     result: Any = asyncio.run(compiled.ainvoke({"item": {"value": 1}}))
     assert result["result"] == "yes:1"
+
+
+def test_add_typed_conditional_edges_without_decorator() -> None:
+    tg = TypedGraph(State)
+
+    @tg.typed_node
+    def decide(item: Item) -> Decision:
+        return Decision(requires_approval=item.value > 100)
+
+    def choose_approval(decision: Decision) -> Literal["approve", "reject"]:
+        return "approve" if decision.requires_approval else "reject"
+
+    @tg.typed_node(name="approve")
+    def approve(item: Item) -> str:
+        return f"approved:{item.value}"
+
+    @tg.typed_node(name="reject")
+    def reject(item: Item) -> str:
+        return f"rejected:{item.value}"
+
+    tg.add_edge(START, "decide")
+    with pytest.raises(ContractError, match="missing from path_map"):
+        tg.add_typed_conditional_edges(
+            "decide", choose_approval, {"approve": "approve"}
+        )
+    assert tg.add_typed_conditional_edges("decide", choose_approval) is tg
+    tg.add_edge("approve", END).add_edge("reject", END)
+    compiled = tg.compile()
+    assert compiled.invoke({"item": {"value": 150}})["result"] == "approved:150"
+    assert compiled.invoke({"item": {"value": 10}})["result"] == "rejected:10"
+
+    # Explicit path_map, name override and already-wrapped routers are accepted.
+    tg2 = TypedGraph(State)
+
+    @tg2.typed_node
+    def start(item: Item) -> Decision:
+        return Decision(requires_approval=item.value > 0)
+
+    @tg2.typed_node(name="yes")
+    def yes(item: Item) -> str:
+        return f"yes:{item.value}"
+
+    @tg2.typed_node(name="no")
+    def no(item: Item) -> str:
+        return f"no:{item.value}"
+
+    def route(decision: Decision) -> Literal["approve", "reject"]:
+        return "approve" if decision.requires_approval else "reject"
+
+    tg2.add_edge(START, "start")
+    tg2.add_typed_conditional_edges(
+        "start",
+        route,
+        {"approve": "yes", "reject": "no"},
+        name="approval_branch",
+    )
+    tg2.add_edge("yes", END).add_edge("no", END)
+    assert tg2.compile().invoke({"item": {"value": 1}})["result"] == "yes:1"
+
+    tg3 = TypedGraph(State)
+
+    def start3(item: Item) -> Decision:
+        return Decision(requires_approval=item.value > 0)
+
+    def approve3(item: Item) -> str:
+        return "yes"
+
+    def reject3(item: Item) -> str:
+        return "no"
+
+    def route3(decision: Decision) -> Literal["approve", "reject"]:
+        return "approve" if decision.requires_approval else "reject"
+
+    tg3.typed_node(start3, name="start")
+    tg3.typed_node(approve3, name="approve")
+    tg3.typed_node(reject3, name="reject")
+    tg3.add_edge(START, "start")
+    wrapped = typed_router(route3, state_schema=State)
+    tg3.add_typed_conditional_edges("start", wrapped)
+    tg3.add_edge("approve", END).add_edge("reject", END)
+    assert tg3.compile().invoke({"item": {"value": 1}})["result"] == "yes"
+    with pytest.raises(TypeError, match="callable"):
+        tg3.add_typed_conditional_edges("start", "not-callable")  # type: ignore[arg-type]

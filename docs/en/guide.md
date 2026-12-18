@@ -113,6 +113,11 @@ tg.add_conditional_edges("decide", choose_approval)
 - The original function is kept on `router.fn` for direct unit tests; the
   wrapper itself accepts a state mapping (and optional runtime/config).
   `typed_router(fn, state_schema=State)` also works with a raw `StateGraph`.
+- Without a decorator use
+  `tg.add_typed_conditional_edges("decide", choose_approval, path_map=None,
+  name=None)`: it compiles the router with the graph's schema/resources/context
+  and applies the same `path_map` auto-build/validation. Already-wrapped typed
+  routers are accepted as well.
 
 ### Outbox dispatchers on `TypedGraph`
 

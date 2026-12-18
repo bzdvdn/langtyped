@@ -116,6 +116,11 @@ tg.add_conditional_edges("decide", choose_approval)
 - Оригинальная функция остаётся в `router.fn` для юнит-тестов; обёртка
   принимает state-mapping (и опционально runtime/config).
   `typed_router(fn, state_schema=State)` работает и с обычным `StateGraph`.
+- Без декоратора используйте
+  `tg.add_typed_conditional_edges("decide", choose_approval, path_map=None,
+  name=None)`: роутер компилируется с schema/resources/context графа и получает
+  ту же авто-сборку/валидацию `path_map`. Уже обёрнутые typed-роутеры тоже
+  принимаются.
 
 ### Outbox-диспетчеры в `TypedGraph`
 

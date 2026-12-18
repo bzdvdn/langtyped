@@ -186,6 +186,43 @@ class TypedGraph:
         self._builder.add_edge(start_key, end_key)
         return self
 
+    def add_typed_conditional_edges(
+        self,
+        source: str,
+        router: Callable[..., Any],
+        path_map: Any = None,
+        *,
+        name: str | None = None,
+    ) -> Self:
+        """Wrap an undecorated typed router and add conditional edges.
+
+        Equivalent to decorating ``router`` with :meth:`typed_router` and
+        calling :meth:`add_conditional_edges`, without a decorator::
+
+            def choose_approval(decision: Decision) -> Literal["approval", "finalize"]:
+                return "approval" if decision.requires_approval else "finalize"
+
+            tg.add_typed_conditional_edges("decide", choose_approval)
+
+        The router is compiled with this graph's schema, resources and context;
+        ``Literal``/str ``Enum`` return annotations auto-build and validate
+        ``path_map``. Already-wrapped typed routers are accepted too.
+        """
+        if not callable(router):
+            raise TypeError("router must be callable")
+        if getattr(router, "__fa_typed_router__", False) and name is None:
+            wrapped = router
+        else:
+            original = getattr(router, "fn", router)
+            wrapped = build_typed_router(
+                original,
+                state_schema=self.state_schema,
+                registry=self.registry,
+                context_schema=self.context_schema,
+                name=name,
+            )
+        return self.add_conditional_edges(source, wrapped, path_map)
+
     def add_conditional_edges(
         self,
         source: str,
