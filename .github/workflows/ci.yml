@@ -1,0 +1,62 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: latest
+          enable-cache: true
+      - name: Lockfile check
+        run: uv lock --check
+      - name: Install dependencies
+        run: uv sync --all-extras --python ${{ matrix.python-version }}
+      - name: Lint
+        run: |
+          uv run ruff check src tests examples benchmarks
+          uv run ruff format --check src tests examples benchmarks
+      - name: Types
+        run: uv run mypy
+      - name: Tests
+        run: uv run pytest -q
+      - name: Build wheel and smoke install
+        if: matrix.python-version == '3.12'
+        run: |
+          uv build
+          uv venv .smoke-venv --python ${{ matrix.python-version }}
+          uv pip install --python .smoke-venv/bin/python dist/*.whl
+          .smoke-venv/bin/python -c "import fast_assistant; print(fast_assistant.__version__)"
+          .smoke-venv/bin/fast_assistant-eval --help >/dev/null
+          .smoke-venv/bin/fast_assistant-dashboard --help >/dev/null
+      - name: Example refund demo
+        if: matrix.python-version == '3.12'
+        run: uv run python examples/refund.py
+      - name: Config-driven eval gate
+        if: matrix.python-version == '3.12'
+        run: |
+          uv run python -m fast_assistant.evals run examples/eval_config.json --report eval_report.json
+          uv run python -m fast_assistant.evals gate eval_report.json --min-pass-rate 1 --min-score exact_match=1 --max-errors 0
+      - name: Migration demo parity + eval gate
+        if: matrix.python-version == '3.12'
+        run: uv run python -m examples.migration_demo.run_demo --db ci_traces.db --report ci_report.json
