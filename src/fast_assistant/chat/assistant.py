@@ -302,10 +302,11 @@ class ChatAssistant:
             stream_kwargs: dict[str, Any] = {}
             if context is not None:
                 stream_kwargs["context"] = context
+            run_config = self.tracer.with_callbacks(dict(config))
             try:
                 async for chunk in self.graph.astream(
                     graph_input,
-                    dict(config),
+                    run_config,
                     stream_mode="custom",
                     **stream_kwargs,
                 ):

@@ -53,6 +53,8 @@ uv run python -m examples.devops
 uv run python -m examples.devops.demo --live
 ```
 
+The LLM path uses LangChain `ChatOpenAI` (install `fast_assistant[langchain]` /
+`uv sync --all-extras`; OpenAI-compatible `base_url` for DeepSeek/OpenRouter).
 With `DEVOPS_LLM_PROVIDER=auto` (default), `DEEPSEEK_API_KEY` is preferred,
 then `OPENROUTER_API_KEY`. If no key is set, the app stays in deterministic
 offline mode. The header badge and `GET /api/config` show the active
@@ -83,9 +85,9 @@ What the LLM does and does not do:
   intent still goes through the same post-routing guardrail and permission
   checks.
 - **Falls back gracefully:** provider/network/parse errors are logged and the
-  deterministic router/reply is used. Every call is traced as an `llm` span
-  with `provider`/`model` metadata; API keys are never sent to traces, logs or
-  API responses.
+  deterministic router/reply is used. Every LangChain model call is traced as an
+  `llm` span with `provider`/`model` metadata (via `ChatAssistant` callbacks);
+  API keys are never sent to traces, logs or API responses.
 
 For a different OpenAI-compatible endpoint set `DEVOPS_LLM_PROVIDER` plus
 `DEVOPS_LLM_BASE_URL`, `DEVOPS_LLM_MODEL` and `DEVOPS_LLM_API_KEY`.

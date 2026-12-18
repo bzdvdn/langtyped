@@ -139,7 +139,13 @@ class TracerCallbackHandler(BaseCallbackHandler):
     ) -> dict[str, Any]:
         result: dict[str, Any] = {}
         if isinstance(metadata, dict):
-            for key in ("ls_provider", "ls_model_name", "ls_model_type"):
+            for key in (
+                "ls_provider",
+                "ls_model_name",
+                "ls_model_type",
+                "provider",
+                "model",
+            ):
                 if key in metadata:
                     result[key] = metadata[key]
         if tags:

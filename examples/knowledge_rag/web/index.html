@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Knowledge RAG · fast_assistant</title>
+<style>
+:root { --bg:#0e0f14; --panel:#16171e; --panel2:#1b1c24; --border:#262733; --text:#e8e8f0; --muted:#9a9aae; --accent:#8b93ff; --ok:#3ecf7c; --err:#f97c7c; }
+* { box-sizing:border-box; }
+body { margin:0; min-height:100vh; background:radial-gradient(900px 500px at 15% -10%, #2a1e46 0%, var(--bg) 55%); color:var(--text); font:14px/1.55 ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif; }
+header { display:flex; align-items:center; gap:12px; padding:14px 22px; border-bottom:1px solid var(--border); background:rgba(14,15,20,.88); position:sticky; top:0; z-index:4; }
+header h1 { font-size:16px; margin:0; }
+header .sub { color:var(--muted); font-size:12px; }
+header .spacer { flex:1; }
+header a { color:#a9b1ff; text-decoration:none; font-size:12px; margin-left:12px; }
+header a:hover { text-decoration:underline; }
+.layout { display:grid; grid-template-columns:minmax(0,1fr) 300px; gap:16px; max-width:1280px; margin:0 auto; padding:16px 22px 22px; }
+.chat-shell { display:flex; flex-direction:column; min-height:calc(100vh - 110px); background:rgba(22,23,30,.86); border:1px solid var(--border); border-radius:16px; overflow:hidden; }
+.quick { display:flex; flex-wrap:wrap; gap:8px; padding:12px 14px; border-bottom:1px solid var(--border); }
+button, input { font:inherit; color:var(--text); background:var(--panel2); border:1px solid var(--border); border-radius:8px; padding:7px 10px; }
+button { cursor:pointer; }
+button:hover:not(:disabled) { border-color:var(--accent); }
+button:disabled { opacity:.5; cursor:not-allowed; }
+button.primary { background:#4338ca; border-color:#8b93ff; }
+.quick button { font-size:12px; background:#232448; color:#c7cbff; }
+.messages { flex:1; overflow:auto; padding:16px; display:flex; flex-direction:column; gap:12px; }
+.msg { max-width:88%; padding:10px 13px; border-radius:12px; white-space:pre-wrap; word-break:break-word; }
+.msg.user { align-self:flex-end; background:#3730a3; border:1px solid #6366f1; }
+.msg.assistant { align-self:flex-start; background:var(--panel2); border:1px solid var(--border); }
+.msg.error { align-self:flex-start; background:#3c1718; border-color:#7f1d1d; color:#fecaca; }
+.msg .cites { margin-top:8px; padding-top:7px; border-top:1px solid var(--border); display:flex; gap:6px; flex-wrap:wrap; font-size:11px; }
+.msg .cite { border:1px solid var(--border); background:var(--panel); border-radius:999px; padding:1px 8px; color:#a9b1ff; font-family:ui-monospace, monospace; }
+.msg .meta { margin-top:6px; color:var(--muted); font-size:11px; display:flex; gap:10px; flex-wrap:wrap; }
+.msg .meta a { color:#a9b1ff; text-decoration:none; }
+.statusbar { min-height:30px; padding:6px 14px; border-top:1px solid var(--border); background:#101116; color:var(--muted); font-size:12px; display:flex; gap:10px; align-items:center; }
+.spinner { width:12px; height:12px; border:2px solid #34354a; border-top-color:var(--accent); border-radius:50%; animation:spin .8s linear infinite; display:inline-block; vertical-align:middle; margin-right:6px; }
+@keyframes spin { to { transform:rotate(360deg); } }
+.composer { display:flex; gap:8px; padding:12px 14px; border-top:1px solid var(--border); background:#101116; }
+.composer input { flex:1; padding:10px 12px; border-radius:10px; }
+.composer button { padding:10px 16px; border-radius:10px; }
+.side { display:flex; flex-direction:column; gap:14px; }
+.panel { background:rgba(22,23,30,.86); border:1px solid var(--border); border-radius:14px; overflow:hidden; }
+.panel h2 { margin:0; padding:10px 12px; font-size:12px; text-transform:uppercase; letter-spacing:.07em; color:var(--muted); border-bottom:1px solid var(--border); background:#101116; }
+.panel .body { padding:10px 12px; display:flex; flex-direction:column; gap:8px; max-height:320px; overflow:auto; }
+.item { background:var(--panel2); border:1px solid var(--border); border-radius:8px; padding:8px 9px; font-size:12px; color:#cbd5e1; }
+.item .small { color:var(--muted); font-size:11px; margin-top:4px; }
+.empty { color:var(--muted); font-size:12px; }
+@media (max-width: 900px) { .layout { grid-template-columns:1fr; } .chat-shell { min-height:70vh; } }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Knowledge RAG</h1>
+    <div class="sub">LangChain create_agent · kb.as_tool() · citations · SSE · traces</div>
+  </div>
+  <div class="spacer"></div>
+  <a href="/knowledge" target="_blank">knowledge →</a>
+  <a href="/traces" target="_blank">traces →</a>
+</header>
+<div class="layout">
+  <section class="chat-shell">
+    <div class="quick" id="quick"></div>
+    <div class="messages" id="messages">
+      <div class="msg assistant">Ask about the Northstar handbook. I retrieve passages with hybrid search and cite their sources.</div>
+    </div>
+    <div class="statusbar"><span id="status-text">Ready</span><span id="stage-list"></span></div>
+    <form class="composer" id="composer">
+      <input id="input" type="text" placeholder="How long do I have to request a refund?" autocomplete="off"/>
+      <button class="primary" id="send-btn" type="submit">Send</button>
+    </form>
+  </section>
+  <aside class="side">
+    <div class="panel">
+      <h2>Stages</h2>
+      <div class="body" id="activity"><div class="empty">Stages for the current turn will appear here.</div></div>
+    </div>
+    <div class="panel">
+      <h2>Recent traces</h2>
+      <div class="body" id="traces"><div class="empty">No traces yet.</div></div>
+    </div>
+  </aside>
+</div>
+<script>
+const prompts = [
+  "How long do I have to request a refund for a delivered order?",
+  "Do refunds over $200 need manager approval?",
+  "How do I fix pods in CrashLoopBackOff?",
+  "Who reviews GitLab merge requests?",
+];
+const state = { sessionId: `rag-${Date.now().toString(36)}`, busy: false };
+const els = {
+  quick: document.getElementById("quick"), messages: document.getElementById("messages"),
+  statusText: document.getElementById("status-text"), stageList: document.getElementById("stage-list"),
+  activity: document.getElementById("activity"), traces: document.getElementById("traces"),
+  composer: document.getElementById("composer"), input: document.getElementById("input"),
+  send: document.getElementById("send-btn"),
+};
+function esc(v) { return String(v ?? "").replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function setBusy(busy, label = "Ready") {
+  state.busy = busy; els.input.disabled = busy; els.send.disabled = busy;
+  els.statusText.innerHTML = busy ? `<span class="spinner"></span>${esc(label)}` : esc(label);
+  if (!busy) els.stageList.innerHTML = "";
+}
+function addMessage(role, text, citations = [], meta = "") {
+  const div = document.createElement("div");
+  div.className = `msg ${role}`;
+  const cites = citations && citations.length
+    ? `<div class="cites">${citations.map(c => `<span class="cite">${esc(c)}</span>`).join("")}</div>` : "";
+  div.innerHTML = `<div>${esc(text)}</div>${cites}${meta ? `<div class="meta">${meta}</div>` : ""}`;
+  els.messages.appendChild(div); els.messages.scrollTop = els.messages.scrollHeight;
+  return div;
+}
+async function refreshTraces() {
+  try {
+    const res = await fetch("/api/traces?limit=5");
+    if (!res.ok) return;
+    const data = await res.json();
+    els.traces.innerHTML = (data.items || []).length ? data.items.map(t =>
+      `<div class="item"><a href="/traces/${esc(t.id)}" target="_blank" style="color:#a9b1ff;text-decoration:none">${esc(t.name)}</a><div class="small">${esc(t.status)} · ${esc(t.span_count)} spans · ${esc(t.started_at || "")}</div></div>`
+    ).join("") : '<div class="empty">No traces yet.</div>';
+  } catch (e) {}
+}
+async function send(text) {
+  if (state.busy || !text.trim()) return;
+  addMessage("user", text); els.input.value = "";
+  setBusy(true, "Retrieving and generating…");
+  els.activity.innerHTML = "";
+  try {
+    const res = await fetch("/api/chat", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: text, session_id: state.sessionId }),
+    });
+    if (!res.ok || !res.body) throw new Error("HTTP " + res.status);
+    const reader = res.body.getReader(); const decoder = new TextDecoder();
+    let buffer = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const blocks = buffer.split("\n\n"); buffer = blocks.pop() || "";
+      for (const block of blocks) {
+        const line = block.split("\n").find(l => l.startsWith("data:"));
+        if (!line) continue;
+        const event = JSON.parse(line.slice(5).trim());
+        if (event.kind === "stage") {
+          els.stageList.textContent = event.message || "";
+          els.activity.innerHTML += `<div class="item">${esc(event.message)}</div>`;
+        } else if (event.kind === "reply") {
+          const reply = event.data.reply || {};
+          const meta = `<a href="/traces/${esc(event.data.trace_id)}" target="_blank">trace ${esc(String(event.data.trace_id || "").slice(0, 8))}</a>` +
+            (event.data.provenance_records ? `<span>${esc(event.data.provenance_records)} provenance records</span>` : "");
+          addMessage("assistant", reply.text || "", reply.citations || [], meta);
+        } else if (event.kind === "error") {
+          addMessage("error", event.message || "Error");
+        }
+      }
+    }
+    setBusy(false);
+    refreshTraces();
+  } catch (err) {
+    addMessage("error", String(err && err.message ? err.message : err));
+    setBusy(false);
+  }
+}
+els.quick.innerHTML = prompts.map(p => `<button type="button">${esc(p)}</button>`).join("");
+els.quick.querySelectorAll("button").forEach(btn => btn.addEventListener("click", () => send(btn.textContent)));
+els.composer.addEventListener("submit", e => { e.preventDefault(); send(els.input.value); });
+refreshTraces();
+</script>
+</body>
+</html>

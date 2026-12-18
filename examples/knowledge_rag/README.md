@@ -6,8 +6,10 @@ chunking → embeddings → SQLite/in-memory vector + BM25 index → hybrid retr
 
 ```bash
 uv sync --all-extras
-uv run python -m examples.knowledge_rag
-uv run pytest tests/test_knowledge_rag_example.py -q
+uv run python -m examples.knowledge_rag            # offline ingest/retrieve/eval demo
+uv run python -m examples.knowledge_rag --web      # RAG chat console at :8000
+uv run python -m examples.knowledge_rag.assistant  # assistant demo JSON
+uv run pytest tests/test_knowledge_rag_example.py tests/test_knowledge_rag_assistant.py -q
 ```
 
 The offline demo uses `HashEmbedder` and `MemoryIndex`; production code swaps in
@@ -37,6 +39,15 @@ hits = kb.search("How long do refunds take?", top_k=4, hybrid=True)
   visible in the fast_assistant `/traces` dashboard (nested under typed nodes
   when called from a graph).
 - `kb.as_tool()` returns a `@typed_tool` LangChain tool for `create_agent`.
+- `assistant.py`/`web.py` wire that tool into LangChain `create_agent` →
+  `TypedGraph` → `ChatAssistant` + FastAPI SSE chat with citations,
+  `/knowledge` dashboard page and `/traces` (`ScriptedRagModel` runs offline;
+  pass any LangChain chat model to `build_rag_assistant`/`create_rag_app`).
+- Reliability extras: index embedder/chunker signature guard (`reset=True` to
+  reindex), `SqliteEmbeddingCache`, connector `RetryPolicy`, PDF/Office
+  extraction (`knowledge-pdf`/`knowledge-office`), `LangChainVectorStoreIndex`
+  for Qdrant/Chroma/PGVector, `LangChainReranker`, and `evaluate_rag` with
+  LLM-judge faithfulness/answer relevance.
 - Connectors sync repositories, buckets and wikis incrementally through the same
   index (`kb.ingest_connector(...)` / `await kb.aingest_connector(...)`):
 

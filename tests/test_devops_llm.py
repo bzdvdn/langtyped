@@ -16,27 +16,75 @@ from examples.devops.llm import (
 )
 from examples.devops.web import create_app
 from fastapi.testclient import TestClient
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import (
+    AIMessage,
+    BaseMessage,
+    HumanMessage,
+    SystemMessage,
+)
+from langchain_core.outputs import ChatGeneration, ChatResult
+from pydantic import ConfigDict, Field
 
 
-class FakeTransport:
-    """Scripted OpenAI-compatible transport capturing every request."""
+def _message_dict(message: BaseMessage) -> dict[str, str]:
+    if isinstance(message, SystemMessage):
+        role = "system"
+    elif isinstance(message, AIMessage):
+        role = "assistant"
+    elif isinstance(message, HumanMessage):
+        role = "user"
+    else:
+        role = "user"
+    return {"role": role, "content": str(message.content)}
 
-    def __init__(self, responses: list[dict[str, Any] | Exception]) -> None:
-        self.responses = responses
-        self.calls: list[tuple[str, dict[str, str], dict[str, Any], float]] = []
 
-    def __call__(
+class ScriptedChatModel(BaseChatModel):
+    """LangChain chat model returning scripted responses and recording calls."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    responses: list[Any] = Field(default_factory=list)
+    calls: list[dict[str, Any]] = Field(default_factory=list)
+
+    @property
+    def _llm_type(self) -> str:
+        return "scripted-devops"
+
+    def _generate(
         self,
-        url: str,
-        headers: dict[str, str],
-        payload: dict[str, Any],
-        timeout_s: float,
-    ) -> dict[str, Any]:
-        self.calls.append((url, headers, payload, timeout_s))
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: Any = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        self.calls.append(
+            {
+                "messages": [_message_dict(message) for message in messages],
+                "kwargs": dict(kwargs),
+            }
+        )
+        if not self.responses:
+            raise RuntimeError("no scripted response")
         response = self.responses.pop(0)
         if isinstance(response, Exception):
             raise response
-        return response
+        if isinstance(response, AIMessage):
+            message = response
+        elif isinstance(response, dict):
+            content = response["choices"][0]["message"]["content"]
+            usage = response.get("usage")
+            usage_metadata = None
+            if isinstance(usage, dict):
+                usage_metadata = {
+                    "input_tokens": int(usage.get("prompt_tokens", 0)),
+                    "output_tokens": int(usage.get("completion_tokens", 0)),
+                    "total_tokens": int(usage.get("total_tokens", 0)),
+                }
+            message = AIMessage(content=content, usage_metadata=usage_metadata)
+        else:
+            message = AIMessage(content=str(response))
+        return ChatResult(generations=[ChatGeneration(message=message)])
 
 
 def _completion(content: str) -> dict[str, Any]:
@@ -156,8 +204,8 @@ def test_llm_client_openai_compatible_request_and_errors() -> None:
         api_key="secret-key",
         timeout_s=5.0,
     )
-    transport = FakeTransport([_completion("hello back")])
-    client = LLMClient(config, transport=transport)
+    scripted = ScriptedChatModel(responses=[_completion("hello back")])
+    client = LLMClient(config, model=scripted)
     assert client.enabled
     assert client.status() == {
         "enabled": True,
@@ -168,36 +216,45 @@ def test_llm_client_openai_compatible_request_and_errors() -> None:
     }
     messages = [{"role": "user", "content": "hi"}]
     assert client.complete(messages, max_tokens=42) == "hello back"
-    url, headers, payload, timeout_s = transport.calls[0]
-    assert url == "https://router.test/api/v1/chat/completions"
-    assert headers["Authorization"] == "Bearer secret-key"
-    assert headers["X-Title"] == "fast_assistant devops"
-    assert payload["model"] == "test/model"
-    assert payload["messages"] == messages
-    assert payload["max_tokens"] == 42
-    assert payload["stream"] is False
-    assert timeout_s == 5.0
+    call = scripted.calls[0]
+    assert call["messages"] == messages
+    assert call["kwargs"]["max_tokens"] == 42
+    assert call["kwargs"]["temperature"] == 0.0
     assert "secret-key" not in json.dumps(client.status())
 
-    # A base URL already pointing at chat/completions is not duplicated.
-    direct = LLMClient(
-        replace(config, base_url="https://router.test/api/v1/chat/completions"),
-        transport=FakeTransport([_completion("ok")]),
-    )
-    assert direct.complete(messages) == "ok"
-    direct_transport = direct._transport
-    assert isinstance(direct_transport, FakeTransport)
-    assert direct_transport.calls[0][0] == "https://router.test/api/v1/chat/completions"
+    # Default provider is LangChain ChatOpenAI configured from LLMConfig.
+    from langchain_openai import ChatOpenAI
 
-    # Bad response shapes and transport failures are LLMError, never crashes.
-    for response in [{}, {"choices": []}, _completion("   ")]:
-        broken = LLMClient(config, transport=FakeTransport([response]))
-        with pytest.raises(LLMError):
+    openai_client = LLMClient(config)
+    assert isinstance(openai_client._model, ChatOpenAI)
+    assert openai_client._model.model_name == "test/model"
+    assert openai_client._model.openai_api_base == "https://router.test/api/v1"
+    assert openai_client._model.request_timeout == 5.0
+    assert openai_client._model.default_headers["X-Title"] == "fast_assistant devops"
+    assert openai_client._model.openai_api_key.get_secret_value() == "secret-key"
+    assert "secret-key" not in repr(openai_client.status())
+
+    # A base URL already pointing at chat/completions is normalized.
+    direct = LLMClient(
+        replace(config, base_url="https://router.test/api/v1/chat/completions")
+    )
+    assert isinstance(direct._model, ChatOpenAI)
+    assert direct._model.openai_api_base == "https://router.test/api/v1"
+
+    # Bad response shapes and provider failures are LLMError, never crashes.
+    for response in [AIMessage(content="   ")]:
+        broken = LLMClient(config, model=ScriptedChatModel(responses=[response]))
+        with pytest.raises(LLMError, match="empty"):
             broken.complete(messages)
 
-    failing = LLMClient(config, transport=FakeTransport([LLMError("boom")]))
+    failing = LLMClient(config, model=ScriptedChatModel(responses=[LLMError("boom")]))
     with pytest.raises(LLMError, match="boom"):
         failing.complete(messages)
+    provider_failure = LLMClient(
+        config, model=ScriptedChatModel(responses=[RuntimeError("socket closed")])
+    )
+    with pytest.raises(LLMError, match="socket closed"):
+        provider_failure.complete(messages)
 
     # Offline client is inert and returns None for optional helpers.
     offline = LLMClient(None)
@@ -229,8 +286,8 @@ def test_llm_driven_route_reply_and_trace_spans() -> None:
             "reason": "user asks what is broken in prod",
         }
     )
-    transport = FakeTransport(
-        [
+    model = ScriptedChatModel(
+        responses=[
             _completion("```json\n" + intent_json + "\n```"),
             _completion("LLM reply: 2 pods are crashlooping in production."),
         ]
@@ -242,7 +299,7 @@ def test_llm_driven_route_reply_and_trace_spans() -> None:
         api_key="ds-secret",
         timeout_s=10.0,
     )
-    llm = LLMClient(config, transport=transport)
+    llm = LLMClient(config, model=model)
     with TestClient(create_app(trace_store=":memory:", llm=llm)) as client:
         config_response = client.get("/api/config")
         assert config_response.json()["llm"] == {
@@ -274,17 +331,17 @@ def test_llm_driven_route_reply_and_trace_spans() -> None:
         assert all(span["metadata"]["provider"] == "deepseek" for span in llm_spans)
         assert "ds-secret" not in json.dumps(trace)
 
-    assert len(transport.calls) == 2
+    assert len(model.calls) == 2
     # The first call classified the free-form prompt; the second rewrote the draft.
-    assert "json" in transport.calls[0][2]["messages"][0]["content"].lower()
-    rewrite_prompt = transport.calls[1][2]["messages"][1]["content"]
+    assert "json" in model.calls[0]["messages"][0]["content"].lower()
+    rewrite_prompt = model.calls[1]["messages"][1]["content"]
     assert "2 pods are crashlooping in namespace production" in rewrite_prompt
 
 
 def test_llm_cannot_bypass_rbac_guardrail_and_falls_back() -> None:
     # Free-form request classified by the LLM as an Ansible run; admin2 is denied.
-    deny_transport = FakeTransport(
-        [
+    deny_model = ScriptedChatModel(
+        responses=[
             _completion(
                 json.dumps(
                     {
@@ -308,7 +365,7 @@ def test_llm_cannot_bypass_rbac_guardrail_and_falls_back() -> None:
             base_url="https://api.deepseek.com/v1",
             api_key="secret",
         ),
-        transport=deny_transport,
+        model=deny_model,
     )
     with TestClient(create_app(trace_store=":memory:", llm=deny_llm)) as client:
         response = client.post(
@@ -323,12 +380,12 @@ def test_llm_cannot_bypass_rbac_guardrail_and_falls_back() -> None:
         assert "access denied" in reply.lower()
         assert "admin2" in reply
         assert "analyst" in reply
-    assert len(deny_transport.calls) == 1
+    assert len(deny_model.calls) == 1
 
     # Free-form Russian-style restart in prod without CHG ticket: the LLM intent
     # is caught by the post-routing guardrail before any approval is requested.
-    guard_transport = FakeTransport(
-        [
+    guard_model = ScriptedChatModel(
+        responses=[
             _completion(
                 json.dumps(
                     {
@@ -352,7 +409,7 @@ def test_llm_cannot_bypass_rbac_guardrail_and_falls_back() -> None:
             base_url="https://api.deepseek.com/v1",
             api_key="secret",
         ),
-        transport=guard_transport,
+        model=guard_model,
     )
     with TestClient(create_app(trace_store=":memory:", llm=guard_llm)) as client:
         response = client.post(
@@ -365,10 +422,10 @@ def test_llm_cannot_bypass_rbac_guardrail_and_falls_back() -> None:
         reply = _kind(events, "reply")["data"]["reply"]["text"]
         assert "guardrail" in reply.lower()
         assert "CHG" in reply
-    assert len(guard_transport.calls) == 1
+    assert len(guard_model.calls) == 1
 
     # Explicit guardrail block never calls the LLM at all.
-    no_call_transport = FakeTransport([])
+    no_call_model = ScriptedChatModel(responses=[])
     no_call_llm = LLMClient(
         LLMConfig(
             provider="deepseek",
@@ -376,7 +433,7 @@ def test_llm_cannot_bypass_rbac_guardrail_and_falls_back() -> None:
             base_url="https://api.deepseek.com/v1",
             api_key="secret",
         ),
-        transport=no_call_transport,
+        model=no_call_model,
     )
     with TestClient(create_app(trace_store=":memory:", llm=no_call_llm)) as client:
         response = client.post(
@@ -388,11 +445,11 @@ def test_llm_cannot_bypass_rbac_guardrail_and_falls_back() -> None:
         )
         reply = _kind(_events(response.text), "reply")["data"]["reply"]["text"]
         assert "guardrail" in reply.lower()
-    assert no_call_transport.calls == []
+    assert no_call_model.calls == []
 
     # Provider failure falls back to deterministic rules and report text.
-    failing_transport = FakeTransport(
-        [LLMError("provider down"), LLMError("provider down")]
+    failing_model = ScriptedChatModel(
+        responses=[LLMError("provider down"), LLMError("provider down")]
     )
     failing_llm = LLMClient(
         LLMConfig(
@@ -401,7 +458,7 @@ def test_llm_cannot_bypass_rbac_guardrail_and_falls_back() -> None:
             base_url="https://api.deepseek.com/v1",
             api_key="secret",
         ),
-        transport=failing_transport,
+        model=failing_model,
     )
     with TestClient(create_app(trace_store=":memory:", llm=failing_llm)) as client:
         response = client.post(
@@ -424,7 +481,7 @@ def test_llm_cannot_bypass_rbac_guardrail_and_falls_back() -> None:
         assert len(error_spans) == 1
 
 
-def test_urllib_transport_posts_json_and_reports_http_errors() -> None:
+def test_chatopenai_provider_posts_json_and_reports_http_errors() -> None:
     captured: list[dict[str, Any]] = []
 
     class Handler(BaseHTTPRequestHandler):

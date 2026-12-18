@@ -1,7 +1,7 @@
 """Optional DeepSeek / OpenRouter LLM integration for the DevOps example.
 
-Uses the OpenAI-compatible ``/chat/completions`` endpoint through the standard
-library and ``python-dotenv`` (part of the ``dev`` extra) for ``.env`` files.
+Uses the LangChain ``ChatOpenAI`` provider (OpenAI-compatible ``base_url``;
+install the ``langchain`` extra) and ``python-dotenv`` for ``.env`` files.
 Keys are read from environment variables or a local ``.env`` file and never
 exposed in API responses, trace spans or logs.
 """
@@ -12,22 +12,19 @@ import json
 import logging
 import os
 import re
-import urllib.error
-import urllib.request
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
 from dotenv import dotenv_values
-from pydantic import ValidationError
-
-from fast_assistant import span as trace_span
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
+from pydantic import SecretStr, ValidationError
 
 from .models import Intent
 
 Provider = Literal["deepseek", "openrouter"]
-ChatTransport = Callable[[str, dict[str, str], dict[str, Any], float], dict[str, Any]]
 
 DEFAULT_BASE_URLS: dict[Provider, str] = {
     "deepseek": "https://api.deepseek.com/v1",
@@ -208,42 +205,22 @@ def resolve_llm_config(
     )
 
 
-def _urllib_transport(
-    url: str,
-    headers: dict[str, str],
-    payload: dict[str, Any],
-    timeout_s: float,
-) -> dict[str, Any]:
-    request = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers=headers,
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=timeout_s) as response:
-            body = response.read().decode("utf-8")
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")[:500]
-        raise LLMError(f"LLM provider returned HTTP {exc.code}: {detail}") from exc
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        raise LLMError(f"LLM request failed: {exc}") from exc
-    try:
-        data = json.loads(body)
-    except json.JSONDecodeError as exc:
-        raise LLMError("LLM provider returned invalid JSON") from exc
-    if not isinstance(data, dict):
-        raise LLMError("LLM provider returned an unexpected response shape")
-    return data
+def _to_langchain_messages(messages: list[dict[str, str]]) -> list[BaseMessage]:
+    converted: list[BaseMessage] = []
+    for message in messages:
+        role = str(message.get("role") or "user")
+        content = str(message.get("content") or "")
+        if role == "system":
+            converted.append(SystemMessage(content=content))
+        elif role == "assistant":
+            converted.append(AIMessage(content=content))
+        else:
+            converted.append(HumanMessage(content=content))
+    return converted
 
 
-def _extract_content(data: Mapping[str, Any]) -> str:
-    choices = data.get("choices")
-    if not isinstance(choices, list) or not choices:
-        raise LLMError("LLM response did not include choices")
-    first = choices[0]
-    message = first.get("message") if isinstance(first, dict) else None
-    content = message.get("content") if isinstance(message, dict) else None
+def _message_text(message: Any) -> str:
+    content = getattr(message, "content", message)
     if isinstance(content, str):
         text = content
     elif isinstance(content, list):
@@ -257,10 +234,20 @@ def _extract_content(data: Mapping[str, Any]) -> str:
                 parts.append(part)
         text = "".join(parts)
     else:
-        raise LLMError("LLM response did not include message content")
+        text = str(content)
     if not text.strip():
         raise LLMError("LLM returned empty content")
     return text
+
+
+def _provider_error(exc: Exception) -> str:
+    status = getattr(exc, "status_code", None)
+    if status is None:
+        response = getattr(exc, "response", None)
+        status = getattr(response, "status_code", None)
+    if status is not None:
+        return f"LLM provider returned HTTP {status}: {exc}"
+    return f"LLM request failed: {exc}"
 
 
 def _parse_json_object(raw: str) -> dict[str, Any] | None:
@@ -323,31 +310,49 @@ def _normalize_model_intent(data: dict[str, Any]) -> Intent | None:
 
 
 class LLMClient:
-    """Small OpenAI-compatible chat client with deterministic-offline status.
+    """LangChain ``ChatOpenAI`` wrapper with deterministic-offline status.
 
     ``config=None`` creates an inert client (``enabled`` is ``False``) used
-    when no API key is configured or ``--offline`` is passed.
+    when no API key is configured or ``--offline`` is passed. Pass ``model=``
+    (any LangChain chat model) to inject a custom provider/test double.
     """
 
     def __init__(
         self,
         config: LLMConfig | None = None,
         *,
-        transport: ChatTransport | None = None,
+        model: BaseChatModel | None = None,
     ) -> None:
         self.config = config
-        self._transport = transport or _urllib_transport
+        self._model: BaseChatModel | None
+        if model is not None:
+            self._model = model
+        elif config is not None:
+            self._model = _build_chat_model(config)
+        else:
+            self._model = None
 
     @property
     def enabled(self) -> bool:
-        return self.config is not None
+        return self._model is not None
 
     def status(self) -> dict[str, Any]:
-        if self.config is None:
+        if self._model is None:
             return {
                 "enabled": False,
                 "provider": "offline",
                 "model": "deterministic",
+                "base_url": "",
+                "timeout_s": 0.0,
+            }
+        if self.config is None:
+            model_name = str(
+                getattr(self._model, "model_name", type(self._model).__name__)
+            )
+            return {
+                "enabled": True,
+                "provider": "custom",
+                "model": model_name,
                 "base_url": "",
                 "timeout_s": 0.0,
             }
@@ -360,39 +365,33 @@ class LLMClient:
         max_tokens: int = 600,
         temperature: float = 0.0,
     ) -> str:
-        config = self.config
-        if config is None:
+        if self._model is None:
             raise LLMError("LLM is not configured")
-        payload: dict[str, Any] = {
-            "model": config.model,
-            "messages": messages,
-            "temperature": temperature,
-            "max_tokens": max_tokens,
-            "stream": False,
+        config = self.config
+        model_name = (
+            config.model
+            if config is not None
+            else str(getattr(self._model, "model_name", type(self._model).__name__))
+        )
+        provider = config.provider if config is not None else "custom"
+        langchain_messages = _to_langchain_messages(messages)
+        metadata = {
+            "provider": provider,
+            "model": model_name,
+            "ls_provider": provider,
+            "ls_model_name": model_name,
         }
-        headers = {
-            "Authorization": f"Bearer {config.api_key}",
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-        }
-        if config.provider == "openrouter":
-            headers["X-Title"] = "fast_assistant devops"
-        base = config.base_url.rstrip("/")
-        url = base if base.endswith("/chat/completions") else base + "/chat/completions"
-        with trace_span(
-            config.model,
-            kind="llm",
-            input={"messages": messages},
-            metadata={"provider": config.provider, "model": config.model},
-        ) as active:
-            data = self._transport(url, headers, payload, config.timeout_s)
-            content = _extract_content(data)
-            output: dict[str, Any] = {"content": content}
-            usage = data.get("usage")
-            if isinstance(usage, dict):
-                output["usage"] = usage
-            active.set_output(output)
-            return content
+        try:
+            bound = self._model.bind(temperature=temperature, max_tokens=max_tokens)
+            result = bound.invoke(
+                langchain_messages,
+                config={"metadata": metadata, "tags": [f"provider:{provider}"]},
+            )
+        except LLMError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — provider errors are domain errors
+            raise LLMError(_provider_error(exc)) from exc
+        return _message_text(result)
 
     def classify_intent(self, text: str) -> Intent | None:
         """Return a validated LLM intent, or ``None`` so callers fall back."""
@@ -440,6 +439,32 @@ class LLMClient:
             return None
         text = raw.strip()
         return text or None
+
+
+def _build_chat_model(config: LLMConfig) -> BaseChatModel:
+    try:
+        from langchain_openai import ChatOpenAI
+    except ImportError as exc:
+        raise LLMError(
+            "LLMClient requires the 'langchain' extra (langchain-openai); "
+            "install fast_assistant[langchain]"
+        ) from exc
+    base_url = config.base_url
+    if base_url.endswith("/chat/completions"):
+        base_url = base_url[: -len("/chat/completions")]
+    headers = (
+        {"X-Title": "fast_assistant devops"}
+        if config.provider == "openrouter"
+        else None
+    )
+    return ChatOpenAI(
+        model=config.model,
+        api_key=SecretStr(config.api_key),
+        base_url=base_url,
+        timeout=config.timeout_s,
+        default_headers=headers,
+        max_retries=0,
+    )
 
 
 __all__ = [

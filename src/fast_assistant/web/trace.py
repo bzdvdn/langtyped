@@ -7,7 +7,7 @@ import html
 import json
 import secrets
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -463,6 +463,9 @@ def create_dashboard_app(
     prune_days: float | None = None,
     keep_last: int | None = None,
     columns: Sequence[TraceColumn] | None = None,
+    knowledge: Any | None = None,
+    knowledge_connectors: Mapping[str, Any] | None = None,
+    knowledge_sync: Mapping[str, Callable[[], Any]] | None = None,
 ) -> Any:
     """Standalone FastAPI trace-dashboard app (used by the CLI)."""
     require_extra("web.create_dashboard_app", "fastapi", "web")
@@ -483,6 +486,18 @@ def create_dashboard_app(
             columns=columns,
         )
     )
+    if knowledge is not None:
+        from .knowledge import create_knowledge_router
+
+        app.include_router(
+            create_knowledge_router(
+                knowledge,
+                connectors=knowledge_connectors,
+                sync=knowledge_sync,
+                username=username,
+                password=password,
+            )
+        )
 
     @app.get("/health")
     async def health() -> dict[str, Any]:
@@ -492,6 +507,13 @@ def create_dashboard_app(
     async def root(request: Request) -> RedirectResponse:
         prefix = str(request.scope.get("root_path", "") or "").rstrip("/")
         return RedirectResponse(url=f"{prefix}/traces")
+
+    if knowledge is None:
+
+        @app.get("/knowledge", include_in_schema=False)
+        async def knowledge_unconfigured(request: Request) -> RedirectResponse:
+            prefix = str(request.scope.get("root_path", "") or "").rstrip("/")
+            return RedirectResponse(url=f"{prefix}/traces")
 
     return app
 
