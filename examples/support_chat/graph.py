@@ -11,6 +11,7 @@ from fast_assistant import (
     ask,
     bounded_provenance_reducer,
     emit,
+    typed_router,
 )
 
 from .models import (
@@ -96,10 +97,9 @@ def decide(order: Order, policy: Policy) -> Decision:
     )
 
 
-def choose_approval(
-    state: SupportState,
-) -> Literal["approval", "finalize"]:
-    return "approval" if state["decision"].requires_approval else "finalize"
+@typed_router(state_schema=SupportState)
+def choose_approval(decision: Decision) -> Literal["approval", "finalize"]:
+    return "approval" if decision.requires_approval else "finalize"
 
 
 def manager_approval(

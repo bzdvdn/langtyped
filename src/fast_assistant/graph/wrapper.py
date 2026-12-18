@@ -40,6 +40,7 @@ def _resolve_kwargs(
     config: Any,
     collector: Outbox | None,
 ) -> tuple[dict[str, Any], list[tuple[ArtifactRef, str]]]:
+    entity = "typed_router" if plan.router else "typed_node"
     kwargs: dict[str, Any] = {}
     consumed: list[tuple[ArtifactRef, str]] = []
     for param in plan.spec.params:
@@ -63,7 +64,7 @@ def _resolve_kwargs(
                             kwargs[param.name] = None
                             continue
                         raise MissingInputError(
-                            f"Missing input in typed_node "
+                            f"Missing input in {entity} "
                             f"{plan.target_name!r}: parameter {param.name!r} "
                             f"expects {type_label(param.element_type)} on "
                             f"state field {field.name!r}, but it is empty."
@@ -75,7 +76,7 @@ def _resolve_kwargs(
                         kwargs[param.name] = None
                         continue
                     raise MissingInputError(
-                        f"Missing input in typed_node {plan.target_name!r}: "
+                        f"Missing input in {entity} {plan.target_name!r}: "
                         f"parameter {param.name!r} expects "
                         f"{type_label(param.element_type)} on state field "
                         f"{field.name!r}, but it is absent."

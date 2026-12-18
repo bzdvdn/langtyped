@@ -169,8 +169,10 @@ def analyze_node(
     localns: Mapping[str, Any] | None = None,
     context_schema: Any | None = None,
     known_fields: Mapping[str, Any] | None = None,
+    router: bool = False,
 ) -> NodeSpec:
     """Analyze a handler signature into typed inputs/outputs and channel specs."""
+    entity = "router" if router else "node"
     if raw:
         return NodeSpec(
             name=name,
@@ -199,12 +201,12 @@ def analyze_node(
             inspect.Parameter.POSITIONAL_ONLY,
         ):
             raise ContractError(
-                f"node {name!r}: parameter {pname!r} must be positional-or-keyword "
-                "or keyword-only"
+                f"{entity} {name!r}: parameter {pname!r} must be "
+                "positional-or-keyword or keyword-only"
             )
         if pname not in hints:
             raise ContractError(
-                f"node {name!r}: parameter {pname!r} is missing a type annotation"
+                f"{entity} {name!r}: parameter {pname!r} is missing a type annotation"
             )
         annotation = hints[pname]
         try:
@@ -216,6 +218,7 @@ def analyze_node(
                 channels=channels,
                 context_schema=context_schema,
                 known_fields=known_fields,
+                entity=entity,
             )
         except ContractError as exc:
             if issues is not None:
@@ -231,7 +234,7 @@ def analyze_node(
             and not context_supports_key(context_schema, spec.resource_key)
         ):
             message = (
-                f"node {name!r} parameter {pname!r} requires resource "
+                f"{entity} {name!r} parameter {pname!r} requires resource "
                 f"{_resource_display(spec.resource_key)} which is not registered; "
                 "register it with registry.register(key, value) / registry.factory(key, fn) "
                 "before compile(), provide it via context_schema, or annotate the "
@@ -243,11 +246,29 @@ def analyze_node(
                 raise ContractError(message)
 
     if "return" not in hints:
+        if router:
+            raise ContractError(
+                f"router {name!r}: missing return annotation; annotate it with "
+                "Literal['target', ...], a str Enum or str"
+            )
         raise ContractError(
             f"node {name!r}: missing return annotation; annotate it (for example "
             "-> Answer, -> list[Evidence] or -> None) or declare it raw=True"
         )
     return_annotation = hints["return"]
+    if router:
+        return NodeSpec(
+            name=name,
+            fn=fn,
+            raw=False,
+            params=tuple(params),
+            outputs=(),
+            return_mode="passthrough",
+            return_optional=False,
+            is_async=inspect.iscoroutinefunction(fn),
+            add_kwargs=dict(add_kwargs or {}),
+            return_annotation=return_annotation,
+        )
     return_mode, outputs, return_optional = _analyze_return(
         name=name,
         annotation=return_annotation,
@@ -281,8 +302,9 @@ def _analyze_param(
     channels: ChannelRegistry,
     context_schema: Any | None = None,
     known_fields: Mapping[str, Any] | None = None,
+    entity: str = "node",
 ) -> ParamSpec:
-    context = f"node {node!r} parameter {pname!r}"
+    context = f"{entity} {node!r} parameter {pname!r}"
     base, metadata, optional = parse_annotation(annotation)
     channel_marker = _first(metadata, Channel)
     relate_marker = _first(metadata, Relate)

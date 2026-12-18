@@ -15,6 +15,7 @@ from fast_assistant import (
     bounded_provenance_reducer,
     emit,
     outbox_reducer,
+    typed_router,
 )
 
 from .llm import LLMClient
@@ -200,10 +201,10 @@ def route(
     return _authorize_intent(intent, ctx)
 
 
+@typed_router(state_schema=OpsState)
 def pick_branch(
-    state: OpsState,
+    intent: Intent,
 ) -> Literal["k8s_diagnose", "k8s_restart", "gitlab_list", "ansible_run", "respond"]:
-    intent = state["intent"]
     if intent.domain == "k8s":
         return "k8s_diagnose" if intent.action == "diagnose" else "k8s_restart"
     if intent.domain == "gitlab":

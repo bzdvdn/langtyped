@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .router import build_typed_router, typed_router
 from .typed_graph import TypedGraph
 from .typed_node import (
     provenance_report,
@@ -13,11 +14,13 @@ from .typed_node import (
 )
 
 __all__ = [
+    "build_typed_router",
     "TypedGraph",
     "provenance_report",
     "state_hash",
     "state_provenance",
     "typed_node",
+    "typed_router",
     "verify_provenance",
     "verify_state_hash",
 ]

@@ -35,8 +35,10 @@ LangGraph-графов.** Основная единица авторского A
   опциональный `None`. `Injected`/`Depends`, `ResourceKey` и per-run
   `resource_scope` покрывают явную инъекцию и lifecycle. `TracedGraph`
   автоматически открывает run-scope, если внешний не активен.
-- **`TypedGraph`.** Общая schema/registry/context + декоратор `@tg.typed_node`
-  (сразу добавляет узел в `builder`) + нативные делегаты `add_edge`,
+- **`TypedGraph`.** Общая schema/registry/context + декораторы
+  `@tg.typed_node` (сразу добавляет узел в `builder`) и `@tg.typed_router`
+  (типизированный path условного ребра с авто-`path_map`/валидацией маршрутов
+  из `Literal`/str `Enum`) + нативные делегаты `add_edge`,
   `add_conditional_edges`, `compile`. Outbox-диспетчеры регистрируются по
   `action.kind` с опциональным default; `dispatch`, `drain_outbox[_sync]`,
   `retry_failed` делегируют outbox-хелперам.

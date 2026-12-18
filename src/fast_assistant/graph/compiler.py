@@ -45,6 +45,7 @@ class NodePlan:
     uses_outbox: bool
     channel_types: Mapping[str, Any]
     channel_param_names: tuple[str, ...]
+    router: bool = False
 
 
 def compile_node_plan(
@@ -55,6 +56,7 @@ def compile_node_plan(
     registry: ResourceRegistry | None = None,
     context_schema: Any | None = None,
     name: str | None = None,
+    router: bool = False,
 ) -> NodePlan:
     if state_schema is None:
         raise TypeError("typed_node() requires state_schema=...")
@@ -63,7 +65,8 @@ def compile_node_plan(
     target_name = name or getattr(func, "__name__", None)
     if not target_name or target_name == "<lambda>":
         raise ContractError(
-            "typed_node() requires a named function or explicit name='...'"
+            f"{'typed_router' if router else 'typed_node'}() requires a named "
+            "function or explicit name='...'"
         )
     target_registry = registry if registry is not None else ResourceRegistry()
     if resources:
@@ -81,13 +84,14 @@ def compile_node_plan(
             localns=_capture_localns(func),
             context_schema=context_schema,
             known_fields=known_fields,
+            router=router,
         )
     except ContractError as exc:
         issues.append(str(exc))
         spec = None
     if issues:
         raise ContractError(
-            "Invalid typed_node definition:\n"
+            f"Invalid {'typed_router' if router else 'typed_node'} definition:\n"
             + "\n".join(f"- {issue}" for issue in issues)
         )
     assert spec is not None
@@ -102,33 +106,49 @@ def compile_node_plan(
         param_coercers[param.name] = make_coercer(param.element_type)
 
     output_bindings: list[OutputBinding] = []
-    for output in spec.outputs:
-        field = bind_output(output, spec.return_annotation, fields, target_name)
-        output_bindings.append(
-            OutputBinding(
-                output=output,
-                field=field,
-                coercer=make_coercer(output.element_type),
+    if not router:
+        for output in spec.outputs:
+            field = bind_output(output, spec.return_annotation, fields, target_name)
+            output_bindings.append(
+                OutputBinding(
+                    output=output,
+                    field=field,
+                    coercer=make_coercer(output.element_type),
+                )
             )
-        )
+    if router:
+        disallowed = [
+            param
+            for param in spec.params
+            if param.kind == "builtin" and param.builtin not in ("config", "runtime")
+        ]
+        if disallowed:
+            names = ", ".join(repr(param.name) for param in disallowed)
+            raise ContractError(
+                f"typed_router {target_name!r}: parameter {names} is not "
+                "available to routers; routers may receive typed state fields, "
+                "DI resources, Runtime and RunnableConfig"
+            )
 
     prov_field = fields.get(PROVENANCE_CHANNEL)
-    if prov_field is not None and not prov_field.collection:
+    if not router and prov_field is not None and not prov_field.collection:
         raise ContractError(
             f"typed_node {target_name!r}: state field {PROVENANCE_CHANNEL!r} "
             "must be a list (use Annotated[list[dict[str, Any]], "
             "provenance_reducer])"
         )
-    write_provenance = prov_field is not None
+    write_provenance = False if router else prov_field is not None
     outbox_field = fields.get(OUTBOX_CHANNEL)
-    if outbox_field is not None and not outbox_field.collection:
+    if not router and outbox_field is not None and not outbox_field.collection:
         raise ContractError(
             f"typed_node {target_name!r}: state field {OUTBOX_CHANNEL!r} "
             "must be a list (use Annotated[list[OutboxAction], "
             "outbox_reducer])"
         )
-    if outbox_field is not None and not any(
-        callable(item) for item in outbox_field.metadata
+    if (
+        not router
+        and outbox_field is not None
+        and not any(callable(item) for item in outbox_field.metadata)
     ):
         raise ContractError(
             f"typed_node {target_name!r}: state field {OUTBOX_CHANNEL!r} "
@@ -140,7 +160,7 @@ def compile_node_plan(
         for param in spec.params
         if param.kind == "builtin" and param.builtin == "outbox"
     ]
-    uses_outbox = bool(outbox_params)
+    uses_outbox = False if router else bool(outbox_params)
     if uses_outbox and (outbox_field is None or not outbox_field.collection):
         names = ", ".join(repr(param.name) for param in outbox_params)
         raise ContractError(
@@ -164,6 +184,7 @@ def compile_node_plan(
         uses_outbox=uses_outbox,
         channel_types={field.name: field.element_type for field in fields.values()},
         channel_param_names=tuple(param_fields),
+        router=router,
     )
 
 

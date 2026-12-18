@@ -86,6 +86,37 @@ compiled = tg.compile(checkpointer=checkpointer)
 - `TypedGraph` не владеет runtime, checkpointer, циклом стриминга или своей
   channel-моделью; результат `compile()` — обычный `CompiledStateGraph`.
 
+### Типизированные условные роутеры (`typed_router`)
+
+Нативные path-функции условных рёбер LangGraph получают весь state. Если нужен
+такой же типизированный вход/DI, как у `typed_node`, используйте
+`@tg.typed_router` (или `@typed_router(state_schema=State)`):
+
+```python
+@tg.typed_router
+def choose_approval(decision: Decision) -> Literal["approval", "finalize"]:
+    return "approval" if decision.requires_approval else "finalize"
+
+tg.add_conditional_edges("decide", choose_approval)
+```
+
+- Параметры роутера резолвятся как входы `typed_node`: типизированные поля
+  state, Pydantic-коэрция, optional/list, DI-ресурсы и `context_schema`.
+  Отсутствие входа даёт `MissingInputError` с именем роутера.
+- Return-аннотация должна быть `str`, `Literal[...]` или str `Enum`.
+  Значения Literal/Enum объявляют допустимые маршруты; возврат другого
+  значения даёт `ContractError`.
+- Роутеры не пишут state, provenance или outbox. Доступны builtin
+  `Runtime`/`RunnableConfig`; инъекция writer/store/outbox отклоняется при
+  декорировании. Поддерживаются `async def` роутеры.
+- `TypedGraph.add_conditional_edges` сам строит identity `path_map` из
+  `Literal`/Enum аннотации. Явный `path_map` должен содержать ровно объявленные
+  ключи маршрутов (можно маппить на другие имена узлов); raw path-функции и
+  нативный builder работают как в LangGraph.
+- Оригинальная функция остаётся в `router.fn` для юнит-тестов; обёртка
+  принимает state-mapping (и опционально runtime/config).
+  `typed_router(fn, state_schema=State)` работает и с обычным `StateGraph`.
+
 ### Outbox-диспетчеры в `TypedGraph`
 
 `register_dispatcher(kind, fn)` назначает обработчик для `OutboxAction.kind`,

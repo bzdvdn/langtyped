@@ -59,6 +59,7 @@ from .graph import (
     state_hash,
     state_provenance,
     typed_node,
+    typed_router,
     verify_provenance,
     verify_state_hash,
 )
@@ -401,6 +402,7 @@ __all__ = [
     "trace_graph",
     "traced",
     "typed_node",
+    "typed_router",
     "typed_tool",
     "verify_domain_hash",
     "verify_provenance",

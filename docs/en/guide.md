@@ -83,6 +83,37 @@ compiled = tg.compile(checkpointer=checkpointer)
 - `TypedGraph` owns no runtime, checkpointer, streaming loop or custom
   channel model; the compiled result is a normal LangGraph `CompiledStateGraph`.
 
+### Typed conditional routers (`typed_router`)
+
+Native LangGraph conditional-edge path functions receive the whole state. Use
+`@tg.typed_router` (or `@typed_router(state_schema=State)`) when you want the
+same typed input/DI contract as `typed_node` for routing:
+
+```python
+@tg.typed_router
+def choose_approval(decision: Decision) -> Literal["approval", "finalize"]:
+    return "approval" if decision.requires_approval else "finalize"
+
+tg.add_conditional_edges("decide", choose_approval)
+```
+
+- Router parameters resolve like `typed_node` inputs: typed state fields,
+  Pydantic coercion, optional/list rules, DI resources and `context_schema`.
+  Missing inputs raise `MissingInputError` naming the router.
+- Return annotation must be `str`, `Literal[...]` or a str `Enum`. Literal/Enum
+  values declare the allowed routes; returning anything else raises
+  `ContractError`.
+- Routers never write state, provenance or outbox records. `Runtime` and
+  `RunnableConfig` are available as builtins; writer/store/outbox injection is
+  rejected at decoration time. `async def` routers are supported.
+- `TypedGraph.add_conditional_edges` auto-builds an identity `path_map` from a
+  `Literal`/Enum router annotation. An explicit `path_map` must contain exactly
+  the declared route keys (custom target node names work); raw path callables
+  and the native builder still behave exactly like LangGraph.
+- The original function is kept on `router.fn` for direct unit tests; the
+  wrapper itself accepts a state mapping (and optional runtime/config).
+  `typed_router(fn, state_schema=State)` also works with a raw `StateGraph`.
+
 ### Outbox dispatchers on `TypedGraph`
 
 `register_dispatcher(kind, fn)` maps an `OutboxAction.kind` to a handler;

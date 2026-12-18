@@ -97,7 +97,7 @@ compiled = tg.compile(checkpointer=my_checkpointer)   # normal CompiledStateGrap
 
 | Area | Highlights |
 | --- | --- |
-| **Typed nodes** | Signature-based inputs/outputs, Pydantic boundary coercion, explicit `Channel`/`Relate`, raw-node escape hatches |
+| **Typed nodes** | Signature-based inputs/outputs, Pydantic boundary coercion, explicit `Channel`/`Relate`, `typed_router` for typed conditional edges with auto `path_map`/validation, raw-node escape hatches |
 | **Dependency injection** | `ResourceRegistry`, values/overrides, run/call-scoped factories, `Injected`, `ResourceKey`, `context_schema`, per-run `resource_scope` |
 | **Provenance & audit** | Opt-in content-addressed records, `state_provenance`, canonical `provenance_report` (JSON/Markdown), `verify_provenance`, stable `state_hash` |
 | **Reproducibility** | Canonical domain-separated hashing, LangChain model/tool record-replay, `@typed_tool` decorator, `ReplayMiss`, `verify_run`, read-only checkpoint reconstruction |

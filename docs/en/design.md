@@ -34,9 +34,11 @@ replacement graph engine.
   `None`. `Injected`/`Depends`, `ResourceKey`, and per-run `resource_scope`
   cover explicit injection and lifecycle. `TracedGraph` opens an implicit run
   scope when none is active.
-- **`TypedGraph`.** Shared schema/registry/context + decorator
-  `@tg.typed_node` (auto-adds the node to `builder`) + native delegates
-  `add_edge`, `add_conditional_edges`, `compile`. Outbox dispatchers are
+- **`TypedGraph`.** Shared schema/registry/context + decorators
+  `@tg.typed_node` (auto-adds the node to `builder`) and `@tg.typed_router`
+  (typed conditional-edge path with auto `path_map`/route validation from
+  `Literal`/str `Enum`) + native delegates `add_edge`,
+  `add_conditional_edges`, `compile`. Outbox dispatchers are
   registered by `action.kind` with optional default; `dispatch`,
   `drain_outbox[_sync]`, `retry_failed` delegate to outbox helpers.
 - **Provenance opt-in.** Declaring

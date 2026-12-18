@@ -16,6 +16,13 @@ First public release.
   schema, resource registry, context schema, typed-node decorators, native
   edges/compile and outbox dispatcher routing; builds a normal
   `CompiledStateGraph`.
+- **Typed conditional routers (`typed_router`):** `@TypedGraph.typed_router` /
+  standalone `typed_router(state_schema=...)` compile conditional-edge path
+  functions with the same typed inputs, Pydantic coercion, DI resources and
+  context resolution as `typed_node`; return `str`, `Literal[...]` or str
+  `Enum`; auto-build/validate `path_map` in `TypedGraph.add_conditional_edges`
+  (raw path callables stay native); async routers supported; original function
+  exposed as `router.fn`.
 - **Dependency injection:** `ResourceRegistry` values/overrides, run/call
   scoped factories, `Injected`/`Depends`, `ResourceKey`, `context_schema`,
   per-run `resource_scope`, built-in `Runtime`/`RunnableConfig`/`StreamWriter`/

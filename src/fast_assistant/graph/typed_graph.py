@@ -7,7 +7,7 @@ from typing import Any, Literal, Self, overload
 
 from langgraph.graph import StateGraph
 
-from ..errors import MissingDispatcherError
+from ..errors import ContractError, MissingDispatcherError
 from ..injection import ResourceRegistry
 from ..outbox import (
     Dispatcher,
@@ -19,6 +19,7 @@ from ..outbox import aretry_failed as _aretry_failed
 from ..outbox import drain_outbox as _drain_outbox
 from ..outbox import drain_outbox_sync as _drain_outbox_sync
 from ..outbox import retry_failed as _retry_failed
+from .router import build_typed_router
 from .wrapper import build_typed_node
 
 
@@ -137,6 +138,49 @@ class TypedGraph:
             return decorate(fn)
         return decorate
 
+    @overload
+    def typed_router(
+        self,
+        fn: Callable[..., Any],
+        *,
+        name: str | None = None,
+    ) -> Callable[..., Any]: ...
+
+    @overload
+    def typed_router(
+        self,
+        fn: None = None,
+        *,
+        name: str | None = None,
+    ) -> Callable[[Callable[..., Any]], Callable[..., Any]]: ...
+
+    def typed_router(
+        self,
+        fn: Callable[..., Any] | None = None,
+        *,
+        name: str | None = None,
+    ) -> Any:
+        """Wrap a typed conditional-edge router with this graph's schema/resources.
+
+        Works as ``@graph.typed_router`` or ``graph.typed_router(fn)``; the
+        returned callable is passed to :meth:`add_conditional_edges` (or the
+        native builder). Routers read typed state fields/DI resources and return
+        a route string, ``Literal[...]`` value or str ``Enum`` member.
+        """
+
+        def decorate(func: Callable[..., Any]) -> Callable[..., Any]:
+            return build_typed_router(
+                func,
+                state_schema=self.state_schema,
+                registry=self.registry,
+                context_schema=self.context_schema,
+                name=name,
+            )
+
+        if fn is not None:
+            return decorate(fn)
+        return decorate
+
     def add_edge(self, start_key: Any, end_key: Any) -> Self:
         """Add a native LangGraph edge and return ``self`` for chaining."""
         self._builder.add_edge(start_key, end_key)
@@ -148,7 +192,57 @@ class TypedGraph:
         path: Any,
         path_map: Any = None,
     ) -> Self:
-        """Add native conditional edges and return ``self`` for chaining."""
+        """Add conditional edges; auto-map/validate typed router routes.
+
+        Raw path callables behave exactly like native LangGraph. For a router
+        created with :meth:`typed_router`/``typed_router``, a ``Literal``/str
+        ``Enum`` return annotation supplies the default identity ``path_map``;
+        an explicit ``path_map`` must contain exactly those route keys.
+        """
+        if getattr(path, "__fa_typed_router__", False):
+            router_name = str(
+                getattr(path, "__fa_router_name__", getattr(path, "__name__", "router"))
+            )
+            options = getattr(path, "__fa_route_options__", None)
+            if options is not None:
+                option_set = set(options)
+                if path_map is None:
+                    path_map = {option: option for option in options}
+                elif isinstance(path_map, Mapping):
+                    mapping = {str(key): str(value) for key, value in path_map.items()}
+                    missing = [option for option in options if option not in mapping]
+                    extra = [key for key in mapping if key not in option_set]
+                    if missing:
+                        raise ContractError(
+                            f"typed_router {router_name!r} can return routes "
+                            f"{missing} missing from path_map"
+                        )
+                    if extra:
+                        raise ContractError(
+                            f"typed_router {router_name!r} path_map contains "
+                            f"routes {extra} not declared by its return annotation"
+                        )
+                    path_map = mapping
+                elif isinstance(path_map, (list, tuple)):
+                    names = [str(item) for item in path_map]
+                    missing = [option for option in options if option not in names]
+                    extra = [name for name in names if name not in option_set]
+                    if missing:
+                        raise ContractError(
+                            f"typed_router {router_name!r} can return routes "
+                            f"{missing} missing from path_map"
+                        )
+                    if extra:
+                        raise ContractError(
+                            f"typed_router {router_name!r} path_map contains "
+                            f"routes {extra} not declared by its return annotation"
+                        )
+                    path_map = {name: name for name in names}
+                else:
+                    raise ContractError(
+                        f"typed_router {router_name!r}: path_map must be a "
+                        "mapping, a sequence of node names or None"
+                    )
         self._builder.add_conditional_edges(source, path, path_map)
         return self
 
