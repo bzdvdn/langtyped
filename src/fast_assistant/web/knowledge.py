@@ -6,7 +6,9 @@ import html
 import inspect
 import json
 import secrets
+import time
 from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -166,23 +168,64 @@ def create_knowledge_router(
                 status_code=404,
                 detail={"error": "source is not syncable", "source_id": source},
             )
-        if inspect.iscoroutinefunction(handler):
-            result = await handler()
-        else:
-            result = await run_in_threadpool(handler)
-            if inspect.isawaitable(result):
-                result = await result
+        started_at = datetime.now(UTC).isoformat()
+        started_perf = time.perf_counter()
+        try:
+            if inspect.iscoroutinefunction(handler):
+                result = await handler()
+            else:
+                result = await run_in_threadpool(handler)
+                if inspect.isawaitable(result):
+                    result = await result
+        except ImportError:
+            raise
+        except Exception as exc:
+            knowledge.record_sync_job(
+                source,
+                "sync_handler",
+                None,
+                started_at,
+                started_perf,
+                error=exc,
+            )
+            raise
+        handler_report: IngestReport | None = None
         if isinstance(result, IngestReport):
-            return result.to_dict()
-        if isinstance(result, Mapping):
+            handler_report = result
+            payload = result.to_dict()
+        elif isinstance(result, Mapping):
             mapping: dict[str, Any] = {str(key): value for key, value in result.items()}
-            return mapping
-        return {"result": result}
+            handler_report = IngestReport(
+                source_id=source,
+                documents=int(mapping.get("documents") or 0),
+                chunks=int(mapping.get("chunks") or 0),
+                changed=int(mapping.get("changed") or 0),
+                skipped=int(mapping.get("skipped") or 0),
+                deleted=int(mapping.get("deleted") or 0),
+                deleted_documents=int(mapping.get("deleted_documents") or 0),
+                duration_ms=float(mapping.get("duration_ms") or 0.0),
+            )
+            payload = mapping
+        else:
+            payload = {"result": result}
+        knowledge.record_sync_job(
+            source, "sync_handler", handler_report, started_at, started_perf
+        )
+        return payload
 
     @router.get("/api/knowledge/status")
     async def knowledge_status() -> dict[str, Any]:
         payload: dict[str, Any] = await _call(_status_payload)
         return payload
+
+    @router.get("/api/knowledge/jobs")
+    async def knowledge_jobs(
+        source_id: str | None = None,
+        limit: int = Query(default=50, ge=1, le=500),
+    ) -> dict[str, Any]:
+        jobs = await _call(knowledge.sync_jobs, source_id, limit=limit)
+        items = [job.to_dict() for job in jobs]
+        return {"items": items, "total": len(items)}
 
     @router.get("/api/knowledge/search")
     async def knowledge_search(

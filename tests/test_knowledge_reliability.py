@@ -11,13 +11,16 @@ from fast_assistant import (
     ConfigError,
     Document,
     HashEmbedder,
+    InMemoryConnector,
     KnowledgeBase,
     KnowledgeIndexError,
     MemoryIndex,
     RawDocument,
     SectionsChunker,
+    SourceError,
     SqliteEmbeddingCache,
     SqliteIndex,
+    SyncJob,
     extract_document,
 )
 from fast_assistant.knowledge import cache_key
@@ -232,3 +235,60 @@ def test_pdf_docx_xlsx_pptx_extraction() -> None:
     assert pdf_doc.sections[0].heading == "Page 1"
     assert "Hello PDF refunds" in pdf_doc.sections[0].body
     assert pdf_doc.metadata["pages"] == 1
+
+
+@pytest.mark.parametrize("backend", ["memory", "sqlite"])
+def test_sync_job_ledger_records_success_failure_and_clears(
+    backend: str, tmp_path: Path
+) -> None:
+    index: Any = (
+        MemoryIndex() if backend == "memory" else SqliteIndex(tmp_path / "jobs.db")
+    )
+    kb = KnowledgeBase(
+        index, HashEmbedder(32), chunker=SectionsChunker(max_tokens=50, overlap=5)
+    )
+    connector = InMemoryConnector(
+        {"a.md": "# A\n\nbody for jobs", "b.md": "# B\n\nmore"},
+        source_id="jobs",
+    )
+    report = kb.ingest_connector(connector)
+    jobs = kb.sync_jobs("jobs")
+    assert len(jobs) == 1
+    job = jobs[0]
+    assert isinstance(job, SyncJob)
+    assert job.source_id == "jobs"
+    assert job.connector == "InMemoryConnector"
+    assert job.status == "success"
+    assert job.documents == report.documents
+    assert job.chunks == report.chunks
+    assert job.changed == 2
+    assert job.error is None
+    assert job.started_at and job.finished_at and job.duration_ms >= 0
+    payload = job.to_dict()
+    assert payload["job_id"] == job.job_id
+    assert payload["status"] == "success"
+
+    class FailingConnector:
+        source_id = "broken"
+
+        async def fetch(self) -> list[Any]:
+            raise SourceError("upstream down")
+
+    with pytest.raises(SourceError, match="upstream down"):
+        kb.ingest_connector(FailingConnector())
+    failed = kb.sync_jobs("broken")
+    assert len(failed) == 1
+    assert failed[0].status == "error"
+    assert "upstream down" in str(failed[0].error)
+    assert kb.sync_jobs(limit=1) == kb.sync_jobs(limit=1)  # newest first
+    assert len(kb.sync_jobs(limit=1)) == 1
+    assert kb.sync_jobs("missing") == []
+    with pytest.raises(ConfigError, match="limit"):
+        kb.sync_jobs(limit=0)
+
+    # Deleting a source clears its job history; reset clears everything.
+    kb.delete_source("broken")
+    assert kb.sync_jobs("broken") == []
+    assert len(kb.sync_jobs("jobs")) == 1
+    kb.index.reset()
+    assert kb.sync_jobs() == []

@@ -103,13 +103,19 @@ def test_knowledge_router_status_search_sync_and_delete() -> None:
         assert "fast_assistant knowledge" in page.text
         assert "Retrieval playground" in page.text
         assert "Sources" in page.text
+        assert "Sync jobs" in page.text
         assert "/api/knowledge/status" in page.text
+        assert "/api/knowledge/jobs" in page.text
 
         synced = client.post(
             "/api/knowledge/sync", json={"source_id": "handbook"}
         ).json()
         assert synced["source_id"] == "handbook"
         assert synced["report"]["changed"] == 1
+        jobs = client.get("/api/knowledge/jobs").json()
+        assert jobs["total"] == 1
+        assert jobs["items"][0]["source_id"] == "handbook"
+        assert jobs["items"][0]["status"] == "success"
         connector_sync = client.post(
             "/api/knowledge/sync", json={"source_id": "connector"}
         ).json()
@@ -176,6 +182,9 @@ def test_knowledge_router_without_sync_and_auth_and_dashboard() -> None:
         response = client.post("/api/knowledge/sync", json={"source_id": "handbook"})
         assert response.status_code == 502
         assert "upstream unavailable" in response.json()["detail"]["error"]
+        jobs = client.get("/api/knowledge/jobs").json()
+        assert jobs["items"][0]["status"] == "error"
+        assert "upstream unavailable" in jobs["items"][0]["error"]
 
     with pytest.raises(ValueError, match="both connectors and sync"):
         _app(

@@ -141,6 +141,11 @@ max_delay=8.0, ...)` включён по умолчанию для транзи�
   `await connector.aclose()` после синхронизации.
 - Пишет спан `knowledge.connector` с вложенными `knowledge.connector.list` /
   `knowledge.connector.fetch` вокруг `knowledge.ingest`.
+- Каждая синхронизация коннектора (успех или ошибка) пишется в персистентный
+  журнал: `kb.sync_jobs(source_id=None, limit=50)` возвращает `SyncJob`
+  (`job_id`, `source_id`, `connector`, `status`, время, длительность, счётчики
+  отчёта, `error`); свои sync-обработчики могут вызывать
+  `kb.record_sync_job(...)`.
 
 ```python
 import os
@@ -343,9 +348,11 @@ assert report.passed == report.total
 - `POST /api/knowledge/sync` с `{"source_id": "..."}` или `{}` запускает
   настроенные `connectors={source: Connector}` / `sync={source: callable}`
   обработчики (sync или async, возвращают `IngestReport`/mapping);
+- `GET /api/knowledge/jobs?source_id=&limit=` — последние sync-задачи (успехи и
+  ошибки) из журнала;
 - `DELETE /api/knowledge/sources/{source_id}` — удалить source и его чанки;
-- `GET /knowledge` — плитки статистики, таблица источников с sync/delete и
-  retrieval playground.
+- `GET /knowledge` — плитки статистики, таблица источников с sync/delete,
+  история sync-задач и retrieval playground.
 
 `create_dashboard_app(store, knowledge=kb, ...)` включает этот роутер и
 страницу в standalone trace dashboard; без `knowledge` `/knowledge`
@@ -378,11 +385,11 @@ uv run python -m examples.knowledge_rag.assistant  # вывод CLI-демо
 | `pipeline.query` / `query` / `query_by_vector` | `KnowledgeBase.search` / `query`, `format_context` |
 | rerank / MMR / `reciprocal_rank_fusion` | `MMR`, `mmr_select`, `max_per_document`, `reciprocal_rank_fusion`, `rerank=` |
 | `evaluate_pipeline` / метрики | `evaluate_kb`, `evaluate_retrieval`, `retrieval_metrics`, `evaluate_rag`/`evaluate_rag_async` с LLM-judge faithfulness/relevance |
-| job ledger / status web page / async offload | `create_knowledge_router` + страница `/knowledge` (status/search/sync/delete); job ledger и фонового планировщика пока нет |
+| job ledger / status web page / async offload | персистентный журнал `SyncJob` (`sync_jobs`, `/api/knowledge/jobs`) + `create_knowledge_router`/страница `/knowledge` (status/search/sync/delete); фонового планировщика/очереди async offload пока нет |
 
 Ограничения: основной API ингестии/поиска sync-first (async-обёртки через
 потоки); для PDF/Office-извлечения нужны опциональные extras или свой
-`extractor=`; фонового планировщика синхронизации/job ledger пока нет (sync
-запускается вручную/через API/CLI и трассируется). Кастомные коннекторы,
-LangChain-провайдеры и LangChain vector stores подключаются без изменения
-core-зависимостей.
+`extractor=`; фонового планировщика синхронизации пока нет (sync запускается
+вручную/через API/CLI, трассируется и пишется в журнал sync-задач). Кастомные
+коннекторы, LangChain-провайдеры и LangChain vector stores подключаются без
+изменения core-зависимостей.

@@ -15,7 +15,7 @@ from typing import Any, Protocol
 
 from ._util import matches_filters, tokenize
 from .errors import ConfigError, KnowledgeIndexError
-from .models import Chunk, SearchHit, chunk_point_id
+from .models import Chunk, SearchHit, SyncJob, chunk_point_id
 from .retrieval import cosine_similarity
 
 _TOKEN_RE = re.compile(r"[a-zа-яё0-9]+")
@@ -156,6 +156,7 @@ class MemoryIndex:
         self._points: dict[str, _MemoryPoint] = {}
         self._listing_fingerprints: dict[str, dict[str, str]] = {}
         self._metadata: dict[str, str] = {}
+        self._jobs: list[SyncJob] = []
         self._lock = threading.RLock()
 
     def _dimension_for(self, values: tuple[float, ...]) -> int:
@@ -224,6 +225,7 @@ class MemoryIndex:
             for point_id in ids:
                 del self._points[point_id]
             self._listing_fingerprints.pop(source_id, None)
+            self._jobs = [job for job in self._jobs if job.source_id != source_id]
             return len(ids)
 
     def listing_fingerprints(self, source_id: str) -> dict[str, str]:
@@ -298,7 +300,25 @@ class MemoryIndex:
             self._points.clear()
             self._listing_fingerprints.clear()
             self._metadata.clear()
+            self._jobs.clear()
             self.dimensions = self._configured_dimensions
+
+    def record_job(self, job: SyncJob) -> None:
+        with self._lock:
+            self._jobs.append(job)
+
+    def list_jobs(
+        self, source_id: str | None = None, *, limit: int = 50
+    ) -> list[SyncJob]:
+        if limit < 1:
+            raise ConfigError("limit must be >= 1")
+        with self._lock:
+            jobs = [
+                job
+                for job in self._jobs
+                if source_id is None or job.source_id == source_id
+            ]
+        return list(reversed(jobs))[:limit]
 
     def search(
         self,
@@ -407,6 +427,14 @@ CREATE TABLE IF NOT EXISTS metadata (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS sync_jobs (
+    job_id TEXT PRIMARY KEY,
+    source_id TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    status TEXT NOT NULL,
+    payload_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_knowledge_jobs_source ON sync_jobs(source_id, started_at);
 """
 
 
@@ -553,6 +581,7 @@ class SqliteIndex:
             conn.execute(
                 "DELETE FROM listing_fingerprints WHERE source_id = ?", (source_id,)
             )
+            conn.execute("DELETE FROM sync_jobs WHERE source_id = ?", (source_id,))
             conn.commit()
             return int(cursor.rowcount)
 
@@ -702,11 +731,87 @@ class SqliteIndex:
                 conn.execute("DELETE FROM points")
                 conn.execute("DELETE FROM listing_fingerprints")
                 conn.execute("DELETE FROM metadata")
+                conn.execute("DELETE FROM sync_jobs")
                 conn.commit()
             except sqlite3.Error:
                 conn.rollback()
                 raise
             self.dimensions = self._configured_dimensions
+
+    def record_job(self, job: SyncJob) -> None:
+        payload = json.dumps(job.to_dict(), ensure_ascii=False)
+        with self._lock:
+            conn = self._conn()
+            try:
+                conn.execute(
+                    "INSERT INTO sync_jobs "
+                    "(job_id, source_id, started_at, status, payload_json) "
+                    "VALUES (?, ?, ?, ?, ?) ON CONFLICT(job_id) DO UPDATE SET "
+                    "source_id = excluded.source_id, started_at = excluded.started_at, "
+                    "status = excluded.status, payload_json = excluded.payload_json",
+                    (
+                        job.job_id,
+                        job.source_id,
+                        job.started_at,
+                        job.status,
+                        payload,
+                    ),
+                )
+                conn.commit()
+            except sqlite3.Error:
+                conn.rollback()
+                raise
+
+    def list_jobs(
+        self, source_id: str | None = None, *, limit: int = 50
+    ) -> list[SyncJob]:
+        if limit < 1:
+            raise ConfigError("limit must be >= 1")
+        with self._lock:
+            if source_id is None:
+                rows = (
+                    self._conn()
+                    .execute(
+                        "SELECT payload_json FROM sync_jobs "
+                        "ORDER BY started_at DESC, rowid DESC LIMIT ?",
+                        (limit,),
+                    )
+                    .fetchall()
+                )
+            else:
+                rows = (
+                    self._conn()
+                    .execute(
+                        "SELECT payload_json FROM sync_jobs WHERE source_id = ? "
+                        "ORDER BY started_at DESC, rowid DESC LIMIT ?",
+                        (source_id, limit),
+                    )
+                    .fetchall()
+                )
+        jobs: list[SyncJob] = []
+        for row in rows:
+            data = json.loads(str(row["payload_json"]))
+            if not isinstance(data, dict):
+                continue
+            jobs.append(
+                SyncJob(
+                    job_id=str(data.get("job_id") or ""),
+                    source_id=str(data.get("source_id") or ""),
+                    connector=str(data.get("connector") or ""),
+                    status=str(data.get("status") or ""),
+                    started_at=str(data.get("started_at") or ""),
+                    finished_at=str(data.get("finished_at") or ""),
+                    duration_ms=float(data.get("duration_ms") or 0.0),
+                    documents=int(data.get("documents") or 0),
+                    chunks=int(data.get("chunks") or 0),
+                    changed=int(data.get("changed") or 0),
+                    skipped=int(data.get("skipped") or 0),
+                    deleted=int(data.get("deleted") or 0),
+                    deleted_documents=int(data.get("deleted_documents") or 0),
+                    error=data.get("error"),
+                )
+            )
+        return jobs
 
     def search(
         self,

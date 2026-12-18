@@ -141,6 +141,10 @@ bare ids, `pageId=...` URLs and `/spaces/.../pages/<id>/...` URLs.
   `connector.aclose()` afterwards.
 - Emits `knowledge.connector` with nested `knowledge.connector.list` /
   `knowledge.connector.fetch` spans around `knowledge.ingest`.
+- Records every connector sync (success or error) in the persistent sync job
+  ledger: `kb.sync_jobs(source_id=None, limit=50)` returns `SyncJob` entries
+  (`job_id`, `source_id`, `connector`, `status`, timestamps, duration, report
+  counts, `error`); custom sync handlers can call `kb.record_sync_job(...)`.
 
 ```python
 import os
@@ -343,9 +347,11 @@ UI as `/traces` and `/sessions` (with optional HTTP Basic auth):
 - `POST /api/knowledge/sync` with `{"source_id": "..."}` or `{}` to run
   configured `connectors={source: Connector}` / `sync={source: callable}`
   handlers (sync or async, returning `IngestReport`/mapping);
+- `GET /api/knowledge/jobs?source_id=&limit=` — recent sync jobs (success and
+  error records) for the source/job ledger;
 - `DELETE /api/knowledge/sources/{source_id}` — drop a source and its chunks;
-- `GET /knowledge` — stats tiles, sources table with sync/delete actions and a
-  retrieval playground.
+- `GET /knowledge` — stats tiles, sources table with sync/delete actions,
+  sync job history and a retrieval playground.
 
 `create_dashboard_app(store, knowledge=kb, ...)` includes this router and page
 in the standalone trace dashboard; without `knowledge`, `/knowledge` redirects
@@ -378,10 +384,11 @@ traces automatically.
 | `pipeline.query` / `query` / `query_by_vector` | `KnowledgeBase.search` / `query`, `format_context` |
 | rerank / MMR / `reciprocal_rank_fusion` | `MMR`, `mmr_select`, `max_per_document`, `reciprocal_rank_fusion`, `rerank=` |
 | `evaluate_pipeline` / retrieval metrics | `evaluate_kb`, `evaluate_retrieval`, `retrieval_metrics`, `evaluate_rag`/`evaluate_rag_async` with LLM-judge faithfulness/relevance |
-| job ledger / status web page / async offload | `create_knowledge_router` + `/knowledge` page (status/search/sync/delete); no job ledger or background scheduler yet |
+| job ledger / status web page / async offload | persistent `SyncJob` ledger (`sync_jobs`, `/api/knowledge/jobs`) + `create_knowledge_router`/`/knowledge` page (status/search/sync/delete); no background scheduler or async offload queue yet |
 
 Limitations: the core ingestion/search API is sync-first (async wrappers run
 in threads); PDF/Office extraction needs optional extras or a custom
-`extractor=`; there is no background sync scheduler/job ledger yet (sync is
-manual/API/CLI-driven and traced). Custom connectors, LangChain provider
-packages and LangChain vector stores plug in without core dependency changes.
+`extractor=`; there is no background sync scheduler yet (sync is
+manual/API/CLI-driven, traced and recorded in the sync job ledger). Custom
+connectors, LangChain provider packages and LangChain vector stores plug in
+without core dependency changes.

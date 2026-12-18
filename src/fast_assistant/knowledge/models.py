@@ -196,6 +196,44 @@ class SearchHit(BaseModel):
 
 
 @dataclass(frozen=True)
+class SyncJob:
+    """Persistent record of one connector sync attempt."""
+
+    job_id: str
+    source_id: str
+    connector: str
+    status: str
+    started_at: str
+    finished_at: str
+    duration_ms: float
+    documents: int = 0
+    chunks: int = 0
+    changed: int = 0
+    skipped: int = 0
+    deleted: int = 0
+    deleted_documents: int = 0
+    error: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "job_id": self.job_id,
+            "source_id": self.source_id,
+            "connector": self.connector,
+            "status": self.status,
+            "started_at": self.started_at,
+            "finished_at": self.finished_at,
+            "duration_ms": self.duration_ms,
+            "documents": self.documents,
+            "chunks": self.chunks,
+            "changed": self.changed,
+            "skipped": self.skipped,
+            "deleted": self.deleted,
+            "deleted_documents": self.deleted_documents,
+            "error": self.error,
+        }
+
+
+@dataclass(frozen=True)
 class IngestReport:
     """Outcome of one knowledge ingestion call."""
 
@@ -281,6 +319,7 @@ __all__ = [
     "RawDocument",
     "SearchHit",
     "Section",
+    "SyncJob",
     "chunk_point_id",
     "parse_markdown_sections",
     "point_id",

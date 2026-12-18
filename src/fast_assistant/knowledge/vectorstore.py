@@ -11,7 +11,7 @@ from langchain_core.documents import Document as LangChainDocument
 from ._util import matches_filters
 from .errors import ConfigError
 from .index import Indexer, MemoryIndex, SqliteIndex
-from .models import Chunk, SearchHit, chunk_point_id
+from .models import Chunk, SearchHit, SyncJob, chunk_point_id
 
 _SOURCE_KEY = "_fa_source_id"
 _URI_KEY = "_fa_uri"
@@ -243,6 +243,20 @@ class LangChainVectorStoreIndex:
     def source_counts(self) -> dict[str, int]:
         getter = getattr(self.state, "source_counts", None)
         return dict(getter()) if callable(getter) else {}
+
+    def record_job(self, job: SyncJob) -> None:
+        recorder = getattr(self.state, "record_job", None)
+        if callable(recorder):
+            recorder(job)
+
+    def list_jobs(
+        self, source_id: str | None = None, *, limit: int = 50
+    ) -> list[SyncJob]:
+        getter = getattr(self.state, "list_jobs", None)
+        if not callable(getter):
+            return []
+        jobs: list[SyncJob] = list(getter(source_id, limit=limit))
+        return jobs
 
     def metadata(self) -> dict[str, str]:
         getter = getattr(self.state, "metadata", None)

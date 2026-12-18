@@ -65,6 +65,15 @@
         <div class="table-wrap" id="sources"><div class="empty">Loading sources…</div></div>
       </div>
       <div class="card">
+        <div class="card-head">
+          <h2>Sync jobs</h2>
+          <span class="hint">connector sync history (success and errors)</span>
+          <div class="spacer"></div>
+          <button class="btn sm" id="jobs-refresh" type="button">Refresh</button>
+        </div>
+        <div class="table-wrap" id="jobs"><div class="empty">No sync jobs yet.</div></div>
+      </div>
+      <div class="card">
         <div class="card-head"><h2>Retrieval playground</h2><span class="hint">hybrid RRF + dense search</span></div>
         <div class="toolbar">
           <div class="field" style="flex:1;min-width:220px">
@@ -125,6 +134,31 @@ function initShell() {
   $("menu-btn").addEventListener("click", () => app.classList.toggle("nav-open"));
   $("scrim").addEventListener("click", () => app.classList.remove("nav-open"));
 }
+async function loadJobs() {
+  try {
+    const res = await fetch(BASE + "/api/knowledge/jobs?limit=25");
+    if (!res.ok) return;
+    const data = await res.json();
+    const el = $("jobs");
+    if (!data.items.length) { el.innerHTML = '<div class="empty">No sync jobs yet. Run a sync to populate history.</div>'; return; }
+    let html = '<table><thead><tr><th>time</th><th>source</th><th>connector</th><th>status</th><th style="text-align:right">docs</th><th style="text-align:right">chunks</th><th style="text-align:right">changed/skipped</th><th style="text-align:right">deleted</th><th style="text-align:right">duration</th><th>error</th></tr></thead><tbody>';
+    for (const job of data.items) {
+      const ok = job.status === "success";
+      html += `<tr>` +
+        `<td title="${esc(fmtAbs(job.started_at))}">${esc(fmtAbs(job.started_at))}</td>` +
+        `<td class="run-id">${esc(job.source_id)}</td>` +
+        `<td>${esc(job.connector)}</td>` +
+        `<td><span class="badge ${ok ? "ok" : "err"}"><span class="dot"></span>${esc(job.status)}</span></td>` +
+        `<td class="num" style="text-align:right">${num(job.documents)}</td>` +
+        `<td class="num" style="text-align:right">${num(job.chunks)}</td>` +
+        `<td class="num" style="text-align:right">${num(job.changed)} / ${num(job.skipped)}</td>` +
+        `<td class="num" style="text-align:right">${num(job.deleted)}</td>` +
+        `<td class="num" style="text-align:right">${esc(Number(job.duration_ms || 0).toFixed(1))} ms</td>` +
+        `<td>${esc(job.error || "—")}</td></tr>`;
+    }
+    el.innerHTML = html + "</tbody></table>";
+  } catch (e) {}
+}
 async function loadStatus() {
   try {
     const res = await fetch(BASE + "/api/knowledge/status");
@@ -135,6 +169,7 @@ async function loadStatus() {
     renderStats(data);
     renderSources(data);
     renderSourceSelect(data);
+    loadJobs();
   } catch (err) {
     $("sources").innerHTML = `<div class="empty">Could not load knowledge status — ${esc(err && err.message ? err.message : err)}</div>`;
   }
@@ -185,6 +220,7 @@ function renderSources(data) {
       if (!res.ok) throw new Error(data.detail && data.detail.error ? data.detail.error : "HTTP " + res.status);
       toast(`Synced ${source}`);
       await loadStatus();
+      loadJobs();
     } catch (err) { toast(String(err.message || err), true); btn.disabled = false; btn.textContent = "sync"; }
   }));
   el.querySelectorAll("[data-del]").forEach(btn => btn.addEventListener("click", async () => {
@@ -195,6 +231,7 @@ function renderSources(data) {
       if (!res.ok) throw new Error("HTTP " + res.status);
       toast(`Deleted ${source}`);
       await loadStatus();
+      loadJobs();
     } catch (err) { toast(String(err.message || err), true); }
   }));
 }
@@ -246,6 +283,7 @@ function renderResults(data) {
 function init() {
   initShell();
   $("refresh").addEventListener("click", loadStatus);
+  $("jobs-refresh").addEventListener("click", loadJobs);
   $("search").addEventListener("click", runSearch);
   $("q").addEventListener("keydown", e => { if (e.key === "Enter") runSearch(); });
   $("mode-hybrid").addEventListener("click", () => setMode(true));
@@ -258,6 +296,7 @@ function init() {
       if (!res.ok) throw new Error(data.detail && data.detail.error ? data.detail.error : "HTTP " + res.status);
       toast("All sources synced");
       await loadStatus();
+      loadJobs();
     } catch (err) { toast(String(err.message || err), true); }
     finally { btn.disabled = false; btn.textContent = "Sync all"; }
   });

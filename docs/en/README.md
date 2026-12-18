@@ -20,7 +20,7 @@ Studio/Server compatibility stay native.
 | [Quickstart](quickstart.md) | Install, first `typed_node` graph, `TypedGraph`, provenance, outbox, tracing, evals and FastAPI chat |
 | [Guide](guide.md) | Complete reference for `typed_node`, `TypedGraph`, DI, channels, provenance, hashing, replay, outbox and `ChatAssistant`/web routers |
 | [Operations](operations.md) | Tracing, FastAPI dashboard, OTLP, evals/gates, CLI, security and trust boundaries |
-| [Knowledge / RAG](knowledge.md) | `KnowledgeBase`, documents/chunkers, GitLab/S3/Confluence/filesystem/HTTP connectors + retry/sync, PDF/Office extractors, LangChain embeddings + cache, SQLite/in-memory + LangChain vector store indexes, MMR/rerank, retrieval + RAG evals, `/knowledge` UI, assistant example, tracing |
+| [Knowledge / RAG](knowledge.md) | `KnowledgeBase`, documents/chunkers, GitLab/S3/Confluence/filesystem/HTTP connectors + retry/sync, PDF/Office extractors, LangChain embeddings + cache, SQLite/in-memory + LangChain vector store indexes, MMR/rerank, retrieval + RAG evals, sync job ledger, `/knowledge` UI, assistant example, tracing |
 | [Migration](migration.md) | Incremental migration from plain `StateGraph` nodes to `typed_node` |
 | [Design](design.md) | Architecture, module boundaries, guarantees and limits |
 

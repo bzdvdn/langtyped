@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+import uuid
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,7 +21,15 @@ from .embed import Embedder, embedder_signature, ensure_embedder
 from .errors import ConfigError
 from .extract import extract_document
 from .index import Indexer
-from .models import Chunk, Document, DocumentMeta, IngestReport, RawDocument, SearchHit
+from .models import (
+    Chunk,
+    Document,
+    DocumentMeta,
+    IngestReport,
+    RawDocument,
+    SearchHit,
+    SyncJob,
+)
 from .retrieval import (
     MMR,
     mmr_select,
@@ -181,6 +190,49 @@ class KnowledgeBase:
         if connector:
             previous["connector"] = connector
         set_metadata({key: json.dumps(previous, ensure_ascii=False)})
+
+    def record_sync_job(
+        self,
+        source: str,
+        connector: str,
+        report: IngestReport | None,
+        started_at: str,
+        started_perf: float,
+        *,
+        error: BaseException | None = None,
+    ) -> None:
+        recorder = getattr(self.index, "record_job", None)
+        if not callable(recorder):
+            return
+        job = SyncJob(
+            job_id=uuid.uuid4().hex,
+            source_id=source,
+            connector=connector,
+            status="error" if error is not None else "success",
+            started_at=started_at,
+            finished_at=datetime.now(UTC).isoformat(),
+            duration_ms=round((time.perf_counter() - started_perf) * 1000.0, 3),
+            documents=report.documents if report is not None else 0,
+            chunks=report.chunks if report is not None else 0,
+            changed=report.changed if report is not None else 0,
+            skipped=report.skipped if report is not None else 0,
+            deleted=report.deleted if report is not None else 0,
+            deleted_documents=(report.deleted_documents if report is not None else 0),
+            error=str(error) if error is not None else None,
+        )
+        recorder(job)
+
+    def sync_jobs(
+        self, source_id: str | None = None, *, limit: int = 50
+    ) -> list[SyncJob]:
+        """Recent connector sync jobs (newest first), with error records."""
+        if limit < 1:
+            raise ConfigError("limit must be >= 1")
+        getter = getattr(self.index, "list_jobs", None)
+        if not callable(getter):
+            return []
+        jobs: list[SyncJob] = list(getter(source_id, limit=limit))
+        return jobs
 
     def sources(self) -> list[dict[str, Any]]:
         """Summaries of indexed sources: documents, chunks and last ingest."""
@@ -538,125 +590,146 @@ class KnowledgeBase:
         extract = extractor or extract_document
         extra_metadata = dict(metadata or {})
         existing = self.index.document_hashes(source)
+        connector_name = type(connector).__name__
+        started_at = datetime.now(UTC).isoformat()
+        started_perf = time.perf_counter()
         try:
-            with span(
-                "knowledge.connector",
-                kind="index",
-                input={
-                    "source": source,
-                    "connector": type(connector).__name__,
-                    "replace": replace,
-                    "incremental": incremental,
-                },
-            ) as active:
-                listing_mode = incremental and has_listing(connector)
-                preserved: dict[str, str] = {}
-                previous_fps: dict[str, str] = {}
-                metas: dict[str, DocumentMeta] = {}
-                if listing_mode:
-                    lister = cast(ListingConnector, connector)
-                    with span(
-                        "knowledge.connector.list",
-                        kind="index",
-                        input={"source": source},
-                        metadata={"connector": type(connector).__name__},
-                    ) as list_span:
-                        listed = await lister.list_documents()
-                        metas = {meta.uri: meta for meta in listed}
-                        list_span.set_output(
-                            {
-                                "documents": len(metas),
-                                "uris": sorted(metas)[:20],
-                            }
-                        )
-                    previous_fps = self._listing_fingerprints(source)
-                    wanted: set[str] = set()
-                    for uri, meta in metas.items():
-                        if (
-                            meta.fingerprint
-                            and previous_fps.get(uri) == meta.fingerprint
-                            and uri in existing
-                        ):
-                            preserved[uri] = existing[uri]
-                        else:
-                            wanted.add(uri)
-                    with span(
-                        "knowledge.connector.fetch",
-                        kind="index",
-                        input={"source": source, "requested": len(wanted)},
-                        metadata={"connector": type(connector).__name__},
-                    ) as fetch_span:
-                        raws = list(await lister.fetch(uris=wanted)) if wanted else []
-                        fetch_span.set_output(
-                            {
-                                "fetched": len(raws),
-                                "uris": sorted(raw.uri for raw in raws)[:20],
-                            }
-                        )
-                else:
-                    with span(
-                        "knowledge.connector.fetch",
-                        kind="index",
-                        input={"source": source, "requested": "all"},
-                        metadata={"connector": type(connector).__name__},
-                    ) as fetch_span:
-                        raws = list(await connector.fetch())
-                        fetch_span.set_output(
-                            {
-                                "fetched": len(raws),
-                                "uris": sorted(raw.uri for raw in raws)[:20],
-                            }
-                        )
-                documents: list[Document] = []
-                new_fps: dict[str, str] = {}
-                for raw in raws:
-                    try:
-                        document = extract(raw)
-                        if extra_metadata:
-                            document = document.model_copy(
-                                update={
-                                    "metadata": {
-                                        **document.metadata,
-                                        **extra_metadata,
-                                    }
+            try:
+                with span(
+                    "knowledge.connector",
+                    kind="index",
+                    input={
+                        "source": source,
+                        "connector": connector_name,
+                        "replace": replace,
+                        "incremental": incremental,
+                    },
+                ) as active:
+                    listing_mode = incremental and has_listing(connector)
+                    preserved: dict[str, str] = {}
+                    previous_fps: dict[str, str] = {}
+                    metas: dict[str, DocumentMeta] = {}
+                    if listing_mode:
+                        lister = cast(ListingConnector, connector)
+                        with span(
+                            "knowledge.connector.list",
+                            kind="index",
+                            input={"source": source},
+                            metadata={"connector": type(connector).__name__},
+                        ) as list_span:
+                            listed = await lister.list_documents()
+                            metas = {meta.uri: meta for meta in listed}
+                            list_span.set_output(
+                                {
+                                    "documents": len(metas),
+                                    "uris": sorted(metas)[:20],
                                 }
                             )
-                    except Exception:  # noqa: BLE001 — optional per-doc isolation
-                        if on_error == "raise":
+                        previous_fps = self._listing_fingerprints(source)
+                        wanted: set[str] = set()
+                        for uri, meta in metas.items():
+                            if (
+                                meta.fingerprint
+                                and previous_fps.get(uri) == meta.fingerprint
+                                and uri in existing
+                            ):
+                                preserved[uri] = existing[uri]
+                            else:
+                                wanted.add(uri)
+                        with span(
+                            "knowledge.connector.fetch",
+                            kind="index",
+                            input={"source": source, "requested": len(wanted)},
+                            metadata={"connector": type(connector).__name__},
+                        ) as fetch_span:
+                            raws = (
+                                list(await lister.fetch(uris=wanted)) if wanted else []
+                            )
+                            fetch_span.set_output(
+                                {
+                                    "fetched": len(raws),
+                                    "uris": sorted(raw.uri for raw in raws)[:20],
+                                }
+                            )
+                    else:
+                        with span(
+                            "knowledge.connector.fetch",
+                            kind="index",
+                            input={"source": source, "requested": "all"},
+                            metadata={"connector": type(connector).__name__},
+                        ) as fetch_span:
+                            raws = list(await connector.fetch())
+                            fetch_span.set_output(
+                                {
+                                    "fetched": len(raws),
+                                    "uris": sorted(raw.uri for raw in raws)[:20],
+                                }
+                            )
+                    documents: list[Document] = []
+                    new_fps: dict[str, str] = {}
+                    for raw in raws:
+                        try:
+                            document = extract(raw)
+                            if extra_metadata:
+                                document = document.model_copy(
+                                    update={
+                                        "metadata": {
+                                            **document.metadata,
+                                            **extra_metadata,
+                                        }
+                                    }
+                                )
+                        except ImportError:
                             raise
-                        if raw.uri in existing:
-                            preserved[raw.uri] = existing[raw.uri]
-                            if raw.uri in previous_fps:
-                                new_fps[raw.uri] = previous_fps[raw.uri]
-                        continue
-                    documents.append(document)
-                    if listing_mode and raw.uri in metas:
-                        fingerprint = metas[raw.uri].fingerprint
-                        if fingerprint:
-                            new_fps[raw.uri] = fingerprint
-                if listing_mode:
-                    for uri in preserved:
-                        listed_meta = metas.get(uri)
-                        if (
-                            uri not in new_fps
-                            and listed_meta is not None
-                            and listed_meta.fingerprint
-                        ):
-                            new_fps[uri] = listed_meta.fingerprint
-                report = self.ingest(
-                    documents,
-                    source_id=source,
-                    replace=replace,
-                    incremental=incremental,
-                    unchanged=preserved,
+                        except Exception:  # noqa: BLE001 — optional per-doc isolation
+                            if on_error == "raise":
+                                raise
+                            if raw.uri in existing:
+                                preserved[raw.uri] = existing[raw.uri]
+                                if raw.uri in previous_fps:
+                                    new_fps[raw.uri] = previous_fps[raw.uri]
+                            continue
+                        documents.append(document)
+                        if listing_mode and raw.uri in metas:
+                            fingerprint = metas[raw.uri].fingerprint
+                            if fingerprint:
+                                new_fps[raw.uri] = fingerprint
+                    if listing_mode:
+                        for uri in preserved:
+                            listed_meta = metas.get(uri)
+                            if (
+                                uri not in new_fps
+                                and listed_meta is not None
+                                and listed_meta.fingerprint
+                            ):
+                                new_fps[uri] = listed_meta.fingerprint
+                    report = self.ingest(
+                        documents,
+                        source_id=source,
+                        replace=replace,
+                        incremental=incremental,
+                        unchanged=preserved,
+                    )
+                    if listing_mode:
+                        self._set_listing_fingerprints(source, new_fps)
+                    self._record_source_meta(source, report, connector=connector_name)
+                    active.set_output(report.to_dict())
+                    self.record_sync_job(
+                        source, connector_name, report, started_at, started_perf
+                    )
+                    return report
+            except ImportError:
+                raise
+            except Exception as exc:  # noqa: BLE001 — recorded for job history
+                self.record_sync_job(
+                    source,
+                    connector_name,
+                    None,
+                    started_at,
+                    started_perf,
+                    error=exc,
                 )
-                if listing_mode:
-                    self._set_listing_fingerprints(source, new_fps)
-                self._record_source_meta(
-                    source, report, connector=type(connector).__name__
-                )
-                active.set_output(report.to_dict())
-                return report
+                raise
         finally:
             if close:
                 closer = getattr(connector, "aclose", None)

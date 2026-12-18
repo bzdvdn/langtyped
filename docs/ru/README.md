@@ -20,7 +20,7 @@ Studio/Server остаются нативными.
 | [Быстрый старт](quickstart.md) | Установка, первый граф с `typed_node`, `TypedGraph`, provenance, outbox, tracing, evals и FastAPI-чат |
 | [Руководство](guide.md) | Полный справочник по `typed_node`, `TypedGraph`, DI, каналам, provenance, хэшированию, replay, outbox и `ChatAssistant`/web-роутерам |
 | [Эксплуатация](operations.md) | Tracing, FastAPI dashboard, OTLP, evals/gates, CLI, безопасность и границы доверия |
-| [Knowledge / RAG](knowledge.md) | `KnowledgeBase`, документы/чанкеры, коннекторы GitLab/S3/Confluence/filesystem/HTTP + retry/синхронизация, PDF/Office extractors, LangChain embeddings + кэш, SQLite/in-memory + LangChain vector store индексы, MMR/rerank, оценка retrieval + RAG, `/knowledge` UI, пример ассистента, tracing |
+| [Knowledge / RAG](knowledge.md) | `KnowledgeBase`, документы/чанкеры, коннекторы GitLab/S3/Confluence/filesystem/HTTP + retry/синхронизация, PDF/Office extractors, LangChain embeddings + кэш, SQLite/in-memory + LangChain vector store индексы, MMR/rerank, оценка retrieval + RAG, журнал sync-задач, `/knowledge` UI, пример ассистента, tracing |
 | [Миграция](migration.md) | Пошаговая миграция с обычных узлов `StateGraph` на `typed_node` |
 | [Архитектура](design.md) | Архитектура, границы модулей, гарантии и ограничения |
 
