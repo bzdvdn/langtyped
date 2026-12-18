@@ -1,0 +1,6 @@
+[
+  {"order_id": "ORD-1042", "customer": "Ada Lovelace", "amount_cents": 8900, "status": "delivered", "days_since_delivery": 6},
+  {"order_id": "ORD-2087", "customer": "Grace Hopper", "amount_cents": 34900, "status": "delivered", "days_since_delivery": 3},
+  {"order_id": "ORD-3301", "customer": "Alan Turing", "amount_cents": 12900, "status": "delivered", "days_since_delivery": 45},
+  {"order_id": "ORD-4410", "customer": "Katherine Johnson", "amount_cents": 15900, "status": "in_transit", "days_since_delivery": null}
+]

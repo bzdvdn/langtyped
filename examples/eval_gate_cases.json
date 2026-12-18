@@ -1,0 +1,14 @@
+{
+  "cases": [
+    {
+      "id": "greeting",
+      "input": {"question": {"text": "hello"}},
+      "expected": {"text": "A:hello"}
+    },
+    {
+      "id": "order",
+      "input": {"question": {"text": "order 42"}},
+      "expected": {"text": "A:order 42"}
+    }
+  ]
+}

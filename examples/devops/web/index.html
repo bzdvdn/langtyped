@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>DevOps Assistant · fast_assistant</title>
+<style>
+:root { --bg:#0b1220; --panel:#111a2e; --panel2:#16233d; --border:#263657; --text:#e6edf7; --muted:#91a4c4; --accent:#60a5fa; --accent2:#38bdf8; --ok:#22c55e; --warn:#f59e0b; --err:#ef4444; --chip:#1e2d4d; }
+* { box-sizing:border-box; }
+body { margin:0; min-height:100vh; background:radial-gradient(1100px 560px at 20% -10%, #172554 0%, var(--bg) 56%); color:var(--text); font:14px/1.5 ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif; }
+header { display:flex; align-items:center; gap:14px; padding:14px 22px; border-bottom:1px solid var(--border); background:rgba(11,18,32,.88); backdrop-filter:blur(8px); position:sticky; top:0; z-index:5; }
+header h1 { margin:0; font-size:16px; }
+header .sub { color:var(--muted); font-size:12px; margin-top:2px; }
+header .spacer { flex:1; }
+header a { color:#93c5fd; text-decoration:none; font-size:12px; }
+header a:hover { text-decoration:underline; }
+label.user { color:var(--muted); font-size:12px; display:flex; align-items:center; gap:6px; }
+select, input, button { font:inherit; color:var(--text); background:var(--panel2); border:1px solid var(--border); border-radius:8px; padding:7px 10px; }
+button { cursor:pointer; }
+button:hover:not(:disabled) { border-color:var(--accent); }
+button:disabled { opacity:.5; cursor:not-allowed; }
+button.primary { background:#1d4ed8; border-color:#3b82f6; }
+button.danger { background:#7f1d1d; border-color:#b91c1c; }
+.layout { display:grid; grid-template-columns:minmax(0,1fr) 320px; gap:16px; max-width:1400px; margin:0 auto; padding:16px 22px 22px; }
+.chat-shell { display:flex; flex-direction:column; min-height:calc(100vh - 110px); background:rgba(17,26,46,.82); border:1px solid var(--border); border-radius:16px; overflow:hidden; }
+.quick { display:flex; flex-wrap:wrap; gap:8px; padding:12px 14px; border-bottom:1px solid var(--border); }
+.quick button { background:var(--chip); border-color:#2b3f66; font-size:12px; color:#cfe0fb; }
+.messages { flex:1; overflow:auto; padding:16px; display:flex; flex-direction:column; gap:12px; }
+.msg { max-width:86%; padding:10px 13px; border-radius:12px; white-space:pre-wrap; word-break:break-word; }
+.msg.user { align-self:flex-end; background:#1e3a8a; border:1px solid #3b82f6; }
+.msg.assistant { align-self:flex-start; background:var(--panel2); border:1px solid var(--border); }
+.msg.error { align-self:flex-start; background:#3b0a0a; border-color:#7f1d1d; color:#fecaca; }
+.msg .meta { margin-top:8px; padding-top:7px; border-top:1px solid var(--border); color:var(--muted); font-size:11px; display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+.msg .meta a { color:#93c5fd; text-decoration:none; }
+.msg .meta a:hover { text-decoration:underline; }
+.card { align-self:flex-start; max-width:88%; border:1px solid var(--warn); background:#2a1e08; border-radius:12px; padding:12px; }
+.card h3 { margin:0 0 6px; font-size:14px; color:#fde68a; }
+.card p { margin:0 0 9px; color:#f8e4b0; white-space:pre-wrap; }
+.card .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+.card input { flex:1; min-width:180px; }
+.card.done { opacity:.72; border-color:var(--border); background:var(--panel2); }
+.card.done p { color:var(--muted); }
+.statusbar { min-height:30px; padding:6px 14px; border-top:1px solid var(--border); background:#0d1628; color:var(--muted); font-size:12px; display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+.pill { background:var(--chip); border:1px solid #2b3f66; border-radius:999px; padding:1px 8px; font-size:11px; color:#bfdbfe; }
+.spinner { width:12px; height:12px; border:2px solid #334155; border-top-color:var(--accent2); border-radius:50%; animation:spin .8s linear infinite; display:inline-block; vertical-align:middle; margin-right:6px; }
+@keyframes spin { to { transform:rotate(360deg); } }
+.composer { display:flex; gap:8px; padding:12px 14px; border-top:1px solid var(--border); background:#0d1628; }
+.composer input { flex:1; padding:10px 12px; border-radius:10px; }
+.composer button { padding:10px 16px; border-radius:10px; }
+.side { display:flex; flex-direction:column; gap:14px; min-width:0; }
+.panel { background:rgba(17,26,46,.82); border:1px solid var(--border); border-radius:14px; overflow:hidden; }
+.panel h2 { margin:0; padding:10px 13px; font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); border-bottom:1px solid var(--border); background:#0d1628; }
+.panel .body { padding:10px 12px; max-height:260px; overflow:auto; display:flex; flex-direction:column; gap:8px; }
+.item { font-size:12px; color:#cbd5e1; background:var(--panel2); border:1px solid var(--border); border-radius:8px; padding:8px 9px; word-break:break-word; }
+.item .small { color:var(--muted); font-size:11px; margin-top:4px; }
+.empty { color:var(--muted); font-size:12px; padding:4px 2px; }
+code { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:11px; }
+@media (max-width: 980px) { .layout { grid-template-columns:1fr; } .chat-shell { min-height:70vh; } }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>DevOps Assistant</h1>
+    <div class="sub">FastAPI · ChatAssistant · optional DeepSeek/OpenRouter LLM · HITL clarify/approval · guardrails · outbox memory · traces</div>
+  </div>
+  <div class="spacer"></div>
+  <span class="pill" id="llm-mode">LLM: …</span>
+  <a href="/traces" target="_blank">trace dashboard →</a>
+  <label class="user">User <select id="user-select"></select></label>
+</header>
+<div class="layout">
+  <section class="chat-shell">
+    <div class="quick" id="quick"></div>
+    <div class="messages" id="messages">
+      <div class="msg assistant">Hi! Ask me about Kubernetes pods, GitLab merge requests or Ansible playbooks.</div>
+    </div>
+    <div class="statusbar"><span id="status-text">Ready</span><span id="stage-list"></span></div>
+    <form class="composer" id="composer">
+      <input id="input" type="text" placeholder="Ask about pods, merge requests, playbooks…" autocomplete="off"/>
+      <button class="primary" id="send-btn" type="submit">Send</button>
+    </form>
+  </section>
+  <aside class="side">
+    <div class="panel">
+      <h2>Activity</h2>
+      <div class="body" id="activity"><div class="empty">Stages for the current turn will appear here.</div></div>
+    </div>
+    <div class="panel">
+      <h2>Memory (outbox)</h2>
+      <div class="body" id="memory"><div class="empty">No memory entries yet.</div></div>
+    </div>
+    <div class="panel">
+      <h2>Recent traces</h2>
+      <div class="body" id="traces"><div class="empty">No traces yet.</div></div>
+    </div>
+  </aside>
+</div>
+<script>
+const prompts = [
+  "pods are crashlooping",
+  "what is broken in prod?",
+  "restart api in production CHG-2048",
+  "restart api in production",
+  "show merge requests in platform/api",
+  "run playbook deploy.yml on web hosts",
+];
+const state = { user: "admin1", sessionId: `ui-${Date.now().toString(36)}`, busy: false };
+const els = {
+  users: document.getElementById("user-select"), quick: document.getElementById("quick"),
+  messages: document.getElementById("messages"), statusText: document.getElementById("status-text"),
+  stageList: document.getElementById("stage-list"), activity: document.getElementById("activity"),
+  memory: document.getElementById("memory"), traces: document.getElementById("traces"),
+  composer: document.getElementById("composer"), input: document.getElementById("input"),
+  send: document.getElementById("send-btn"), llm: document.getElementById("llm-mode"),
+};
+function esc(v) { return String(v ?? "").replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function setBusy(busy, label = "Ready") {
+  state.busy = busy; els.input.disabled = busy; els.send.disabled = busy;
+  els.statusText.innerHTML = busy ? `<span class="spinner"></span>${esc(label)}` : esc(label);
+  if (!busy) els.stageList.innerHTML = "";
+}
+function addMessage(role, text, meta = "") {
+  const div = document.createElement("div");
+  div.className = `msg ${role}`;
+  div.innerHTML = `<div>${esc(text)}</div>${meta ? `<div class="meta">${meta}</div>` : ""}`;
+  els.messages.appendChild(div); els.messages.scrollTop = els.messages.scrollHeight;
+  return div;
+}
+function setActivity(stages) {
+  els.activity.innerHTML = stages.length
+    ? stages.map((s, i) => `<div class="item"><b>${i + 1}.</b> ${esc(s.label)}<div class="small">${esc(s.stage)}</div></div>`).join("")
+    : '<div class="empty">Stages for the current turn will appear here.</div>';
+}
+async function refreshMemory() {
+  const res = await fetch("/api/notes", { headers: { "X-User": state.user } }); if (!res.ok) return;
+  const entries = (await res.json()).entries || [];
+  els.memory.innerHTML = entries.length
+    ? entries.slice().reverse().map(e => `<div class="item">${esc(e.summary)}<div class="small">${esc(e.session_id)}</div></div>`).join("")
+    : '<div class="empty">No memory entries yet.</div>';
+}
+async function refreshTraces() {
+  const res = await fetch("/api/traces?limit=12"); if (!res.ok) return;
+  const traces = (await res.json()).items || [];
+  els.traces.innerHTML = traces.length
+    ? traces.map(t => `<div class="item"><a style="color:#93c5fd" target="_blank" href="/traces/${encodeURIComponent(t.id)}">${esc(t.name)}</a><div class="small">${esc(t.status)} · ${Number(t.duration_ms || 0).toFixed(1)} ms · ${esc(t.thread_id || "")}</div></div>`).join("")
+    : '<div class="empty">No traces yet.</div>';
+}
+async function refreshSide() { await Promise.allSettled([refreshMemory(), refreshTraces()]); }
+function renderPending(event) {
+  const req = event.data.request || {};
+  const card = document.createElement("div"); card.className = "card";
+  if (event.kind === "approval") {
+    card.innerHTML = `<h3>${esc(req.title || event.message || "Approval required")}</h3><p>${esc(req.detail || "")}</p>
+      <div class="row"><input type="text" class="note" placeholder="Optional note"/><button class="primary approve">Approve</button><button class="danger decline">Decline</button></div>`;
+    const finish = (approved) => {
+      const note = card.querySelector(".note").value.trim();
+      card.classList.add("done"); card.querySelectorAll("button, input").forEach(el => { el.disabled = true; });
+      card.querySelector("h3").textContent = approved ? "Approved" : "Declined";
+      postStream("/api/answer", { thread_id: event.data.thread_id, approved, note });
+    };
+    card.querySelector(".approve").addEventListener("click", () => finish(true));
+    card.querySelector(".decline").addEventListener("click", () => finish(false));
+  } else {
+    card.innerHTML = `<h3>Clarification needed</h3><p>${esc(event.message || "Please provide more information.")}</p>
+      <div class="row"><input type="text" class="answer" placeholder="Your answer"/><button class="primary submit">Send</button></div>`;
+    const submit = () => {
+      const answer = card.querySelector(".answer").value.trim(); if (!answer) return;
+      card.classList.add("done"); card.querySelectorAll("button, input").forEach(el => { el.disabled = true; });
+      card.querySelector("h3").textContent = "Answered";
+      postStream("/api/answer", { thread_id: event.data.thread_id, text: answer });
+    };
+    card.querySelector(".submit").addEventListener("click", submit);
+    card.querySelector(".answer").addEventListener("keydown", e => { if (e.key === "Enter") submit(); });
+  }
+  els.messages.appendChild(card); els.messages.scrollTop = els.messages.scrollHeight;
+}
+function handleEvent(event, stages) {
+  if (event.kind === "stage") {
+    stages.push({ stage: event.data.stage, label: event.message });
+    setActivity(stages);
+    els.statusText = document.getElementById("status-text"); els.stageList = document.getElementById("stage-list");
+    els.statusText.textContent = event.message || "Working…";
+    els.stageList.innerHTML = `<span class="pill">${esc(event.data.stage || "stage")}</span>`;
+    return;
+  }
+  if (event.kind === "question" || event.kind === "approval") {
+    renderPending(event);
+    els.statusText = document.getElementById("status-text");
+    els.statusText.textContent = event.kind === "approval" ? "Waiting for approval" : "Waiting for your answer";
+    return;
+  }
+  if (event.kind === "reply") {
+    const data = event.data || {};
+    const meta = `<a href="/traces/${encodeURIComponent(data.trace_id || "")}" target="_blank">trace ${esc((data.trace_id || "").slice(0, 8))}</a><span>provenance: ${esc(data.provenance_records ?? 0)}</span><span>hash: <code>${esc((data.state_hash || "").slice(0, 12))}</code></span>`;
+    addMessage("assistant", event.message || data.reply?.text || "", meta);
+    els.statusText = document.getElementById("status-text"); els.statusText.textContent = "Ready";
+    refreshSide();
+    return;
+  }
+  if (event.kind === "error") { addMessage("error", event.message || "Unexpected error"); els.statusText = document.getElementById("status-text"); els.statusText.textContent = "Error"; }
+}
+async function readSSE(res, stages) {
+  const reader = res.body.getReader(); const decoder = new TextDecoder(); let buffer = "";
+  while (true) {
+    const { value, done } = await reader.read(); if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let idx;
+    while ((idx = buffer.indexOf("\n\n")) >= 0) {
+      const block = buffer.slice(0, idx); buffer = buffer.slice(idx + 2);
+      for (const line of block.split("\n")) {
+        if (!line.startsWith("data:")) continue;
+        handleEvent(JSON.parse(line.slice(5).trim()), stages);
+      }
+    }
+  }
+}
+async function postStream(path, body) {
+  if (state.busy) return;
+  setBusy(true, "Working…"); setActivity([]);
+  const stages = [];
+  try {
+    const res = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-User": state.user },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`;
+      try { const payload = await res.json(); detail = payload.detail?.error || payload.detail || payload.error || detail; } catch {}
+      addMessage("error", typeof detail === "string" ? detail : JSON.stringify(detail)); return;
+    }
+    await readSSE(res, stages);
+  } catch (err) { addMessage("error", String(err)); }
+  finally { setBusy(false, "Ready"); }
+}
+function sendMessage(text) {
+  const message = text.trim(); if (!message || state.busy) return;
+  addMessage("user", message); els.input.value = "";
+  postStream("/api/chat", { message, session_id: state.sessionId });
+}
+async function loadUsers() {
+  const res = await fetch("/api/users"); const data = await res.json();
+  els.users.innerHTML = (data.users || []).map(u => `<option value="${esc(u.username)}">${esc(u.username)} (${esc(u.role)})</option>`).join("");
+  state.user = els.users.value || "admin1";
+}
+async function loadConfig() {
+  try {
+    const res = await fetch("/api/config"); if (!res.ok) return;
+    const llm = (await res.json()).llm || {};
+    if (llm.enabled) {
+      els.llm.textContent = `LLM: ${llm.provider} / ${llm.model}`;
+      els.llm.title = llm.base_url || "";
+    } else {
+      els.llm.textContent = "LLM: offline deterministic";
+      els.llm.title = "Set DEEPSEEK_API_KEY or OPENROUTER_API_KEY in .env to enable the LLM";
+    }
+  } catch {}
+}
+els.quick.innerHTML = prompts.map(p => `<button type="button">${esc(p)}</button>`).join("");
+els.quick.querySelectorAll("button").forEach((btn, i) => btn.addEventListener("click", () => sendMessage(prompts[i])));
+els.composer.addEventListener("submit", (e) => { e.preventDefault(); sendMessage(els.input.value); });
+els.users.addEventListener("change", () => {
+  state.user = els.users.value; state.sessionId = `ui-${Date.now().toString(36)}`;
+  els.messages.innerHTML = '<div class="msg assistant">Switched user. Session reset; ask something new.</div>';
+  refreshSide();
+});
+Promise.all([loadUsers(), loadConfig()]).then(refreshSide).catch(err => addMessage("error", String(err)));
+</script>
+</body>
+</html>

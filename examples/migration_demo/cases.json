@@ -1,0 +1,48 @@
+{
+  "cases": [
+    {
+      "id": "approved-within-window",
+      "input": {"question": {"text": "Where is my refund for ORD-1?"}},
+      "expected": {
+        "order_id": "ORD-1",
+        "refund_cents": 12900,
+        "approved": true,
+        "reason": "within the 14-day refund window",
+        "citations": ["refund-policy.md"]
+      }
+    },
+    {
+      "id": "outside-window",
+      "input": {"question": {"text": "Can I refund ORD-2?"}},
+      "expected": {
+        "order_id": "ORD-2",
+        "refund_cents": 0,
+        "approved": false,
+        "reason": "outside the 14-day refund window",
+        "citations": ["refund-policy.md"]
+      }
+    },
+    {
+      "id": "over-auto-limit",
+      "input": {"question": {"text": "Please refund ORD-3"}},
+      "expected": {
+        "order_id": "ORD-3",
+        "refund_cents": 0,
+        "approved": false,
+        "reason": "exceeds the $200 auto-approval limit; manager approval required",
+        "citations": ["refund-policy.md"]
+      }
+    },
+    {
+      "id": "not-delivered",
+      "input": {"question": {"text": "Refund ORD-4 please"}},
+      "expected": {
+        "order_id": "ORD-4",
+        "refund_cents": 0,
+        "approved": false,
+        "reason": "order is not delivered yet",
+        "citations": []
+      }
+    }
+  ]
+}

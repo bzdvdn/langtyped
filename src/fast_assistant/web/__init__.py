@@ -1,0 +1,18 @@
+"""Optional FastAPI routers: chat assistant + trace dashboard."""
+
+from __future__ import annotations
+
+from .chat import create_chat_router
+from .common import ChatAnswer, ChatMessage, ChatRoutes, sse_frame
+from .trace import create_dashboard_app, create_trace_router, serve_dashboard
+
+__all__ = [
+    "ChatAnswer",
+    "ChatMessage",
+    "ChatRoutes",
+    "create_chat_router",
+    "create_dashboard_app",
+    "create_trace_router",
+    "serve_dashboard",
+    "sse_frame",
+]

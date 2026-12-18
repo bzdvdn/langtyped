@@ -1,0 +1,640 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>fast_assistant traces</title>
+<style>__STYLES__</style>
+<script>(function(){try{var s=localStorage.getItem('fast_assistant-theme');var d=s?s==='dark':true;document.documentElement.classList.toggle('dark',d);}catch(e){document.documentElement.classList.add('dark');}})();</script>
+</head>
+<body>
+<div class="app" id="app">
+  <aside class="sidebar">
+    <a class="brand" href="__BASE__/traces">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="5" cy="12" r="2.4" fill="currentColor"/><circle cx="19" cy="5" r="2.4" fill="currentColor"/><circle cx="19" cy="19" r="2.4" fill="currentColor"/><path d="M7 11l9.6-5M7 13l9.6 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      <span class="name">fast_assistant <em>traces</em></span>
+    </a>
+    <nav class="nav">
+      <a class="nav-item active" href="__BASE__/traces">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="5" cy="12" r="2.2"/><circle cx="19" cy="5" r="2.2"/><circle cx="19" cy="19" r="2.2"/><path d="M7.2 11 16.8 6M7.2 13l9.6 5"/></svg>
+        <span class="nav-label">Traces</span>
+      </a>
+      <a class="nav-item" href="__BASE__/sessions">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v11H8l-4 4z"/></svg>
+        <span class="nav-label">Sessions</span>
+      </a>
+    </nav>
+    <div class="side-spacer"></div>
+    <div class="side-foot">
+      <button class="side-btn" id="theme" title="toggle theme" aria-label="toggle theme">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>
+        <span class="nav-label" id="theme-label">Theme</span>
+      </button>
+      <button class="side-btn" id="collapse" title="collapse sidebar" aria-label="collapse sidebar">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>
+        <span class="nav-label">Collapse</span>
+      </button>
+    </div>
+  </aside>
+  <div class="scrim" id="scrim"></div>
+  <div class="content">
+    <header class="topbar">
+      <button class="icon-btn" id="menu-btn" aria-label="open navigation">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+      </button>
+      <div class="crumb">
+        <a href="__BASE__/traces">traces</a>
+        <span class="sep">/</span>
+        <b id="cid">#…</b>
+        <span id="head"></span>
+      </div>
+      <div class="spacer"></div>
+      <button class="btn sm" id="copy-link" type="button" title="Copy link to this trace">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.1 0l3-3a5 5 0 0 0-7.1-7.1L11 4.9"/><path d="M14 11a5 5 0 0 0-7.1 0l-3 3A5 5 0 0 0 11 21.1l1.9-1.9"/></svg>
+        link
+      </button>
+      <button class="btn sm" id="copy-json" type="button" title="Copy raw JSON">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+        json
+      </button>
+      <button class="btn sm" id="toggle-json" type="button">{ } raw</button>
+      <button class="btn sm danger" id="delete-run" type="button" title="Delete trace">delete</button>
+    </header>
+    <main>
+      <div class="card">
+        <div class="card-head"><h2>Run</h2><span class="hint" id="run-hint"></span></div>
+        <div class="card-body"><div class="stats" id="meta"><div class="annot-empty">Loading trace…</div></div></div>
+      </div>
+      <div class="card" id="fields-card" style="display:none">
+        <div class="card-head"><h2>Fields</h2><span class="hint">configured columns (see <code>create_trace_router(columns=…)</code>)</span></div>
+        <div class="card-body"><div class="field-list" id="fields"></div></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Payloads</h2><span class="hint">trace input, output and metadata</span></div>
+        <div class="card-body"><div class="field-list" id="payloads"></div></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Review</h2><span class="hint">tag this trace so you can find it later and fix the prompt/behaviour it exposes</span></div>
+        <div class="card-body"><div id="annot"></div></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Chain</h2><span class="hint">execution flow: trace → nodes → nested tools / LLM calls</span></div>
+        <div class="card-body"><div class="chain" id="chain"><div class="empty">Loading…</div></div></div>
+      </div>
+      <div class="card" id="work-card">
+        <div class="card-head">
+          <h2>Work</h2>
+          <span class="work-summary" id="work-summary"></span>
+          <div class="spacer"></div>
+          <input class="input" id="span-search" type="search" placeholder="search spans…" aria-label="Search spans"/>
+        </div>
+        <div class="card-body">
+          <div class="quick-filters" id="quick-filters"></div>
+          <div class="hint" id="work-note"></div>
+          <div class="spans" id="spans"></div>
+        </div>
+      </div>
+      <div class="card" id="json-card" style="display:none">
+        <div class="card-head"><h2>Raw JSON</h2></div>
+        <div class="card-body"><pre class="json-pre" id="json-pre"></pre></div>
+      </div>
+    </main>
+  </div>
+</div>
+<datalist id="taglist"></datalist>
+<div class="modal-bg" id="data-modal">
+  <div class="modal wide">
+    <div class="modal-head">
+      <h2 id="data-modal-title">Artifact</h2>
+      <div class="spacer"></div>
+      <button class="btn sm" id="data-modal-copy" type="button">copy</button>
+      <button class="btn sm" id="data-modal-close" type="button">close</button>
+    </div>
+    <div class="modal-body"><pre class="json-pre" id="data-modal-pre"></pre></div>
+  </div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+<script>const BASE = __BASE_JSON__;</script>
+<script>
+const TRACE_ID = __TRACE_ID_JSON__;
+const SPAN_PAGE = 200;
+const UI_MAX_SPANS = 2000;
+const state = { trace: null, spanQuery: "", spanFilter: "", loadingMore: false, vocab: [] };
+const $ = id => document.getElementById(id);
+function esc(s) { return String(s ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch])); }
+function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms || 180); }; }
+function num(v) { const n = Number(v); return Number.isFinite(n) ? n.toLocaleString() : "0"; }
+function fmtMs(v) { if (v == null) return "—"; const n = Number(v); return n < 1000 ? (Number.isInteger(n) ? String(n) : n.toFixed(1)) + " ms" : (n / 1000).toFixed(2) + " s"; }
+function fmtAbs(t) { try { return t ? new Date(t).toLocaleString() : "—"; } catch (e) { return "—"; } }
+function pretty(v) {
+  if (v === undefined) return "—";
+  if (v === null) return "null";
+  if (typeof v === "string") {
+    const trimmed = v.trim();
+    if ((trimmed.startsWith("{") && trimmed.endsWith("}")) || (trimmed.startsWith("[") && trimmed.endsWith("]"))) {
+      try { return JSON.stringify(JSON.parse(trimmed), null, 2); } catch (e) {}
+    }
+    return v;
+  }
+  try { return JSON.stringify(v, null, 2); } catch (e) { return String(v); }
+}
+function renderFieldValue(v) {
+  if (v === undefined || v === null || v === "" || v === "—") return '<span class="faint">—</span>';
+  const text = String(v);
+  const trimmed = text.trim();
+  if ((trimmed.startsWith("{") && trimmed.endsWith("}")) || (trimmed.startsWith("[") && trimmed.endsWith("]"))) {
+    try {
+      return `<pre class="json-pre trace-meta-pre">${esc(JSON.stringify(JSON.parse(trimmed), null, 2))}</pre>`;
+    } catch (e) {}
+  }
+  if (text.includes("\n")) return `<pre class="json-pre trace-meta-pre">${esc(text)}</pre>`;
+  return `<span>${esc(text)}</span>`;
+}
+function renderFields(fields) {
+  const card = $("fields-card");
+  const labels = Object.keys(fields || {});
+  if (!labels.length) { card.style.display = "none"; return; }
+  card.style.display = "block";
+  $("fields").innerHTML = labels.map(label =>
+    `<div class="field-row"><div class="fk">${esc(label)}</div><div class="fv">${renderFieldValue(fields[label])}</div></div>`).join("");
+}
+function toast(msg, isError) {
+  const t = $("toast"); if (!t) return;
+  t.textContent = msg; t.className = "toast show" + (isError ? " error" : "");
+  clearTimeout(toast._timer); toast._timer = setTimeout(() => { t.className = "toast"; }, 2200);
+}
+function applyTheme(dark) {
+  document.documentElement.classList.toggle("dark", dark);
+  const lbl = $("theme-label"); if (lbl) lbl.textContent = dark ? "Light mode" : "Dark mode";
+  try { localStorage.setItem("fast_assistant-theme", dark ? "dark" : "light"); } catch (e) {}
+}
+function initTheme() { let s = null; try { s = localStorage.getItem("fast_assistant-theme"); } catch (e) {} applyTheme(s ? s === "dark" : true); }
+function initShell() {
+  initTheme();
+  const app = $("app"); let collapsed = false;
+  try { collapsed = localStorage.getItem("fast_assistant-sidebar") === "collapsed"; } catch (e) {}
+  app.classList.toggle("collapsed", collapsed);
+  $("theme").addEventListener("click", () => applyTheme(!document.documentElement.classList.contains("dark")));
+  $("collapse").addEventListener("click", () => { collapsed = !collapsed; app.classList.toggle("collapsed", collapsed); try { localStorage.setItem("fast_assistant-sidebar", collapsed ? "collapsed" : "expanded"); } catch (e) {} });
+  $("menu-btn").addEventListener("click", () => app.classList.toggle("nav-open"));
+  $("scrim").addEventListener("click", () => app.classList.remove("nav-open"));
+}
+function colorFor(tag) {
+  const palette = ["#4f46e5", "#0d9488", "#b45309", "#be185d", "#0284c7", "#7c3aed", "#15803d", "#ea580c"];
+  let h = 0; for (let i = 0; i < tag.length; i++) h = (h * 31 + tag.charCodeAt(i)) >>> 0;
+  return palette[h % palette.length];
+}
+function tagStyle(tag) { const c = colorFor(tag); return `background:${c}22;color:${c};border-color:${c}66`; }
+function annotChip(a) {
+  const c = colorFor(a.tag);
+  return `<span class="tagchip" style="${tagStyle(a.tag)}"><span class="swatch" style="background:${c}"></span>${esc(a.tag)}</span>`;
+}
+function statusClass(status) { return status === "success" ? "ok" : (status === "error" ? "err" : "amber"); }
+function tile(k, v, title) {
+  return `<div class="stat-tile"${title ? ` title="${esc(title)}"` : ""}><div class="k">${esc(k)}</div><div class="v">${v}</div></div>`;
+}
+async function loadVocab() {
+  try {
+    const res = await fetch(BASE + "/api/tags");
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    state.vocab = (await res.json()).items || [];
+  } catch (e) { state.vocab = []; }
+  $("taglist").innerHTML = state.vocab.map(v => `<option value="${esc(v.tag)}">`).join("");
+}
+function renderReview() {
+  const t = state.trace; if (!t) return;
+  const tags = Array.isArray(t.tags) ? t.tags : [];
+  const el = $("annot");
+  const rows = tags.length
+    ? tags.map(a => `<div class="annot">${annotChip(a)}<span class="note">${a.note ? esc(a.note) : "<i>no note</i>"}</span>` +
+        `<button class="btn sm danger rm" type="button" data-tag="${esc(a.tag)}" title="Remove tag">remove</button></div>`).join("")
+    : '<div class="annot-empty">No tags yet. Tag this trace so you can find it later and fix the issue it exposes.</div>';
+  el.innerHTML = `<div class="annot-list">${rows}</div>` +
+    '<div class="annot-add">' +
+    '<input class="input" type="text" id="annot-tag" list="taglist" placeholder="tag (e.g. needs-review)" maxlength="64"/>' +
+    '<input class="input note-input" type="text" id="annot-note" placeholder="note — what is wrong / what to change" maxlength="2000"/>' +
+    '<button class="btn primary" id="annot-add-btn" type="button" disabled>' +
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>add tag</button></div>';
+  el.querySelectorAll(".rm").forEach(b => b.addEventListener("click", () => removeTag(b.dataset.tag)));
+  const tagInput = $("annot-tag"); const addBtn = $("annot-add-btn");
+  const sync = () => { addBtn.disabled = !tagInput.value.trim(); };
+  tagInput.addEventListener("input", sync); sync();
+  tagInput.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); addTag(); } });
+  $("annot-note").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); addTag(); } });
+  addBtn.addEventListener("click", addTag);
+}
+async function reloadTags() {
+  const res = await fetch(BASE + "/api/traces/" + encodeURIComponent(TRACE_ID) + "/tags");
+  if (res.ok && state.trace) {
+    state.trace.tags = (await res.json()).items || [];
+    renderReview();
+  }
+  await loadVocab();
+}
+async function addTag() {
+  const tag = $("annot-tag").value.trim(); if (!tag) return;
+  const note = $("annot-note").value.trim();
+  try {
+    const res = await fetch(BASE + "/api/traces/" + encodeURIComponent(TRACE_ID) + "/tags", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tag, note }),
+    });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    toast("Tag added"); await reloadTags();
+  } catch (err) { toast(err && err.message ? err.message : "Tag failed", true); }
+}
+async function removeTag(tag) {
+  try {
+    const res = await fetch(BASE + "/api/traces/" + encodeURIComponent(TRACE_ID) + "/tags/" + encodeURIComponent(tag), { method: "DELETE" });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    toast("Tag removed"); await reloadTags();
+  } catch (err) { toast(err && err.message ? err.message : "Remove failed", true); }
+}
+function renderMeta() {
+  const t = state.trace; const spans = Array.isArray(t.spans) ? t.spans : [];
+  const spanTotal = Number(t.span_total ?? spans.length);
+  const llm = spans.filter(s => s.kind === "llm").length;
+  const tools = spans.filter(s => s.kind === "tool").length;
+  const errors = spans.filter(s => s.status === "error" || s.error).length;
+  let tokens = 0, cost = 0;
+  spans.forEach(s => {
+    const meta = s.metadata || {};
+    if (typeof meta.cost_usd === "number") cost += Number(meta.cost_usd);
+    const usage = meta.token_usage;
+    if (usage) tokens += Number(usage.total_tokens || ((Number(usage.prompt_tokens) || 0) + (Number(usage.completion_tokens) || 0)));
+  });
+  const cls = statusClass(t.status);
+  $("cid").textContent = "#" + t.id;
+  $("head").innerHTML = `<span class="badge ${cls}"><span class="dot"></span>${esc(t.status)}</span>`;
+  $("run-hint").textContent = t.name || "";
+  $("meta").innerHTML =
+    tile("duration", esc(fmtMs(t.duration_ms))) +
+    tile("spans", `${num(spans.length)}${spanTotal > spans.length ? " / " + num(spanTotal) : ""}`) +
+    tile("llm", num(llm)) +
+    tile("tools", num(tools)) +
+    tile("errors", num(errors)) +
+    tile("tokens", num(tokens)) +
+    tile("Cost", "$" + Number(cost).toFixed(4), "Total cost from loaded spans") +
+    tile("session", `<span title="${esc(t.session_id || "")}">${esc(t.session_id || "—")}</span>`) +
+    tile("thread", `<span title="${esc(t.thread_id || "")}">${esc(t.thread_id || "—")}</span>`) +
+    tile("run", `<span title="${esc(t.run_id || "")}">${esc(t.run_id || "—")}</span>`) +
+    tile("started", esc(fmtAbs(t.started_at))) +
+    tile("finished", esc(fmtAbs(t.finished_at)));
+}
+const artifactRegistry = new Map();
+let artifactSeq = 0;
+function registerArtifact(title, value) {
+  artifactSeq += 1;
+  const key = "art-" + artifactSeq;
+  const text = pretty(value);
+  artifactRegistry.set(key, { title, text });
+  return { key, text };
+}
+function previewText(text, max = 360) {
+  return text.length > max ? text.slice(0, max) + "…" : text;
+}
+function artifactBlockHtml(op, typeLabel, label, meta, title, value) {
+  const { key, text } = registerArtifact(title, value);
+  const preview = previewText(text);
+  return '<div class="art">' +
+    '<div class="art-head">' +
+    `<span class="tag ${op === "write" ? "write" : "read"}">${esc(op)}</span>` +
+    (typeLabel ? `<span class="atype">[${esc(typeLabel)}]</span>` : "") +
+    (label ? `<code>${esc(label)}</code>` : "") +
+    (meta ? `<span class="ver">${esc(meta)}</span>` : "") +
+    `<span class="art-open" data-art-key="${key}" role="button" tabindex="0" title="open full artifact">expand</span>` +
+    '</div>' +
+    `<pre class="adata adata-preview" data-art-key="${key}" title="click to expand">${esc(preview)}</pre>` +
+    '</div>';
+}
+function isEmptyValue(value) {
+  if (value === null || value === undefined) return true;
+  if (Array.isArray(value)) return value.length === 0;
+  if (typeof value === "object") return Object.keys(value).length === 0;
+  return false;
+}
+function bindArtifactTargets(root) {
+  if (!root) return;
+  root.querySelectorAll("[data-art-key]").forEach(el => {
+    el.addEventListener("click", e => {
+      e.preventDefault();
+      e.stopPropagation();
+      openArtifactModal(el.dataset.artKey);
+    });
+    if (el.classList.contains("art-open")) {
+      el.addEventListener("keydown", e => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          e.stopPropagation();
+          openArtifactModal(el.dataset.artKey);
+        }
+      });
+    }
+  });
+}
+function openArtifactModal(key) {
+  const item = artifactRegistry.get(key); if (!item) return;
+  $("data-modal-title").textContent = item.title;
+  $("data-modal-pre").textContent = item.text;
+  $("data-modal").classList.add("show");
+}
+function closeArtifactModal() { $("data-modal").classList.remove("show"); }
+function renderPayloads() {
+  const t = state.trace;
+  const rows = [["INPUT", t.input, "read"], ["OUTPUT", t.output, "write"], ["METADATA", t.metadata, "read"]];
+  $("payloads").innerHTML = rows.map(([k, v, op]) => {
+    const body = isEmptyValue(v)
+      ? '<span class="faint">—</span>'
+      : artifactBlockHtml(op, k.toLowerCase(), "value", "", `trace · ${k.toLowerCase()}`, v);
+    return `<div class="field-row"><div class="fk">${esc(k)}</div><div class="fv">${body}</div></div>`;
+  }).join("");
+  bindArtifactTargets($("payloads"));
+}
+function matchesSpan(s, q, filter) {
+  if (filter === "errors" && !(s.status === "error" || s.error)) return false;
+  if (filter === "slow" && !(Number(s.duration_ms) > 1000)) return false;
+  if (filter === "tools" && s.kind !== "tool") return false;
+  if (["llm", "node", "retriever", "embedding", "index"].includes(filter) && s.kind !== filter) return false;
+  if (q) {
+    const hay = [s.name, s.kind, s.status, s.error, pretty(s.input), pretty(s.output), pretty(s.metadata)].join("\n").toLowerCase();
+    if (!hay.includes(q)) return false;
+  }
+  return true;
+}
+function spanKindClass(kind) {
+  return ({ llm: "llm", tool: "tool", retriever: "rag", embedding: "embedding", index: "index" })[kind] || "node";
+}
+function buildTraceTree(spans, included) {
+  const byId = new Map(spans.map(s => [s.id, s]));
+  const children = new Map();
+  const roots = [];
+  spans.forEach((s, idx) => { s.__idx = idx; });
+  for (const s of spans) {
+    if (!included.has(s.id)) continue;
+    const pid = s.parent_id && byId.has(s.parent_id) ? s.parent_id : null;
+    if (pid) {
+      if (!children.has(pid)) children.set(pid, []);
+      children.get(pid).push(s);
+    } else {
+      roots.push(s);
+    }
+  }
+  const cmp = (a, b) => (new Date(a.started_at) - new Date(b.started_at)) || (a.__idx - b.__idx);
+  roots.sort(cmp);
+  children.forEach(list => list.sort(cmp));
+  return { roots, children };
+}
+function filterState(spans) {
+  const q = state.spanQuery.trim().toLowerCase();
+  const filter = state.spanFilter;
+  const active = Boolean(q || filter);
+  const included = new Set();
+  const matched = new Set();
+  const forceOpen = new Set();
+  if (!active) {
+    spans.forEach(s => included.add(s.id));
+    return { active, included, matched, forceOpen };
+  }
+  const byId = new Map(spans.map(s => [s.id, s]));
+  for (const s of spans) {
+    if (!matchesSpan(s, q, filter)) continue;
+    matched.add(s.id);
+    let cur = s;
+    while (cur) {
+      included.add(cur.id);
+      const pid = cur.parent_id && byId.has(cur.parent_id) ? cur.parent_id : null;
+      if (pid) forceOpen.add(pid);
+      cur = pid ? byId.get(pid) : null;
+    }
+  }
+  return { active, included, matched, forceOpen };
+}
+function descendants(span, tree, included) {
+  const out = [];
+  for (const child of (tree.children.get(span.id) || [])) {
+    if (!included.has(child.id)) continue;
+    out.push(child);
+    out.push(...descendants(child, tree, included));
+  }
+  return out;
+}
+function prettyJsonBlock(v) {
+  return `<pre class="json-pre">${esc(pretty(v))}</pre>`;
+}
+function artifactHeadings(kind) {
+  if (kind === "tool") return ["Tool args", "Tool result"];
+  if (kind === "llm") return ["LLM input", "LLM output"];
+  if (kind === "retriever") return ["Query", "Retrieved documents"];
+  if (kind === "node") return ["Received artifacts", "Produced artifact"];
+  return ["Input", "Output"];
+}
+function artifactItems(span, heading, side) {
+  const value = side === "input" ? span.input : span.output;
+  if (isEmptyValue(value)) return '<span class="faint">—</span>';
+  const op = side === "input" ? "read" : "write";
+  const typeLabel = span.kind || (side === "input" ? "input" : "output");
+  if (side === "input" && typeof value === "object" && !Array.isArray(value)) {
+    return Object.entries(value).map(([key, val]) => {
+      const meta = typeof val === "object" && val && !Array.isArray(val) && "status" in val ? String(val.status) : "";
+      return artifactBlockHtml(op, typeLabel, key, meta, `${span.name} · ${heading} · ${key}`, val);
+    }).join("");
+  }
+  if (side === "output" && typeof value === "object" && !Array.isArray(value)) {
+    // Output is one produced artifact even when it is a structured model.
+    return artifactBlockHtml(
+      op,
+      typeLabel,
+      "result",
+      "",
+      `${span.name} · ${heading}`,
+      value
+    );
+  }
+  return artifactBlockHtml(op, typeLabel, "value", "", `${span.name} · ${heading}`, value);
+}
+function metadataArtifact(span) {
+  if (!span.metadata || typeof span.metadata !== "object" || !Object.keys(span.metadata).length) return "";
+  return '<details class="io-more"><summary>Metadata</summary>' +
+    artifactBlockHtml("read", "metadata", "metadata", "", `${span.name} · Metadata`, span.metadata) +
+    '</details>';
+}
+function renderSpanNode(span, tree, included, forceOpen, openIds) {
+  const children = (tree.children.get(span.id) || []).filter(child => included.has(child.id));
+  const desc = descendants(span, tree, included);
+  const toolN = desc.filter(s => s.kind === "tool").length;
+  const llmN = desc.filter(s => s.kind === "llm").length;
+  const otherN = desc.filter(s => s.kind !== "tool" && s.kind !== "llm").length;
+  const subBits = [];
+  if (toolN) subBits.push(num(toolN) + " tool" + (toolN === 1 ? "" : "s"));
+  if (llmN) subBits.push(num(llmN) + " llm");
+  if (otherN) subBits.push(num(otherN) + " nested");
+  const cls = span.status === "error" ? "err" : (span.status === "interrupted" ? "amber" : "ok");
+  const open = forceOpen.has(span.id) || openIds.has(span.id) ? " open" : "";
+  const headings = artifactHeadings(span.kind);
+  const nested = children.length
+    ? `<div class="nested-spans"><div class="nested-title">${children.length} nested step${children.length === 1 ? "" : "s"} inside this ${esc(span.kind || "span")}</div>${children.map(child => renderSpanNode(child, tree, included, forceOpen, openIds)).join("")}</div>`
+    : "";
+  return `<details class="node span-card kind-${esc(span.kind || "node")}" data-span-id="${esc(span.id)}"${open}>` +
+    '<summary>' +
+    '<span class="caret">▸</span>' +
+    `<span class="s-dot ${span.status === "error" || span.error ? "err" : "ok"}"></span>` +
+    `<span class="nid">${esc(span.name)}</span>` +
+    `<span class="cx-kind ${spanKindClass(span.kind)}">${esc(String(span.kind || "span").toUpperCase())}</span>` +
+    `<span class="badge ${cls}"><span class="dot"></span>${esc(span.status)}</span>` +
+    (subBits.length ? `<span class="span-nested-count">${esc(subBits.join(" · "))}</span>` : "") +
+    `<span class="stat span-stat">${esc(fmtMs(span.duration_ms))}</span>` +
+    '</summary>' +
+    '<div class="node-body">' +
+    (span.error ? `<div class="err-box">${esc(span.error)}</div>` : "") +
+    '<div class="span-artifacts">' +
+    `<div class="artifact-block"><h3>${esc(headings[0])}</h3>${artifactItems(span, headings[0], "input")}</div>` +
+    `<div class="artifact-block"><h3>${esc(headings[1])}</h3>${artifactItems(span, headings[1], "output")}</div>` +
+    '</div>' +
+    nested +
+    metadataArtifact(span) +
+    '</div></details>';
+}
+function renderChain(tree, included) {
+  const el = $("chain"); if (!el) return;
+  if (!tree.roots.length) { el.innerHTML = '<span class="faint">No spans recorded for this trace.</span>'; return; }
+  const parts = [];
+  tree.roots.forEach((root, idx) => {
+    const desc = descendants(root, tree, included);
+    parts.push(`<div class="chain-root">` +
+      `<button class="chain-chip" type="button" data-jump="${esc(root.id)}" title="Open ${esc(root.name)}">` +
+      `<span class="s-dot ${root.status === "error" || root.error ? "err" : "ok"}"></span>` +
+      `<span class="chain-name">${esc(root.name)}</span>` +
+      `<span class="cx-kind ${spanKindClass(root.kind)}">${esc(String(root.kind || "span").toUpperCase())}</span>` +
+      `<span class="chain-dur">${esc(fmtMs(root.duration_ms))}</span></button>` +
+      (desc.length ? `<div class="chain-subs">${desc.map(child =>
+        `<button class="chain-subchip" type="button" data-jump="${esc(child.id)}" title="Open ${esc(child.name)}">` +
+        `<span class="cx-kind ${spanKindClass(child.kind)}">${esc(String(child.kind || "span").toUpperCase())}</span>` +
+        `<span>${esc(child.name)}</span><span class="chain-dur">${esc(fmtMs(child.duration_ms))}</span></button>`).join("")}</div>` : "") +
+      `</div>`);
+    if (idx < tree.roots.length - 1) parts.push('<span class="chain-arrow" aria-hidden="true">→</span>');
+  });
+  el.innerHTML = parts.join("");
+  el.querySelectorAll("[data-jump]").forEach(btn => btn.addEventListener("click", () => jumpToSpan(btn.dataset.jump)));
+}
+function jumpToSpan(id) {
+  const el = document.querySelector(`details.span-card[data-span-id="${CSS.escape(id)}"]`);
+  if (!el) return;
+  let parent = el.parentElement;
+  while (parent) {
+    if (parent.tagName === "DETAILS") parent.open = true;
+    parent = parent.parentElement;
+  }
+  el.open = true;
+  el.scrollIntoView({ behavior: "smooth", block: "center" });
+  el.classList.add("flash");
+  setTimeout(() => el.classList.remove("flash"), 1300);
+}
+function renderWork() {
+  const t = state.trace; if (!t) return;
+  const spans = Array.isArray(t.spans) ? t.spans : [];
+  const total = Number(t.span_total ?? spans.length);
+  const durSum = spans.reduce((a, s) => a + (Number(s.duration_ms) || 0), 0);
+  const llm = spans.filter(s => s.kind === "llm").length;
+  const tools = spans.filter(s => s.kind === "tool").length;
+  $("work-summary").innerHTML = `<b>${num(spans.length)}</b> spans · ${esc(fmtMs(durSum))} · <b>${num(llm)}</b> llm · <b>${num(tools)}</b> tools`;
+  const filters = [["", "all"], ["errors", "errors"], ["slow", "slow > 1s"], ["llm", "llm"], ["tools", "tools"], ["node", "node"], ["retriever", "retriever"], ["embedding", "embedding"], ["index", "index"]];
+  const classMap = { errors: "errors", slow: "slow", llm: "llm", tools: "tools", node: "", retriever: "rag", embedding: "embedding", index: "index" };
+  $("quick-filters").innerHTML = filters.map(([v, label]) =>
+    `<button class="btn sm ${classMap[v] || ""}${state.spanFilter === v ? " active" : ""}" type="button" data-f="${esc(v)}">${esc(label)}</button>`).join("");
+  const fs = filterState(spans);
+  const tree = buildTraceTree(spans, fs.included);
+  renderChain(tree, fs.included);
+  let note = `showing ${num(fs.included.size)} of ${num(spans.length)} loaded spans`;
+  if (fs.active) note += ` · ${num(fs.matched.size)} match${fs.matched.size === 1 ? "" : "es"} (ancestors included)`;
+  if (total > spans.length) note += ` · ${num(total)} total`;
+  if (total > spans.length && spans.length < UI_MAX_SPANS) note += ' <button class="btn sm" id="load-more-spans" type="button">load more</button>';
+  else if (total > spans.length) note += " · load limit reached — use export/API";
+  $("work-note").innerHTML = note;
+  const openIds = new Set();
+  const openKey = "fa-open-spans-" + TRACE_ID;
+  try { const raw = sessionStorage.getItem(openKey); if (raw) JSON.parse(raw).forEach(id => openIds.add(id)); } catch (e) {}
+  $("spans").innerHTML = fs.included.size
+    ? tree.roots.map(root => renderSpanNode(root, tree, fs.included, fs.forceOpen, openIds)).join("")
+    : '<div class="empty">No spans match the current filter.</div>';
+  bindArtifactTargets($("spans"));
+  $("spans").querySelectorAll("details.span-card").forEach(d => d.addEventListener("toggle", () => {
+    const ids = new Set();
+    $("spans").querySelectorAll("details.span-card[open]").forEach(x => ids.add(x.dataset.spanId));
+    try { sessionStorage.setItem(openKey, JSON.stringify(Array.from(ids))); } catch (e) {}
+  }));
+  $("quick-filters").querySelectorAll("[data-f]").forEach(btn => btn.addEventListener("click", () => {
+    state.spanFilter = state.spanFilter === btn.dataset.f ? "" : btn.dataset.f;
+    renderWork();
+  }));
+  const more = $("load-more-spans");
+  if (more) more.addEventListener("click", loadMoreSpans);
+}
+async function loadMoreSpans() {
+  if (!state.trace || state.loadingMore) return;
+  const loaded = (state.trace.spans || []).length;
+  if (loaded >= UI_MAX_SPANS) return;
+  state.loadingMore = true;
+  try {
+    const res = await fetch(BASE + "/api/traces/" + encodeURIComponent(TRACE_ID) + "?span_limit=" + SPAN_PAGE + "&span_offset=" + loaded);
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const next = await res.json();
+    state.trace.spans = (state.trace.spans || []).concat(next.spans || []);
+    state.trace.span_total = next.span_total;
+    renderMeta(); renderWork();
+  } catch (err) { toast(err && err.message ? err.message : "Load failed", true); }
+  finally { state.loadingMore = false; }
+}
+function renderTrace(t) {
+  state.trace = t;
+  document.title = "fast_assistant traces · #" + String(t.id).slice(0, 8);
+  renderMeta(); renderFields(t.fields || {}); renderPayloads(); renderReview(); renderWork();
+  $("json-pre").textContent = JSON.stringify(t, null, 2);
+}
+async function loadTrace() {
+  try {
+    const res = await fetch(BASE + "/api/traces/" + encodeURIComponent(TRACE_ID) + "?span_limit=" + SPAN_PAGE + "&span_offset=0");
+    if (res.status === 404) throw new Error("trace not found");
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    renderTrace(await res.json());
+    document.getElementById("run-hint").textContent = (state.trace && state.trace.name) || "";
+  } catch (err) {
+    $("cid").textContent = "#" + TRACE_ID;
+    const msg = err && err.message ? err.message : String(err);
+    $("meta").innerHTML = `<div class="annot-empty">Could not load trace — ${esc(msg)}</div>`;
+  }
+}
+initShell();
+loadVocab(); loadTrace();
+$("data-modal-close").addEventListener("click", closeArtifactModal);
+$("data-modal").addEventListener("click", e => { if (e.target.id === "data-modal") closeArtifactModal(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeArtifactModal(); });
+$("data-modal-copy").addEventListener("click", () => {
+  const text = $("data-modal-pre").textContent;
+  if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => toast("Artifact copied")).catch(() => toast("Copy failed", true));
+  else toast("Clipboard unavailable", true);
+});
+$("span-search").addEventListener("input", debounce(() => { state.spanQuery = $("span-search").value.trim(); renderWork(); }, 150));
+$("copy-link").addEventListener("click", () => {
+  const done = () => toast("Link copied");
+  if (navigator.clipboard) navigator.clipboard.writeText(location.href).then(done).catch(done);
+  else toast("Could not copy link", true);
+});
+$("copy-json").addEventListener("click", () => {
+  if (!state.trace) return;
+  const text = JSON.stringify(state.trace, null, 2);
+  if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => toast("JSON copied")).catch(() => toast("Copy failed", true));
+  else toast("Clipboard unavailable", true);
+});
+$("toggle-json").addEventListener("click", () => {
+  const card = $("json-card"); card.style.display = card.style.display === "none" ? "block" : "none";
+});
+$("delete-run").addEventListener("click", async () => {
+  if (!confirm("Delete this trace and its spans? This cannot be undone.")) return;
+  try {
+    const res = await fetch(BASE + "/api/traces/" + encodeURIComponent(TRACE_ID), { method: "DELETE" });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    toast("Trace deleted"); location.href = BASE + "/traces";
+  } catch (err) { toast(err && err.message ? err.message : "Delete failed", true); }
+});
+</script>
+</body>
+</html>

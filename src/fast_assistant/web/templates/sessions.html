@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>fast_assistant sessions</title>
+<style>__STYLES__</style>
+<script>(function(){try{var s=localStorage.getItem('fast_assistant-theme');var d=s?s==='dark':true;document.documentElement.classList.toggle('dark',d);}catch(e){document.documentElement.classList.add('dark');}})();</script>
+</head>
+<body>
+<div class="app" id="app">
+  <aside class="sidebar">
+    <a class="brand" href="__BASE__/traces">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="5" cy="12" r="2.4" fill="currentColor"/><circle cx="19" cy="5" r="2.4" fill="currentColor"/><circle cx="19" cy="19" r="2.4" fill="currentColor"/><path d="M7 11l9.6-5M7 13l9.6 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      <span class="name">fast_assistant <em>traces</em></span>
+    </a>
+    <nav class="nav">
+      <a class="nav-item" href="__BASE__/traces">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="5" cy="12" r="2.2"/><circle cx="19" cy="5" r="2.2"/><circle cx="19" cy="19" r="2.2"/><path d="M7.2 11 16.8 6M7.2 13l9.6 5"/></svg>
+        <span class="nav-label">Traces</span>
+      </a>
+      <a class="nav-item active" href="__BASE__/sessions">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v11H8l-4 4z"/></svg>
+        <span class="nav-label">Sessions</span>
+      </a>
+    </nav>
+    <div class="side-spacer"></div>
+    <div class="side-foot">
+      <button class="side-btn" id="theme" title="toggle theme" aria-label="toggle theme">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>
+        <span class="nav-label" id="theme-label">Theme</span>
+      </button>
+      <button class="side-btn" id="collapse" title="collapse sidebar" aria-label="collapse sidebar">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>
+        <span class="nav-label">Collapse</span>
+      </button>
+    </div>
+  </aside>
+  <div class="scrim" id="scrim"></div>
+  <div class="content">
+    <header class="topbar">
+      <button class="icon-btn" id="menu-btn" aria-label="open navigation">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+      </button>
+      <h1>Sessions</h1>
+      <span class="count" id="summary">loading…</span>
+      <div class="spacer"></div>
+      <button class="icon-btn" id="refresh" title="refresh" aria-label="refresh sessions">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 4v5h-5"/></svg>
+      </button>
+    </header>
+    <main>
+      <div class="card">
+        <div class="toolbar">
+          <div class="field" style="flex:1;min-width:220px">
+            <label>search</label>
+            <input class="input" id="f-q" type="search" placeholder="search session id…" aria-label="Search sessions"/>
+          </div>
+          <div class="spacer"></div>
+          <button class="btn sm" id="reset" type="button">clear</button>
+        </div>
+        <div class="table-wrap" id="rows"><div class="empty">Loading sessions…</div></div>
+        <div class="pager">
+          <button class="btn sm" id="prev" type="button" disabled>← prev</button>
+          <span class="pageinfo" id="pageinfo">–</span>
+          <button class="btn sm" id="next" type="button" disabled>next →</button>
+          <div class="spacer"></div>
+          <span>per page</span>
+          <select class="select" id="f-limit">
+            <option value="10">10</option><option value="25" selected>25</option>
+            <option value="50">50</option><option value="100">100</option>
+          </select>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+<script>const BASE = __BASE_JSON__;</script>
+<script>
+const state = { q: "", limit: 25, offset: 0, total: 0, items: [] };
+let loading = false, searchTimer = null;
+const $ = id => document.getElementById(id);
+function esc(s) { return String(s ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch])); }
+function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms || 200); }; }
+function num(v) { const n = Number(v); return Number.isFinite(n) ? n.toLocaleString() : "0"; }
+function fmtMs(v) { if (v == null) return "—"; const n = Number(v); return n < 1000 ? (Number.isInteger(n) ? String(n) : n.toFixed(1)) + " ms" : (n / 1000).toFixed(2) + " s"; }
+function fmtAbs(t) { try { return t ? new Date(t).toLocaleString() : "—"; } catch (e) { return "—"; } }
+function fmtRel(t) {
+  try {
+    const d = new Date(t); const s = Math.max(0, (Date.now() - d.getTime()) / 1000);
+    if (s < 45) return "just now";
+    if (s < 5400) return Math.max(1, Math.round(s / 60)) + "m ago";
+    if (s < 86400) return Math.round(s / 3600) + "h ago";
+    if (s < 604800) return Math.round(s / 86400) + "d ago";
+    return d.toLocaleDateString();
+  } catch (e) { return "—"; }
+}
+function toast(msg, isError) {
+  const t = $("toast"); if (!t) return;
+  t.textContent = msg; t.className = "toast show" + (isError ? " error" : "");
+  clearTimeout(toast._timer); toast._timer = setTimeout(() => { t.className = "toast"; }, 2200);
+}
+function applyTheme(dark) {
+  document.documentElement.classList.toggle("dark", dark);
+  const lbl = $("theme-label"); if (lbl) lbl.textContent = dark ? "Light mode" : "Dark mode";
+  try { localStorage.setItem("fast_assistant-theme", dark ? "dark" : "light"); } catch (e) {}
+}
+function initTheme() { let s = null; try { s = localStorage.getItem("fast_assistant-theme"); } catch (e) {} applyTheme(s ? s === "dark" : true); }
+function initShell() {
+  initTheme();
+  const app = $("app"); let collapsed = false;
+  try { collapsed = localStorage.getItem("fast_assistant-sidebar") === "collapsed"; } catch (e) {}
+  app.classList.toggle("collapsed", collapsed);
+  $("theme").addEventListener("click", () => applyTheme(!document.documentElement.classList.contains("dark")));
+  $("collapse").addEventListener("click", () => { collapsed = !collapsed; app.classList.toggle("collapsed", collapsed); try { localStorage.setItem("fast_assistant-sidebar", collapsed ? "collapsed" : "expanded"); } catch (e) {} });
+  $("menu-btn").addEventListener("click", () => app.classList.toggle("nav-open"));
+  $("scrim").addEventListener("click", () => app.classList.remove("nav-open"));
+}
+async function load() {
+  if (loading) return;
+  loading = true;
+  const params = new URLSearchParams({ limit: String(state.limit), offset: String(state.offset) });
+  if (state.q) params.set("q", state.q);
+  try {
+    const res = await fetch(BASE + "/api/sessions?" + params.toString());
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const data = await res.json();
+    state.items = data.items || []; state.total = Number(data.total) || 0; state.offset = Number(data.offset) || 0;
+    if (!state.items.length && state.offset > 0 && state.total > 0) {
+      state.offset = Math.max(0, (Math.ceil(state.total / state.limit) - 1) * state.limit);
+      loading = false; return load();
+    }
+    render();
+  } catch (err) {
+    $("rows").innerHTML = `<div class="empty">Could not load sessions — ${esc(err && err.message ? err.message : err)}<div class="empty-actions"><button class="btn" id="retry" type="button">retry</button></div></div>`;
+    const retry = $("retry"); if (retry) retry.addEventListener("click", load);
+  } finally { loading = false; }
+}
+function render() {
+  const el = $("rows");
+  $("summary").textContent = num(state.total) + " sessions";
+  if (!state.items.length) {
+    el.innerHTML = '<div class="empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 5h16v11H8l-4 4z"/></svg><div>No sessions yet. Sessions appear once traces carry a session id or thread id.</div></div>';
+    updatePager(); return;
+  }
+  let html = '<table><thead><tr><th>session</th><th style="text-align:right">traces</th><th style="text-align:right">errors</th><th style="text-align:right">tokens</th><th style="text-align:right">duration</th><th style="text-align:right">last seen</th><th></th></tr></thead><tbody>';
+  for (const s of state.items) {
+    html += `<tr class="row" data-id="${esc(s.session_id)}">` +
+      `<td class="run-id" title="${esc(s.session_id)}">${esc(s.session_id)}</td>` +
+      `<td class="num" style="text-align:right">${num(s.trace_count)}</td>` +
+      `<td class="num" style="text-align:right">${s.error_count ? `<span class="badge err"><span class="dot"></span>${num(s.error_count)}</span>` : "0"}</td>` +
+      `<td class="num" style="text-align:right">${s.tokens ? num(s.tokens) : "—"}</td>` +
+      `<td class="num" style="text-align:right">${esc(fmtMs(s.duration_ms))}</td>` +
+      `<td class="num" style="text-align:right" title="${esc(fmtAbs(s.last_started_at))}">${esc(fmtRel(s.last_started_at))}</td>` +
+      `<td style="text-align:right"><button class="btn sm danger" type="button" data-del-session="${esc(s.session_id)}">delete</button></td></tr>`;
+  }
+  el.innerHTML = html + "</tbody></table>";
+  el.querySelectorAll("tr.row").forEach(row => row.addEventListener("click", e => {
+    if (e.target.closest("[data-del-session]")) return;
+    location.href = BASE + "/traces?session_id=" + encodeURIComponent(row.dataset.id);
+  }));
+  el.querySelectorAll("[data-del-session]").forEach(btn => btn.addEventListener("click", async e => {
+    e.stopPropagation();
+    const id = btn.dataset.delSession;
+    if (!confirm("Delete all traces for session " + id + "? This cannot be undone.")) return;
+    try {
+      const res = await fetch(BASE + "/api/sessions/" + encodeURIComponent(id), { method: "DELETE" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const result = await res.json();
+      toast("Deleted " + num(result.deleted) + " trace(s)"); load();
+    } catch (err) { toast(err && err.message ? err.message : "Delete failed", true); }
+  }));
+  updatePager();
+}
+function updatePager() {
+  const pages = Math.max(1, Math.ceil(state.total / state.limit));
+  const page = Math.floor(state.offset / state.limit) + 1;
+  $("prev").disabled = state.offset <= 0;
+  $("next").disabled = page >= pages;
+  $("pageinfo").textContent = `${Math.min(state.total, state.offset + 1)}–${Math.min(state.total, state.offset + state.limit)} of ${state.total} · page ${page}/${pages}`;
+}
+initShell();
+$("f-q").addEventListener("input", debounce(() => { state.q = $("f-q").value.trim(); state.offset = 0; load(); }, 200));
+$("reset").addEventListener("click", () => { $("f-q").value = ""; state.q = ""; state.offset = 0; load(); });
+$("refresh").addEventListener("click", load);
+$("f-limit").addEventListener("change", () => { state.limit = Number($("f-limit").value); state.offset = 0; load(); });
+$("prev").addEventListener("click", () => { state.offset = Math.max(0, state.offset - state.limit); load(); });
+$("next").addEventListener("click", () => { state.offset += state.limit; load(); });
+load();
+</script>
+</body>
+</html>

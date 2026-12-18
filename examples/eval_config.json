@@ -1,0 +1,15 @@
+{
+  "name": "eval-gate-ci",
+  "target": "examples.eval_gate:graph",
+  "cases": "eval_gate_cases.json",
+  "extract": "answer",
+  "metrics": {
+    "exact_match": {"type": "exact_match"}
+  },
+  "gate": {
+    "min_pass_rate": 1.0,
+    "min_scores": {"exact_match": 1.0},
+    "max_errors": 0
+  },
+  "report": "../eval_report.json"
+}

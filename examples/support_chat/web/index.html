@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Northstar Support · fast_assistant</title>
+<style>
+:root { --bg:#0f172a; --panel:#111c33; --panel2:#17243f; --border:#263a5f; --text:#e8f0ff; --muted:#93a7c7; --accent:#38bdf8; --ok:#22c55e; --warn:#f59e0b; --err:#ef4444; }
+* { box-sizing:border-box; }
+body { margin:0; min-height:100vh; background:radial-gradient(900px 500px at 15% -10%, #0e7490 0%, var(--bg) 55%); color:var(--text); font:14px/1.5 ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif; }
+header { display:flex; align-items:center; gap:12px; padding:14px 22px; border-bottom:1px solid var(--border); background:rgba(15,23,42,.88); position:sticky; top:0; z-index:4; }
+header h1 { font-size:16px; margin:0; }
+header .sub { color:var(--muted); font-size:12px; }
+header .spacer { flex:1; }
+header a { color:#7dd3fc; text-decoration:none; font-size:12px; }
+header a:hover { text-decoration:underline; }
+.layout { display:grid; grid-template-columns:minmax(0,1fr) 300px; gap:16px; max-width:1280px; margin:0 auto; padding:16px 22px 22px; }
+.chat-shell { display:flex; flex-direction:column; min-height:calc(100vh - 110px); background:rgba(17,28,51,.82); border:1px solid var(--border); border-radius:16px; overflow:hidden; }
+.quick { display:flex; flex-wrap:wrap; gap:8px; padding:12px 14px; border-bottom:1px solid var(--border); }
+button, input { font:inherit; color:var(--text); background:var(--panel2); border:1px solid var(--border); border-radius:8px; padding:7px 10px; }
+button { cursor:pointer; }
+button:hover:not(:disabled) { border-color:var(--accent); }
+button:disabled { opacity:.5; cursor:not-allowed; }
+button.primary { background:#0369a1; border-color:#38bdf8; }
+button.danger { background:#7f1d1d; border-color:#b91c1c; }
+.quick button { font-size:12px; background:#122a47; color:#cde8ff; }
+.messages { flex:1; overflow:auto; padding:16px; display:flex; flex-direction:column; gap:12px; }
+.msg { max-width:86%; padding:10px 13px; border-radius:12px; white-space:pre-wrap; word-break:break-word; }
+.msg.user { align-self:flex-end; background:#075985; border:1px solid #0ea5e9; }
+.msg.assistant { align-self:flex-start; background:var(--panel2); border:1px solid var(--border); }
+.msg.error { align-self:flex-start; background:#3b0a0a; border-color:#7f1d1d; color:#fecaca; }
+.msg .meta { margin-top:8px; padding-top:7px; border-top:1px solid var(--border); color:var(--muted); font-size:11px; display:flex; gap:10px; flex-wrap:wrap; }
+.msg .meta a { color:#7dd3fc; text-decoration:none; }
+.msg .meta a:hover { text-decoration:underline; }
+.card { align-self:flex-start; max-width:88%; border:1px solid var(--warn); background:#2a1e08; border-radius:12px; padding:12px; }
+.card h3 { margin:0 0 6px; font-size:14px; color:#fde68a; }
+.card p { margin:0 0 9px; color:#f8e4b0; white-space:pre-wrap; }
+.card .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+.card input { flex:1; min-width:180px; }
+.card.done { opacity:.72; border-color:var(--border); background:var(--panel2); }
+.card.done p { color:var(--muted); }
+.statusbar { min-height:30px; padding:6px 14px; border-top:1px solid var(--border); background:#0b1528; color:var(--muted); font-size:12px; display:flex; gap:10px; align-items:center; }
+.pill { border:1px solid #2d4a7a; background:#122a47; border-radius:999px; padding:1px 8px; font-size:11px; color:#bae6fd; }
+.spinner { width:12px; height:12px; border:2px solid #334155; border-top-color:var(--accent); border-radius:50%; animation:spin .8s linear infinite; display:inline-block; vertical-align:middle; margin-right:6px; }
+@keyframes spin { to { transform:rotate(360deg); } }
+.composer { display:flex; gap:8px; padding:12px 14px; border-top:1px solid var(--border); background:#0b1528; }
+.composer input { flex:1; padding:10px 12px; border-radius:10px; }
+.composer button { padding:10px 16px; border-radius:10px; }
+.side { display:flex; flex-direction:column; gap:14px; }
+.panel { background:rgba(17,28,51,.82); border:1px solid var(--border); border-radius:14px; overflow:hidden; }
+.panel h2 { margin:0; padding:10px 12px; font-size:12px; text-transform:uppercase; letter-spacing:.07em; color:var(--muted); border-bottom:1px solid var(--border); background:#0b1528; }
+.panel .body { padding:10px 12px; display:flex; flex-direction:column; gap:8px; max-height:300px; overflow:auto; }
+.item { background:var(--panel2); border:1px solid var(--border); border-radius:8px; padding:8px 9px; font-size:12px; color:#cbd5e1; }
+.item .small { color:var(--muted); font-size:11px; margin-top:4px; }
+.empty { color:var(--muted); font-size:12px; }
+code { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:11px; }
+@media (max-width: 900px) { .layout { grid-template-columns:1fr; } .chat-shell { min-height:70vh; } }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Northstar Support</h1>
+    <div class="sub">FastAPI · ChatAssistant · HITL approval · provenance · traces</div>
+  </div>
+  <div class="spacer"></div>
+  <a href="/traces" target="_blank">trace dashboard →</a>
+</header>
+<div class="layout">
+  <section class="chat-shell">
+    <div class="quick" id="quick"></div>
+    <div class="messages" id="messages">
+      <div class="msg assistant">Hi! I can check refunds for a small demo order book. Try a quick prompt or mention an order number.</div>
+    </div>
+    <div class="statusbar"><span id="status-text">Ready</span><span id="stage-list"></span></div>
+    <form class="composer" id="composer">
+      <input id="input" type="text" placeholder="Where is my refund for ORD-1042?" autocomplete="off"/>
+      <button class="primary" id="send-btn" type="submit">Send</button>
+    </form>
+  </section>
+  <aside class="side">
+    <div class="panel">
+      <h2>Stages</h2>
+      <div class="body" id="activity"><div class="empty">Stages for the current turn will appear here.</div></div>
+    </div>
+    <div class="panel">
+      <h2>Recent traces</h2>
+      <div class="body" id="traces"><div class="empty">No traces yet.</div></div>
+    </div>
+  </aside>
+</div>
+<script>
+const prompts = [
+  "Where is my refund for ORD-1042?",
+  "Can I refund ORD-2087?",
+  "Refund ORD-3301 please",
+  "Status of ORD-4410?",
+  "Refund ORD-9999",
+];
+const state = { sessionId: `support-${Date.now().toString(36)}`, busy: false };
+const els = {
+  quick: document.getElementById("quick"), messages: document.getElementById("messages"),
+  statusText: document.getElementById("status-text"), stageList: document.getElementById("stage-list"),
+  activity: document.getElementById("activity"), traces: document.getElementById("traces"),
+  composer: document.getElementById("composer"), input: document.getElementById("input"),
+  send: document.getElementById("send-btn"),
+};
+function esc(v) { return String(v ?? "").replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function setBusy(busy, label = "Ready") {
+  state.busy = busy; els.input.disabled = busy; els.send.disabled = busy;
+  els.statusText.innerHTML = busy ? `<span class="spinner"></span>${esc(label)}` : esc(label);
+  if (!busy) els.stageList.innerHTML = "";
+}
+function addMessage(role, text, meta = "") {
+  const div = document.createElement("div");
+  div.className = `msg ${role}`;
+  div.innerHTML = `<div>${esc(text)}</div>${meta ? `<div class="meta">${meta}</div>` : ""}`;
+  els.messages.appendChild(div); els.messages.scrollTop = els.messages.scrollHeight;
+  return div;
+}
+function setActivity(stages) {
+  els.activity.innerHTML = stages.length
+    ? stages.map((s, i) => `<div class="item"><b>${i + 1}.</b> ${esc(s.label)}<div class="small">${esc(s.stage)}</div></div>`).join("")
+    : '<div class="empty">Stages for the current turn will appear here.</div>';
+}
+async function refreshTraces() {
+  const res = await fetch("/api/traces?limit=12"); if (!res.ok) return;
+  const traces = (await res.json()).items || [];
+  els.traces.innerHTML = traces.length
+    ? traces.map(t => `<div class="item"><a style="color:#7dd3fc" target="_blank" href="/traces/${encodeURIComponent(t.id)}">${esc(t.name)}</a><div class="small">${esc(t.status)} · ${Number(t.duration_ms || 0).toFixed(1)} ms</div></div>`).join("")
+    : '<div class="empty">No traces yet.</div>';
+}
+function formatRequest(req) {
+  if (req.title) return { title: req.title, detail: req.detail || "" };
+  const keys = Object.keys(req || {}).filter(k => !["title", "detail"].includes(k));
+  const lines = keys.map(k => `${k.replaceAll("_", " ")}: ${k.endsWith("_cents") && typeof req[k] === "number" ? "$" + (req[k] / 100).toFixed(2) : typeof req[k] === "object" ? JSON.stringify(req[k]) : req[k]}`);
+  return { title: "Manager approval required", detail: lines.join("\n") };
+}
+function renderApproval(event) {
+  const req = event.data.request || {};
+  const info = formatRequest(req);
+  const card = document.createElement("div"); card.className = "card";
+  card.innerHTML = `<h3>${esc(info.title)}</h3><p>${esc(info.detail)}</p>
+    <div class="row"><input type="text" class="note" placeholder="Optional manager note"/><button class="primary approve">Approve</button><button class="danger decline">Decline</button></div>`;
+  const finish = (approved) => {
+    const note = card.querySelector(".note").value.trim();
+    card.classList.add("done"); card.querySelectorAll("button, input").forEach(el => { el.disabled = true; });
+    card.querySelector("h3").textContent = approved ? "Approved" : "Declined";
+    postStream("/api/answer", { thread_id: event.data.thread_id, approved, note });
+  };
+  card.querySelector(".approve").addEventListener("click", () => finish(true));
+  card.querySelector(".decline").addEventListener("click", () => finish(false));
+  els.messages.appendChild(card); els.messages.scrollTop = els.messages.scrollHeight;
+}
+function handleEvent(event, stages) {
+  if (event.kind === "stage") {
+    stages.push({ stage: event.data.stage, label: event.message });
+    setActivity(stages);
+    els.statusText = document.getElementById("status-text"); els.stageList = document.getElementById("stage-list");
+    els.statusText.textContent = event.message || "Working…";
+    els.stageList.innerHTML = `<span class="pill">${esc(event.data.stage || "stage")}</span>`;
+    return;
+  }
+  if (event.kind === "approval") { renderApproval(event); els.statusText = document.getElementById("status-text"); els.statusText.textContent = "Waiting for manager approval"; return; }
+  if (event.kind === "question") {
+    const card = document.createElement("div"); card.className = "card";
+    card.innerHTML = `<h3>Clarification needed</h3><p>${esc(event.message)}</p><div class="row"><input class="answer" type="text" placeholder="Your answer"/><button class="primary submit">Send</button></div>`;
+    const submit = () => {
+      const text = card.querySelector(".answer").value.trim(); if (!text) return;
+      card.classList.add("done"); card.querySelectorAll("button, input").forEach(el => { el.disabled = true; });
+      postStream("/api/answer", { thread_id: event.data.thread_id, text });
+    };
+    card.querySelector(".submit").addEventListener("click", submit);
+    card.querySelector(".answer").addEventListener("keydown", e => { if (e.key === "Enter") submit(); });
+    els.messages.appendChild(card); els.messages.scrollTop = els.messages.scrollHeight;
+    return;
+  }
+  if (event.kind === "reply") {
+    const data = event.data || {};
+    const meta = `<a target="_blank" href="/traces/${encodeURIComponent(data.trace_id || "")}">trace ${esc((data.trace_id || "").slice(0, 8))}</a><span>provenance: ${esc(data.provenance_records ?? 0)}</span><span>hash: <code>${esc((data.state_hash || "").slice(0, 12))}</code></span>`;
+    addMessage("assistant", event.message || data.reply?.text || "", meta);
+    els.statusText = document.getElementById("status-text"); els.statusText.textContent = "Ready";
+    refreshTraces();
+    return;
+  }
+  if (event.kind === "error") { addMessage("error", event.message || "Unexpected error"); els.statusText = document.getElementById("status-text"); els.statusText.textContent = "Error"; }
+}
+async function readSSE(res, stages) {
+  const reader = res.body.getReader(); const decoder = new TextDecoder(); let buffer = "";
+  while (true) {
+    const { value, done } = await reader.read(); if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let idx;
+    while ((idx = buffer.indexOf("\n\n")) >= 0) {
+      const block = buffer.slice(0, idx); buffer = buffer.slice(idx + 2);
+      for (const line of block.split("\n")) {
+        if (!line.startsWith("data:")) continue;
+        handleEvent(JSON.parse(line.slice(5).trim()), stages);
+      }
+    }
+  }
+}
+async function postStream(path, body) {
+  if (state.busy) return;
+  setBusy(true, "Working…"); setActivity([]);
+  const stages = [];
+  try {
+    const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`;
+      try { const payload = await res.json(); detail = payload.detail?.error || payload.detail || payload.error || detail; } catch {}
+      addMessage("error", typeof detail === "string" ? detail : JSON.stringify(detail)); return;
+    }
+    await readSSE(res, stages);
+  } catch (err) { addMessage("error", String(err)); }
+  finally { setBusy(false, "Ready"); }
+}
+function sendMessage(text) {
+  const message = text.trim(); if (!message || state.busy) return;
+  addMessage("user", message); els.input.value = "";
+  postStream("/api/chat", { message, session_id: state.sessionId });
+}
+els.quick.innerHTML = prompts.map(p => `<button type="button">${esc(p)}</button>`).join("");
+els.quick.querySelectorAll("button").forEach((btn, i) => btn.addEventListener("click", () => sendMessage(prompts[i])));
+els.composer.addEventListener("submit", (e) => { e.preventDefault(); sendMessage(els.input.value); });
+refreshTraces();
+</script>
+</body>
+</html>
