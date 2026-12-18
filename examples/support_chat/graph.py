@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any, Literal, TypedDict
+from typing import Literal, TypedDict
 
 from langgraph.graph import END, START
 
 from fast_assistant import (
     TypedGraph,
     ask,
-    bounded_provenance_reducer,
+    assistant_state,
     emit,
     typed_router,
 )
@@ -27,6 +27,7 @@ from .models import (
 from .services import OrderRepository, PolicyBook, ReplyWriter
 
 
+@assistant_state(provenance_limit=40)
 class SupportState(TypedDict, total=False):
     question: Question
     order: Order
@@ -34,9 +35,6 @@ class SupportState(TypedDict, total=False):
     decision: Decision
     approval: ApprovalDecision
     reply: Reply
-    __fast_assistant_provenance__: Annotated[
-        list[dict[str, Any]], bounded_provenance_reducer(40)
-    ]
 
 
 def _stage(stage: str, label: str) -> None:

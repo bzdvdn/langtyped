@@ -28,6 +28,12 @@ First public release.
   scoped factories, `Injected`/`Depends`, `ResourceKey`, `context_schema`,
   per-run `resource_scope`, built-in `Runtime`/`RunnableConfig`/`StreamWriter`/
   `BaseStore`/`Outbox` injection and implicit traced-run scopes.
+- **`assistant_state` decorator:** `@assistant_state(provenance_limit=40,
+  provenance_reducer=..., outbox=True)` decorates a plain `TypedDict` and
+  injects optional provenance/outbox channels with reducers while preserving
+  fields, `total`, `Required`/`NotRequired`, class metadata; custom provenance
+  reducers/bounds supported, outbox reducer stays framework-managed; used by
+  the support/devops examples.
 - **Provenance and audit:** opt-in `__fast_assistant_provenance__` records with
   deterministic content-addressed ids, `state_provenance`,
   `provenance_report` (canonical JSON/Markdown), `verify_provenance`,

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any, get_args, get_type_hints
+from typing import Any, NotRequired, Required, get_args, get_origin, get_type_hints
 
 from ..annotations import Channel
 from ..errors import ContractError
@@ -46,6 +46,11 @@ def schema_fields(state_schema: Any) -> dict[str, StateField]:
     for name, annotation in hints.items():
         if name == "__slots__":
             continue
+        while get_origin(annotation) in (Required, NotRequired):
+            args = get_args(annotation)
+            if not args:
+                break
+            annotation = args[0]
         base, metadata, _optional = parse_annotation(annotation)
         collection = False
         if is_list_annotation(base):

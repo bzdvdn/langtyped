@@ -186,6 +186,36 @@ Built-in reducers live in `fast_assistant.state`:
 The library never changes your existing single/list field semantics; list
 fields keep your reducers unless you opt into provenance/outbox fields.
 
+### Declarative state with `@assistant_state`
+
+Instead of remembering the reserved provenance/outbox fields, decorate a normal
+`TypedDict`:
+
+```python
+from typing import TypedDict
+from fast_assistant import assistant_state
+
+@assistant_state(provenance_limit=40, outbox=True)
+class SupportState(TypedDict, total=False):
+    question: Question
+    order: Order
+    reply: Reply
+```
+
+- Adds optional `__fast_assistant_provenance__` (bounded reducer, default
+  limit 100) and `__fast_assistant_outbox__` (`outbox_reducer`) channels while
+  preserving your fields, `total`, `Required`/`NotRequired` metadata, class name,
+  module and docstring.
+- `provenance_limit=20`/`500` changes the bound; `provenance_limit=None` uses
+  the unbounded deduplicating `provenance_reducer`; pass
+  `provenance_reducer=callable(left, right)` for a custom reducer.
+- `provenance=False` and/or `outbox=False` omit those channels. The outbox
+  reducer itself stays the framework `outbox_reducer` (its dedupe/status rules
+  are part of the outbox contract).
+- The result is a real `TypedDict` understood by LangGraph, mypy, `TypedGraph`,
+  `typed_node`, `state_provenance` and `state_hash`; users never write the
+  reserved field names. `@assistant_state` without parentheses works too.
+
 ## 5. Provenance and audit
 
 Opt in by declaring one hidden state channel:

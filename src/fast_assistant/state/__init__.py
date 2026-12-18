@@ -29,9 +29,11 @@ from .provenance import (
     canonical_hash,
     make_ref,
 )
+from .schema import ProvenanceReducer, assistant_state
 
 __all__ = [
     "ArtifactRef",
+    "ProvenanceReducer",
     "ProvenanceEntry",
     "ProvenanceReport",
     "ReportEdge",
@@ -44,6 +46,7 @@ __all__ = [
     "ProvenanceEdge",
     "ProvenanceGraph",
     "append_reducer",
+    "assistant_state",
     "bounded_provenance_reducer",
     "as_items",
     "build_provenance_graph",

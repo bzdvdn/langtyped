@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import Annotated, Any, Literal, TypedDict
+from typing import Literal, TypedDict
 
 from langgraph.graph import END, START
 
@@ -12,9 +12,8 @@ from fast_assistant import (
     OutboxAction,
     TypedGraph,
     ask,
-    bounded_provenance_reducer,
+    assistant_state,
     emit,
-    outbox_reducer,
     typed_router,
 )
 
@@ -54,6 +53,7 @@ _CHG_REASON = (
 )
 
 
+@assistant_state(provenance_limit=30, outbox=True)
 class OpsState(TypedDict, total=False):
     message: UserMsg
     safety: SafetyVerdict
@@ -63,10 +63,6 @@ class OpsState(TypedDict, total=False):
     play_recap: PlayRecap
     restart_result: RestartResult
     reply: ChatReply
-    __fast_assistant_provenance__: Annotated[
-        list[dict[str, Any]], bounded_provenance_reducer(30)
-    ]
-    __fast_assistant_outbox__: Annotated[list[OutboxAction], outbox_reducer]
 
 
 def _stage(stage: str, label: str) -> None:

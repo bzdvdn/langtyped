@@ -189,6 +189,36 @@ registry.factory(DB, make_db, scope="run")   # "run" или "call"
 Библиотека не меняет семантику существующих single/list полей: списки работают
 с вашими reducer'ами, пока вы явно не подключите provenance/outbox-поля.
 
+### Декларативный state через `@assistant_state`
+
+Чтобы не помнить зарезервированные поля provenance/outbox, декорируйте обычный
+`TypedDict`:
+
+```python
+from typing import TypedDict
+from fast_assistant import assistant_state
+
+@assistant_state(provenance_limit=40, outbox=True)
+class SupportState(TypedDict, total=False):
+    question: Question
+    order: Order
+    reply: Reply
+```
+
+- Добавляет опциональные каналы `__fast_assistant_provenance__` (bounded
+  reducer, лимит по умолчанию 100) и `__fast_assistant_outbox__`
+  (`outbox_reducer`), сохраняя ваши поля, `total`, `Required`/`NotRequired`,
+  имя класса, модуль и docstring.
+- `provenance_limit=20`/`500` меняет лимит; `provenance_limit=None` использует
+  безлимитный `provenance_reducer`; `provenance_reducer=callable(left, right)`
+  задаёт свой reducer.
+- `provenance=False` и/или `outbox=False` убирают канал. Outbox-reducer
+  остаётся фиксированным `outbox_reducer` (дедупликация/статусы — часть
+  контракта outbox).
+- Результат — настоящий `TypedDict`, который понимают LangGraph, mypy,
+  `TypedGraph`, `typed_node`, `state_provenance` и `state_hash`; пользователь не
+  пишет зарезервированные имена. `@assistant_state` без скобок тоже работает.
+
 ## 5. Provenance и аудит
 
 Включение — одно скрытое поле состояния:
