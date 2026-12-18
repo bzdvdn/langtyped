@@ -7,12 +7,13 @@ import html
 import logging
 import re
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, cast
 from urllib.parse import parse_qs, urlparse
 
 from ..errors import SourceError
 from ..models import DocumentMeta, RawDocument
 from ._httpx import load_httpx
+from ._retry import DEFAULT_RETRY, RetryPolicy, request_with_retry
 
 if TYPE_CHECKING:
     import httpx
@@ -69,6 +70,7 @@ class ConfluenceConnector:
         strict: bool = True,
         transport: httpx.AsyncBaseTransport | None = None,
         client: httpx.AsyncClient | None = None,
+        retry: RetryPolicy | None = DEFAULT_RETRY,
     ) -> None:
         if not spaces and not page_ids:
             raise ValueError(
@@ -79,7 +81,16 @@ class ConfluenceConnector:
             raise ValueError("mode must be 'card' or 'full'")
         self.base_url = base_url.rstrip("/")
         self.spaces = tuple(space for space in spaces if space)
-        self.page_ids = tuple(str(page) for page in page_ids if str(page))
+        normalized_ids: list[str] = []
+        for page in page_ids:
+            raw_page = str(page).strip()
+            if not raw_page:
+                continue
+            page_id = _page_id(raw_page)
+            if page_id is None:
+                raise ValueError(f"invalid Confluence page id or URL: {raw_page!r}")
+            normalized_ids.append(page_id)
+        self.page_ids = tuple(dict.fromkeys(normalized_ids))
         self.allowed_spaces = (
             tuple(space for space in allowed_spaces if space)
             if allowed_spaces is not None
@@ -102,6 +113,7 @@ class ConfluenceConnector:
         }
         if token:
             self._headers["Authorization"] = f"Bearer {token}"
+        self.retry = retry
         self._client = client
         self._owns_client = client is None
 
@@ -310,18 +322,18 @@ class ConfluenceConnector:
         *,
         params: dict[str, str | int] | None = None,
     ) -> httpx.Response:
-        try:
-            response = await self._get_client().request(
+        response = await request_with_retry(
+            lambda: self._get_client().request(
                 method, url, params=params, headers=self._headers
-            )
-        except load_httpx("ConfluenceConnector").HTTPError as exc:
-            raise SourceError(f"Confluence {method} {url} failed: {exc}") from exc
-        if response.status_code >= 400:
-            raise SourceError(
-                f"Confluence {method} {url} returned {response.status_code}",
-                status_code=response.status_code,
-            )
-        return response
+            ),
+            policy=self.retry,
+            feature="ConfluenceConnector",
+            label="Confluence",
+            method=method,
+            url=url,
+            http_error=load_httpx("ConfluenceConnector").HTTPError,
+        )
+        return cast("httpx.Response", response)
 
     def _get_client(self) -> httpx.AsyncClient:
         if self._client is None:
@@ -355,14 +367,13 @@ def _page_id(uri: str) -> str | None:
     value = uri.strip()
     if value.startswith("confluence://"):
         value = value[len("confluence://") :].strip("/")
-    elif "pageId=" in value:
-        match = _PAGE_LINK.search(value) or parse_qs(urlparse(value).query).get(
-            "pageId"
-        )
-        if isinstance(match, list):
-            value = match[0] if match else ""
-        elif match is not None:
-            value = match.group(1) if hasattr(match, "group") else str(match)
+    elif "pageId=" in value or "/pages/" in value:
+        match = _PAGE_LINK.search(value)
+        if match is not None:
+            value = match.group(1)
+        else:
+            query = parse_qs(urlparse(value).query).get("pageId")
+            value = query[0] if query else ""
     return value if _PAGE_ID.match(value) else None
 
 

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from collections.abc import Callable, Mapping, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
@@ -110,6 +112,7 @@ class KnowledgeBase:
         source: str = "default",
         batch_size: int = 64,
         trace: bool = True,
+        reset: bool = False,
     ) -> None:
         if not source.strip():
             raise ConfigError("source must not be empty")
@@ -120,6 +123,7 @@ class KnowledgeBase:
         self.chunker: Chunker = chunker or SectionsChunker()
         self.source = source.strip()
         self.batch_size = batch_size
+        self._configure_index(reset=reset)
         self._embedder: Embedder = (
             cast(
                 Embedder,
@@ -129,7 +133,121 @@ class KnowledgeBase:
             else self.embedder
         )
 
+    def _configure_index(self, *, reset: bool) -> None:
+        """Check or persist embedder/chunker signatures on supporting indexes."""
+        get_metadata = getattr(self.index, "metadata", None)
+        set_metadata = getattr(self.index, "set_metadata", None)
+        if not callable(get_metadata) or not callable(set_metadata):
+            return
+        if reset:
+            reset_index = getattr(self.index, "reset", None)
+            if callable(reset_index):
+                reset_index()
+        stored = {str(key): str(value) for key, value in dict(get_metadata()).items()}
+        embedder = _embedder_signature(self.embedder)
+        previous = stored.get("embedder")
+        if previous and previous != embedder:
+            raise ConfigError(
+                f"knowledge index was built with embedder {previous!r}, but this "
+                f"KnowledgeBase uses {embedder!r}; pass reset=True to clear the "
+                "index and reindex, or use a separate index"
+            )
+        if previous != embedder:
+            set_metadata({"embedder": embedder})
+
     # -------------------------------------------------------------- ingestion
+    def _record_source_meta(
+        self,
+        source: str,
+        report: IngestReport,
+        *,
+        connector: str | None = None,
+    ) -> None:
+        get_metadata = getattr(self.index, "metadata", None)
+        set_metadata = getattr(self.index, "set_metadata", None)
+        if not callable(get_metadata) or not callable(set_metadata):
+            return
+        key = f"source_meta:{source}"
+        stored = dict(get_metadata())
+        previous: dict[str, Any] = {}
+        try:
+            parsed = json.loads(str(stored.get(key, "")))
+            if isinstance(parsed, dict):
+                previous = parsed
+        except (TypeError, ValueError):
+            previous = {}
+        previous.update(report.to_dict())
+        previous["last_ingest_at"] = datetime.now(UTC).isoformat()
+        if connector:
+            previous["connector"] = connector
+        set_metadata({key: json.dumps(previous, ensure_ascii=False)})
+
+    def sources(self) -> list[dict[str, Any]]:
+        """Summaries of indexed sources: documents, chunks and last ingest."""
+        get_metadata = getattr(self.index, "metadata", None)
+        metadata: dict[str, str] = (
+            {str(k): str(v) for k, v in dict(get_metadata()).items()}
+            if callable(get_metadata)
+            else {}
+        )
+        get_sources = getattr(self.index, "source_ids", None)
+        source_set: set[str] = (
+            {str(source) for source in get_sources()}
+            if callable(get_sources)
+            else set()
+        )
+        for key in metadata:
+            if key.startswith("source_meta:"):
+                source_set.add(key.removeprefix("source_meta:"))
+        get_counts = getattr(self.index, "source_counts", None)
+        counts: dict[str, int] = (
+            {str(k): int(v) for k, v in dict(get_counts()).items()}
+            if callable(get_counts)
+            else {}
+        )
+        result: list[dict[str, Any]] = []
+        for source in sorted(source_set):
+            hashes = self.index.document_hashes(source)
+            meta: dict[str, Any] = {}
+            try:
+                parsed = json.loads(metadata.get(f"source_meta:{source}", ""))
+                if isinstance(parsed, dict):
+                    meta = parsed
+            except (TypeError, ValueError):
+                meta = {}
+            get_listing = getattr(self.index, "listing_fingerprints", None)
+            listing_count = (
+                len(dict(get_listing(source))) if callable(get_listing) else 0
+            )
+            result.append(
+                {
+                    "source_id": source,
+                    "documents": len(hashes),
+                    "chunks": counts.get(source, 0),
+                    "listing_fingerprints": listing_count,
+                    "last_ingest_at": meta.get("last_ingest_at"),
+                    "last_report": meta,
+                }
+            )
+        return result
+
+    def _ensure_chunker_signature(self) -> None:
+        get_metadata = getattr(self.index, "metadata", None)
+        set_metadata = getattr(self.index, "set_metadata", None)
+        if not callable(get_metadata) or not callable(set_metadata):
+            return
+        stored = {str(key): str(value) for key, value in dict(get_metadata()).items()}
+        current = self.chunker.signature
+        previous = stored.get("chunker")
+        if previous and previous != current:
+            raise ConfigError(
+                f"knowledge index was built with chunker {previous!r}, but this "
+                f"KnowledgeBase uses {current!r}; pass reset=True to clear the "
+                "index and reindex, or use a separate index"
+            )
+        if previous != current:
+            set_metadata({"chunker": current})
+
     def _resolve_source(self, source_id: str | None) -> str:
         source = (source_id or self.source).strip()
         if not source:
@@ -152,6 +270,7 @@ class KnowledgeBase:
         refetching or re-embedding unchanged documents.
         """
         source = self._resolve_source(source_id)
+        self._ensure_chunker_signature()
         docs_by_uri: dict[str, Document] = {}
         for document in documents:
             if not document.uri.strip():
@@ -230,6 +349,7 @@ class KnowledgeBase:
                 deleted = self.index.reconcile(source, current)
                 reconcile_span.set_output({"deleted": deleted})
 
+            deleted_documents = len(set(existing) - set(current))
             report = IngestReport(
                 source_id=source,
                 documents=len(docs) + len(preserved),
@@ -237,8 +357,10 @@ class KnowledgeBase:
                 changed=changed,
                 skipped=skipped,
                 deleted=deleted,
+                deleted_documents=deleted_documents,
                 duration_ms=round((time.perf_counter() - started) * 1000.0, 3),
             )
+            self._record_source_meta(source, report)
             active.set_output(report.to_dict())
             return report
 
@@ -530,6 +652,9 @@ class KnowledgeBase:
                 )
                 if listing_mode:
                     self._set_listing_fingerprints(source, new_fps)
+                self._record_source_meta(
+                    source, report, connector=type(connector).__name__
+                )
                 active.set_output(report.to_dict())
                 return report
         finally:
@@ -728,7 +853,12 @@ class KnowledgeBase:
 
     # ------------------------------------------------------------- integration
     def delete_source(self, source_id: str | None = None) -> int:
-        return self.index.delete_source(self._resolve_source(source_id))
+        source = self._resolve_source(source_id)
+        deleted = self.index.delete_source(source)
+        deleter = getattr(self.index, "delete_metadata", None)
+        if callable(deleter):
+            deleter([f"source_meta:{source}"])
+        return deleted
 
     def count(self) -> int:
         return self.index.count()

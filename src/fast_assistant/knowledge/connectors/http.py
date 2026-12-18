@@ -6,13 +6,14 @@ import asyncio
 import hashlib
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING, TypeVar, cast
 from urllib.parse import urlparse
 from xml.etree import ElementTree
 
 from ..errors import SourceError
 from ..models import DocumentMeta, RawDocument
 from ._httpx import load_httpx
+from ._retry import DEFAULT_RETRY, RetryPolicy, request_with_retry
 
 if TYPE_CHECKING:
     import httpx
@@ -41,6 +42,7 @@ class HttpConnector:
         max_concurrency: int = 8,
         transport: httpx.AsyncBaseTransport | None = None,
         client: httpx.AsyncClient | None = None,
+        retry: RetryPolicy | None = DEFAULT_RETRY,
     ) -> None:
         if not urls and not sitemap:
             raise ValueError("HttpConnector needs urls= or sitemap=")
@@ -55,6 +57,7 @@ class HttpConnector:
         self.verify = verify
         self.max_concurrency = max(1, max_concurrency)
         self.transport = transport
+        self.retry = retry
         self._client = client
         self._owns_client = client is None
         self._resolved: list[str] | None = None
@@ -122,10 +125,17 @@ class HttpConnector:
 
     async def _request(self, method: str, url: str) -> httpx.Response:
         client = self._get_client()
-        try:
-            return await client.request(method, url)
-        except load_httpx("HttpConnector").HTTPError as exc:
-            raise SourceError(f"HTTP {method} {url} failed: {exc}") from exc
+        response = await request_with_retry(
+            lambda: client.request(method, url),
+            policy=self.retry,
+            feature="HttpConnector",
+            label="HTTP",
+            method=method,
+            url=url,
+            http_error=load_httpx("HttpConnector").HTTPError,
+            allow_statuses=(405, 501),
+        )
+        return cast("httpx.Response", response)
 
     async def _resolve_urls(self) -> list[str]:
         if self._resolved is not None:

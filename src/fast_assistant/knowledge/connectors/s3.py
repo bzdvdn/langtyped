@@ -11,6 +11,7 @@ from typing import Any
 from ..._extras import require_extra
 from ..errors import SourceError
 from ..models import DocumentMeta, RawDocument
+from ._retry import DEFAULT_RETRY, RetryPolicy, call_sync_with_retry
 
 _FORMAT_TYPES = {
     ".md": "text/markdown",
@@ -40,6 +41,7 @@ class S3Connector:
         client: Any | None = None,
         region_name: str | None = None,
         endpoint_url: str | None = None,
+        retry: RetryPolicy | None = DEFAULT_RETRY,
     ) -> None:
         self.bucket = bucket
         self.prefix = prefix
@@ -60,6 +62,7 @@ class S3Connector:
         else:
             resolved = client
         self._client: Any = resolved
+        self.retry = retry
 
     async def aclose(self) -> None:
         """Close the S3 client when it exposes a `close` hook."""
@@ -81,29 +84,35 @@ class S3Connector:
 
     def _list(self) -> list[DocumentMeta]:
         try:
-            paginator = self._client.get_paginator("list_objects_v2")
-            pages = paginator.paginate(Bucket=self.bucket, Prefix=self.prefix)
-            documents: list[DocumentMeta] = []
-            for page in pages:
-                for item in page.get("Contents", []):
-                    key = str(item["Key"])
-                    if not self._wanted(key):
-                        continue
-                    documents.append(
-                        DocumentMeta(
-                            uri=key,
-                            step_id=key,
-                            fingerprint=str(item.get("ETag", "")).strip('"'),
-                            content_type=_content_type(key),
-                        )
-                    )
-            return documents
+            return call_sync_with_retry(self._list_once, policy=self.retry)
         except Exception as exc:  # noqa: BLE001 — provider errors are domain errors
             raise SourceError(f"S3 listing failed for {self.bucket!r}: {exc}") from exc
 
+    def _list_once(self) -> list[DocumentMeta]:
+        paginator = self._client.get_paginator("list_objects_v2")
+        pages = paginator.paginate(Bucket=self.bucket, Prefix=self.prefix)
+        documents: list[DocumentMeta] = []
+        for page in pages:
+            for item in page.get("Contents", []):
+                key = str(item["Key"])
+                if not self._wanted(key):
+                    continue
+                documents.append(
+                    DocumentMeta(
+                        uri=key,
+                        step_id=key,
+                        fingerprint=str(item.get("ETag", "")).strip('"'),
+                        content_type=_content_type(key),
+                    )
+                )
+        return documents
+
     def _get(self, key: str) -> RawDocument:
         try:
-            response = self._client.get_object(Bucket=self.bucket, Key=key)
+            response = call_sync_with_retry(
+                lambda: self._client.get_object(Bucket=self.bucket, Key=key),
+                policy=self.retry,
+            )
             body = response["Body"].read()
         except Exception as exc:  # noqa: BLE001 — provider errors are domain errors
             raise SourceError(

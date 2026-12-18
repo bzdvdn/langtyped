@@ -12,6 +12,7 @@ from .._util import content_type_for
 from .._util import matches_extensions as matches
 from ..errors import SourceError
 from ..models import DocumentMeta, RawDocument
+from ._retry import DEFAULT_RETRY, RetryPolicy, call_sync_with_retry
 
 
 class AzureBlobConnector:
@@ -28,6 +29,7 @@ class AzureBlobConnector:
         account_url: str | None = None,
         credential: Any | None = None,
         client: Any | None = None,
+        retry: RetryPolicy | None = DEFAULT_RETRY,
     ) -> None:
         self.container = container
         self.prefix = prefix
@@ -54,6 +56,7 @@ class AzureBlobConnector:
                 )
         self._client: Any = client
         self._container: Any = client.get_container_client(container)
+        self.retry = retry
 
     async def aclose(self) -> None:
         """Close the blob service client when it exposes a `close` hook."""
@@ -75,33 +78,39 @@ class AzureBlobConnector:
 
     def _list(self) -> list[DocumentMeta]:
         try:
-            documents: list[DocumentMeta] = []
-            for blob in self._container.list_blobs(name_starts_with=self.prefix):
-                if not matches(blob.name, self.extensions):
-                    continue
-                documents.append(
-                    DocumentMeta(
-                        uri=blob.name,
-                        step_id=blob.name,
-                        fingerprint=str(blob.etag or "").strip('"'),
-                        content_type=(
-                            blob.content_settings.content_type
-                            if blob.content_settings is not None
-                            else None
-                        )
-                        or content_type_for(blob.name),
-                    )
-                )
-            return documents
+            return call_sync_with_retry(self._list_once, policy=self.retry)
         except Exception as exc:  # noqa: BLE001 — provider errors are domain errors
             raise SourceError(
                 f"Azure listing failed for {self.container!r}: {exc}"
             ) from exc
 
+    def _list_once(self) -> list[DocumentMeta]:
+        documents: list[DocumentMeta] = []
+        for blob in self._container.list_blobs(name_starts_with=self.prefix):
+            if not matches(blob.name, self.extensions):
+                continue
+            documents.append(
+                DocumentMeta(
+                    uri=blob.name,
+                    step_id=blob.name,
+                    fingerprint=str(blob.etag or "").strip('"'),
+                    content_type=(
+                        blob.content_settings.content_type
+                        if blob.content_settings is not None
+                        else None
+                    )
+                    or content_type_for(blob.name),
+                )
+            )
+        return documents
+
     def _get(self, name: str) -> RawDocument:
         try:
-            downloader = self._container.download_blob(name)
-            body = downloader.readall()
+            downloader = call_sync_with_retry(
+                lambda: self._container.download_blob(name),
+                policy=self.retry,
+            )
+            body = call_sync_with_retry(downloader.readall, policy=self.retry)
         except Exception as exc:  # noqa: BLE001 — provider errors are domain errors
             raise SourceError(
                 f"Azure download failed for {self.container!r}/{name!r}: {exc}"

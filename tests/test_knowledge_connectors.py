@@ -18,6 +18,7 @@ from fast_assistant import (
     InMemoryConnector,
     KnowledgeBase,
     MemoryIndex,
+    RetryPolicy,
     S3Connector,
     SourceError,
 )
@@ -807,3 +808,110 @@ def test_gcs_and_azure_connectors_with_injected_clients() -> None:
         assert azure_client.closed
 
     asyncio.run(azure_scenario())
+
+
+def test_http_connector_retry_backoff_and_exhaustion() -> None:
+    calls: list[str] = []
+    failures = {"left": 2}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(f"{request.method} {request.url.path}")
+        if request.url.path == "/retry":
+            if failures["left"] > 0:
+                failures["left"] -= 1
+                return httpx.Response(503, headers={"retry-after": "0"})
+            return httpx.Response(200, content=b"# Retry\n\nRecovered.")
+        if request.url.path == "/always":
+            return httpx.Response(429)
+        return httpx.Response(404)
+
+    async def scenario() -> None:
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(transport=transport) as client:
+            connector = HttpConnector(
+                ["https://retry.example/retry"],
+                client=client,
+                retry=RetryPolicy(attempts=3, base_delay=0.0, max_delay=0.0),
+            )
+            raws = await connector.fetch()
+            assert len(raws) == 1 and "Recovered" in raws[0].text()
+            assert calls == ["GET /retry", "GET /retry", "GET /retry"]
+
+            calls.clear()
+            always = HttpConnector(
+                ["https://retry.example/always"],
+                client=client,
+                retry=RetryPolicy(attempts=2, base_delay=0.0, max_delay=0.0),
+            )
+            with pytest.raises(SourceError) as exc_info:
+                await always.fetch()
+            assert exc_info.value.status_code == 429
+            assert calls == ["GET /always", "GET /always"]
+
+            calls.clear()
+            no_retry = HttpConnector(
+                ["https://retry.example/always"], client=client, retry=None
+            )
+            with pytest.raises(SourceError):
+                await no_retry.fetch()
+            assert calls == ["GET /always"]
+
+    asyncio.run(scenario())
+
+
+def test_retry_policy_validation_and_delay() -> None:
+    policy = RetryPolicy(attempts=4, base_delay=0.5, max_delay=2.0, multiplier=2.0)
+    assert policy.delay(1) == 0.5
+    assert policy.delay(2) == 1.0
+    assert policy.delay(3) == 2.0
+    assert policy.delay(1, retry_after=0.0) == 0.0
+    assert policy.delay(1, retry_after=99.0) == 2.0
+    assert policy.should_retry_status(503)
+    assert not policy.should_retry_status(404)
+    with pytest.raises(ValueError):
+        RetryPolicy(attempts=0)
+    with pytest.raises(ValueError):
+        RetryPolicy(base_delay=-1)
+    with pytest.raises(ValueError):
+        RetryPolicy(multiplier=0.5)
+    with pytest.raises(ValueError):
+        RetryPolicy(jitter=2.0)
+    with pytest.raises(ValueError):
+        RetryPolicy(statuses=(99,))
+
+
+def test_confluence_page_id_normalization_and_s3_retry() -> None:
+    connector = ConfluenceConnector(
+        "https://wiki.example",
+        page_ids=[
+            "101",
+            "https://wiki.example/pages/viewpage.action?pageId=101",
+            "https://wiki.example/wiki/spaces/ENG/pages/202/Runbook",
+        ],
+    )
+    assert connector.page_ids == ("101", "202")
+    with pytest.raises(ValueError, match="invalid Confluence page id"):
+        ConfluenceConnector("https://wiki.example", page_ids=["not-a-page"])
+
+    class FlakyS3(_FakeS3Client):
+        def __init__(self) -> None:
+            super().__init__()
+            self.failed = False
+
+        def get_object(self, *, Bucket: str, Key: str) -> dict[str, Any]:
+            if not self.failed:
+                self.failed = True
+                raise RuntimeError("temporary outage")
+            return super().get_object(Bucket=Bucket, Key=Key)
+
+    client = FlakyS3()
+    s3 = S3Connector(
+        "docs-bucket",
+        prefix="docs/",
+        extensions=[".md"],
+        client=client,
+        retry=RetryPolicy(attempts=2, base_delay=0.0, max_delay=0.0),
+    )
+    raw = asyncio.run(s3.fetch(uris={"docs/refund.md"}))
+    assert raw[0].data.startswith(b"# Refund")
+    assert client.failed

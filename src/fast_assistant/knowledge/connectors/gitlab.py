@@ -8,12 +8,13 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 from urllib.parse import quote, urlparse
 
 from ..errors import SourceError
 from ..models import DocumentMeta, RawDocument
 from ._httpx import load_httpx
+from ._retry import DEFAULT_RETRY, RetryPolicy, request_with_retry
 
 if TYPE_CHECKING:
     import httpx
@@ -73,6 +74,7 @@ class GitLabConnector:
         max_concurrency: int = 8,
         transport: httpx.AsyncBaseTransport | None = None,
         client: httpx.AsyncClient | None = None,
+        retry: RetryPolicy | None = DEFAULT_RETRY,
         web_url: str | None = None,
     ) -> None:
         if not project and not group:
@@ -105,6 +107,7 @@ class GitLabConnector:
         }
         if token:
             self._headers["PRIVATE-TOKEN"] = token
+        self.retry = retry
         self._client = client
         self._owns_client = client is None
         self._listed: list[DocumentMeta] | None = None
@@ -394,18 +397,18 @@ class GitLabConnector:
         *,
         params: dict[str, str | int] | None = None,
     ) -> httpx.Response:
-        try:
-            response = await self._get_client().request(
+        response = await request_with_retry(
+            lambda: self._get_client().request(
                 method, url, params=params, headers=self._headers
-            )
-        except load_httpx("GitLabConnector").HTTPError as exc:
-            raise SourceError(f"GitLab {method} {url} failed: {exc}") from exc
-        if response.status_code >= 400:
-            raise SourceError(
-                f"GitLab {method} {url} returned {response.status_code}",
-                status_code=response.status_code,
-            )
-        return response
+            ),
+            policy=self.retry,
+            feature="GitLabConnector",
+            label="GitLab",
+            method=method,
+            url=url,
+            http_error=load_httpx("GitLabConnector").HTTPError,
+        )
+        return cast("httpx.Response", response)
 
     def _get_client(self) -> httpx.AsyncClient:
         if self._client is None:

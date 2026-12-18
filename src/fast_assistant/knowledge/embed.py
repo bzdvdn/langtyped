@@ -11,15 +11,18 @@ packages come from LangChain.
 from __future__ import annotations
 
 import hashlib
+import json
 import math
+import sqlite3
 import threading
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any, Protocol, cast
 
 from langchain_core.embeddings import Embeddings
 
 from ._util import sha256_text, tokenize
-from .errors import ConfigError
+from .errors import ConfigError, KnowledgeIndexError
 
 
 class Embedder(Protocol):
@@ -178,6 +181,110 @@ class InMemoryEmbeddingCache:
             self._data[key] = list(vector)
 
 
+_EMBEDDING_SCHEMA = """
+CREATE TABLE IF NOT EXISTS embeddings (
+    key TEXT PRIMARY KEY,
+    dimensions INTEGER NOT NULL,
+    vector_json TEXT NOT NULL
+);
+"""
+
+
+class SqliteEmbeddingCache:
+    """Persistent SQLite embedding cache keyed by ``(signature, text)``."""
+
+    def __init__(self, path: str | Path = "embeddings.db") -> None:
+        self.path = str(path)
+        if self.path != ":memory:" and not self.path.startswith("file:"):
+            Path(self.path).expanduser().parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+        self._connection: sqlite3.Connection | None = None
+        self._closed = False
+
+    def _conn(self) -> sqlite3.Connection:
+        if self._closed:
+            raise KnowledgeIndexError("embedding cache is closed")
+        if self._connection is None:
+            connection = sqlite3.connect(
+                self.path, check_same_thread=False, timeout=30.0
+            )
+            connection.row_factory = sqlite3.Row
+            connection.executescript(_EMBEDDING_SCHEMA)
+            if self.path != ":memory:":
+                try:
+                    connection.execute("PRAGMA journal_mode=WAL")
+                    connection.execute("PRAGMA busy_timeout=30000")
+                except sqlite3.Error:
+                    pass
+            connection.commit()
+            self._connection = connection
+        return self._connection
+
+    def get(self, key: str) -> list[float] | None:
+        with self._lock:
+            row = (
+                self._conn()
+                .execute("SELECT vector_json FROM embeddings WHERE key = ?", (key,))
+                .fetchone()
+            )
+        if row is None:
+            return None
+        try:
+            values = json.loads(str(row["vector_json"]))
+            return [float(value) for value in values]
+        except (TypeError, ValueError):
+            return None
+
+    def set(self, key: str, vector: list[float]) -> None:
+        values = [float(value) for value in vector]
+        with self._lock:
+            conn = self._conn()
+            try:
+                conn.execute(
+                    "INSERT INTO embeddings (key, dimensions, vector_json) "
+                    "VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET "
+                    "dimensions = excluded.dimensions, vector_json = excluded.vector_json",
+                    (key, len(values), json.dumps(values)),
+                )
+                conn.commit()
+            except sqlite3.Error:
+                conn.rollback()
+                raise
+
+    def delete(self, key: str) -> bool:
+        with self._lock:
+            conn = self._conn()
+            cursor = conn.execute("DELETE FROM embeddings WHERE key = ?", (key,))
+            conn.commit()
+            return bool(cursor.rowcount)
+
+    def clear(self) -> None:
+        with self._lock:
+            conn = self._conn()
+            conn.execute("DELETE FROM embeddings")
+            conn.commit()
+
+    def count(self) -> int:
+        with self._lock:
+            row = self._conn().execute("SELECT COUNT(*) FROM embeddings").fetchone()
+        return int(row[0]) if row is not None else 0
+
+    def close(self) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            if self._connection is not None:
+                self._connection.close()
+                self._connection = None
+
+    def __enter__(self) -> SqliteEmbeddingCache:
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.close()
+
+
 def cache_key(signature: str, text: str) -> str:
     """Deterministic cache key scoped by embedder signature."""
     return sha256_text(f"{signature}\0{text}")
@@ -240,6 +347,7 @@ __all__ = [
     "HashEmbedder",
     "InMemoryEmbeddingCache",
     "LangChainEmbedder",
+    "SqliteEmbeddingCache",
     "cache_key",
     "embedder_signature",
     "ensure_embedder",

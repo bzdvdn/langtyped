@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import inspect
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
+
+from langchain_core.documents import Document as LangChainDocument
 
 from .errors import ConfigError
 from .models import SearchHit
@@ -155,7 +159,117 @@ def max_per_document(
     return kept
 
 
+class LangChainReranker:
+    """Adapt a LangChain document compressor/reranker to ``rerank=``.
+
+    Accepts any object implementing ``compress_documents(documents, query)``
+    (for example a provider-backed reranker or ``CrossEncoderReranker``), or a
+    plain ``callable(query, hits) -> hits``. Documents are converted to
+    LangChain ``Document`` objects with stable ids and converted back to the
+    original :class:`SearchHit` objects, preserving any ``relevance_score``
+    metadata as the updated score.
+    """
+
+    def __init__(self, reranker: Any, *, top_k: int | None = None) -> None:
+        if top_k is not None and top_k < 1:
+            raise ConfigError("top_k must be >= 1")
+        if not callable(reranker) and not callable(
+            getattr(reranker, "compress_documents", None)
+        ):
+            raise ConfigError(
+                "reranker must be callable or implement compress_documents()"
+            )
+        self.reranker = reranker
+        self.top_k = top_k
+
+    def _to_langchain(self, hit: SearchHit) -> LangChainDocument:
+        metadata = {
+            **hit.metadata,
+            "source_uri": hit.source_uri,
+            "chunk_id": hit.chunk_id,
+        }
+        return LangChainDocument(
+            id=hit.chunk_id, page_content=hit.text, metadata=metadata
+        )
+
+    def _from_result(
+        self,
+        result: Any,
+        *,
+        by_id: dict[str, SearchHit],
+        original: list[SearchHit],
+    ) -> SearchHit:
+        score: float | None = None
+        document = result
+        if isinstance(result, tuple):
+            document = result[0]
+            if len(result) > 1:
+                try:
+                    score = float(result[1])
+                except (TypeError, ValueError):
+                    score = None
+        if isinstance(document, SearchHit):
+            return document
+        metadata = dict(getattr(document, "metadata", {}) or {})
+        if score is None:
+            raw_score = metadata.get("relevance_score", metadata.get("score"))
+            if raw_score is not None:
+                try:
+                    score = float(raw_score)
+                except (TypeError, ValueError):
+                    score = None
+        key = str(getattr(document, "id", "") or metadata.get("chunk_id") or "")
+        hit = by_id.get(key)
+        if hit is None:
+            text = str(getattr(document, "page_content", ""))
+            hit = next((item for item in original if item.text == text), None)
+        if hit is None:
+            return SearchHit(
+                text=str(getattr(document, "page_content", "")),
+                source_uri=str(metadata.get("source_uri") or ""),
+                metadata={
+                    key_name: value
+                    for key_name, value in metadata.items()
+                    if key_name not in {"source_uri", "chunk_id"}
+                },
+                score=score if score is not None else 0.0,
+                score_kind="rerank",
+            )
+        return hit.model_copy(update={"score": score}) if score is not None else hit
+
+    def __call__(self, query: str, hits: Sequence[SearchHit]) -> list[SearchHit]:
+        items = list(hits)
+        if not items:
+            return []
+        compress = getattr(self.reranker, "compress_documents", None)
+        if callable(compress):
+            documents = [self._to_langchain(hit) for hit in items]
+            compressed = compress(documents, query)
+            if inspect.isawaitable(compressed):
+                raise ConfigError(
+                    "async rerankers are not supported by sync search(); "
+                    "pass a sync callable or wrap it"
+                )
+            by_id = {hit.chunk_id: hit for hit in items}
+            results = [
+                self._from_result(item, by_id=by_id, original=items)
+                for item in list(compressed)
+            ]
+        else:
+            reranked = self.reranker(query, items)
+            if inspect.isawaitable(reranked):
+                raise ConfigError(
+                    "async rerankers are not supported by sync search(); "
+                    "pass a sync callable or wrap it"
+                )
+            results = list(reranked)
+        if self.top_k is not None:
+            results = results[: self.top_k]
+        return results
+
+
 __all__ = [
+    "LangChainReranker",
     "MMR",
     "cosine_similarity",
     "document_key",

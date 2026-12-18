@@ -205,6 +205,7 @@ class IngestReport:
     changed: int = 0
     skipped: int = 0
     deleted: int = 0
+    deleted_documents: int = 0
     duration_ms: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
@@ -215,6 +216,7 @@ class IngestReport:
             "changed": self.changed,
             "skipped": self.skipped,
             "deleted": self.deleted,
+            "deleted_documents": self.deleted_documents,
             "duration_ms": self.duration_ms,
         }
 

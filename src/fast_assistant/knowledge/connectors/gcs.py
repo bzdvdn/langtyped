@@ -12,6 +12,7 @@ from .._util import content_type_for
 from .._util import matches_extensions as matches
 from ..errors import SourceError
 from ..models import DocumentMeta, RawDocument
+from ._retry import DEFAULT_RETRY, RetryPolicy, call_sync_with_retry
 
 
 class GcsConnector:
@@ -26,6 +27,7 @@ class GcsConnector:
         extensions: Sequence[str] | None = None,
         client: Any | None = None,
         project: str | None = None,
+        retry: RetryPolicy | None = DEFAULT_RETRY,
     ) -> None:
         self.bucket = bucket
         self.prefix = prefix
@@ -41,6 +43,7 @@ class GcsConnector:
             )
             client = storage.Client(project=project)
         self._client: Any = client
+        self.retry = retry
 
     async def aclose(self) -> None:
         """Close the storage client when it exposes a `close` hook."""
@@ -62,30 +65,36 @@ class GcsConnector:
 
     def _list(self) -> list[DocumentMeta]:
         try:
-            blobs = self._client.list_blobs(self.bucket, prefix=self.prefix)
-            documents: list[DocumentMeta] = []
-            for blob in blobs:
-                if not matches(blob.name, self.extensions):
-                    continue
-                fingerprint = str(
-                    getattr(blob, "generation", None) or getattr(blob, "etag", "") or ""
-                )
-                documents.append(
-                    DocumentMeta(
-                        uri=blob.name,
-                        step_id=blob.name,
-                        fingerprint=fingerprint,
-                        content_type=blob.content_type or content_type_for(blob.name),
-                    )
-                )
-            return documents
+            return call_sync_with_retry(self._list_once, policy=self.retry)
         except Exception as exc:  # noqa: BLE001 — provider errors are domain errors
             raise SourceError(f"GCS listing failed for {self.bucket!r}: {exc}") from exc
 
+    def _list_once(self) -> list[DocumentMeta]:
+        blobs = self._client.list_blobs(self.bucket, prefix=self.prefix)
+        documents: list[DocumentMeta] = []
+        for blob in blobs:
+            if not matches(blob.name, self.extensions):
+                continue
+            fingerprint = str(
+                getattr(blob, "generation", None) or getattr(blob, "etag", "") or ""
+            )
+            documents.append(
+                DocumentMeta(
+                    uri=blob.name,
+                    step_id=blob.name,
+                    fingerprint=fingerprint,
+                    content_type=blob.content_type or content_type_for(blob.name),
+                )
+            )
+        return documents
+
     def _get(self, key: str) -> RawDocument:
         try:
-            blob = self._client.bucket(self.bucket).blob(key)
-            body = blob.download_as_bytes()
+            blob = call_sync_with_retry(
+                lambda: self._client.bucket(self.bucket).blob(key),
+                policy=self.retry,
+            )
+            body = call_sync_with_retry(blob.download_as_bytes, policy=self.retry)
         except Exception as exc:  # noqa: BLE001 — provider errors are domain errors
             raise SourceError(
                 f"GCS download failed for {self.bucket!r}/{key!r}: {exc}"

@@ -151,9 +151,11 @@ class MemoryIndex:
     def __init__(self, *, dimensions: int | None = None) -> None:
         if dimensions is not None and dimensions < 1:
             raise ConfigError("dimensions must be >= 1")
+        self._configured_dimensions = dimensions
         self.dimensions = dimensions
         self._points: dict[str, _MemoryPoint] = {}
         self._listing_fingerprints: dict[str, dict[str, str]] = {}
+        self._metadata: dict[str, str] = {}
         self._lock = threading.RLock()
 
     def _dimension_for(self, values: tuple[float, ...]) -> int:
@@ -245,6 +247,58 @@ class MemoryIndex:
                 if point.source_id == source_id:
                     result[point.chunk.source_uri] = point.document_hash
         return result
+
+    def source_ids(self) -> list[str]:
+        with self._lock:
+            sources = {point.source_id for point in self._points.values()}
+            sources.update(self._listing_fingerprints)
+            return sorted(sources)
+
+    def source_counts(self) -> dict[str, int]:
+        with self._lock:
+            counts: dict[str, int] = {}
+            for point in self._points.values():
+                counts[point.source_id] = counts.get(point.source_id, 0) + 1
+            return counts
+
+    def point_ids(self, source_id: str | None = None) -> list[str]:
+        with self._lock:
+            return [
+                point_id
+                for point_id, point in self._points.items()
+                if source_id is None or point.source_id == source_id
+            ]
+
+    def point_records(self, source_id: str) -> list[tuple[str, str, str]]:
+        with self._lock:
+            return [
+                (point_id, point.chunk.source_uri, point.document_hash)
+                for point_id, point in self._points.items()
+                if point.source_id == source_id
+            ]
+
+    def metadata(self) -> dict[str, str]:
+        with self._lock:
+            return dict(self._metadata)
+
+    def set_metadata(self, values: Mapping[str, str]) -> None:
+        with self._lock:
+            self._metadata.update(
+                {str(key): str(value) for key, value in values.items()}
+            )
+
+    def delete_metadata(self, keys: Sequence[str]) -> None:
+        with self._lock:
+            for key in keys:
+                self._metadata.pop(str(key), None)
+
+    def reset(self) -> None:
+        """Clear all points, listing fingerprints and metadata."""
+        with self._lock:
+            self._points.clear()
+            self._listing_fingerprints.clear()
+            self._metadata.clear()
+            self.dimensions = self._configured_dimensions
 
     def search(
         self,
@@ -349,6 +403,10 @@ CREATE TABLE IF NOT EXISTS listing_fingerprints (
     fingerprint TEXT NOT NULL,
     PRIMARY KEY (source_id, uri)
 );
+CREATE TABLE IF NOT EXISTS metadata (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 """
 
 
@@ -368,6 +426,7 @@ class SqliteIndex:
         self.path = str(path)
         if self.path != ":memory:" and not self.path.startswith("file:"):
             Path(self.path).expanduser().parent.mkdir(parents=True, exist_ok=True)
+        self._configured_dimensions = dimensions
         self.dimensions = dimensions
         self._lock = threading.RLock()
         self._connection: sqlite3.Connection | None = None
@@ -549,6 +608,105 @@ class SqliteIndex:
         for row in rows:
             result[str(row["uri"])] = str(row["document_hash"])
         return result
+
+    def source_ids(self) -> list[str]:
+        with self._lock:
+            conn = self._conn()
+            rows = conn.execute(
+                "SELECT source_id FROM points UNION "
+                "SELECT source_id FROM listing_fingerprints ORDER BY source_id"
+            ).fetchall()
+        return [str(row["source_id"]) for row in rows]
+
+    def source_counts(self) -> dict[str, int]:
+        with self._lock:
+            rows = (
+                self._conn()
+                .execute(
+                    "SELECT source_id, COUNT(*) AS n FROM points GROUP BY source_id"
+                )
+                .fetchall()
+            )
+        return {str(row["source_id"]): int(row["n"]) for row in rows}
+
+    def point_ids(self, source_id: str | None = None) -> list[str]:
+        with self._lock:
+            if source_id is None:
+                rows = self._conn().execute("SELECT id FROM points").fetchall()
+            else:
+                rows = (
+                    self._conn()
+                    .execute("SELECT id FROM points WHERE source_id = ?", (source_id,))
+                    .fetchall()
+                )
+        return [str(row["id"]) for row in rows]
+
+    def point_records(self, source_id: str) -> list[tuple[str, str, str]]:
+        with self._lock:
+            rows = (
+                self._conn()
+                .execute(
+                    "SELECT id, uri, document_hash FROM points WHERE source_id = ?",
+                    (source_id,),
+                )
+                .fetchall()
+            )
+        return [
+            (str(row["id"]), str(row["uri"]), str(row["document_hash"])) for row in rows
+        ]
+
+    def metadata(self) -> dict[str, str]:
+        with self._lock:
+            rows = (
+                self._conn()
+                .execute("SELECT key, value FROM metadata ORDER BY key ASC")
+                .fetchall()
+            )
+        return {str(row["key"]): str(row["value"]) for row in rows}
+
+    def set_metadata(self, values: Mapping[str, str]) -> None:
+        items = [(str(key), str(value)) for key, value in values.items()]
+        if not items:
+            return
+        with self._lock:
+            conn = self._conn()
+            try:
+                conn.executemany(
+                    "INSERT INTO metadata (key, value) VALUES (?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    items,
+                )
+                conn.commit()
+            except sqlite3.Error:
+                conn.rollback()
+                raise
+
+    def delete_metadata(self, keys: Sequence[str]) -> None:
+        items = [(str(key),) for key in keys]
+        if not items:
+            return
+        with self._lock:
+            conn = self._conn()
+            try:
+                conn.executemany("DELETE FROM metadata WHERE key = ?", items)
+                conn.commit()
+            except sqlite3.Error:
+                conn.rollback()
+                raise
+
+    def reset(self) -> None:
+        """Clear all points, listing fingerprints and metadata."""
+        with self._lock:
+            conn = self._conn()
+            try:
+                conn.execute("DELETE FROM points")
+                conn.execute("DELETE FROM listing_fingerprints")
+                conn.execute("DELETE FROM metadata")
+                conn.commit()
+            except sqlite3.Error:
+                conn.rollback()
+                raise
+            self.dimensions = self._configured_dimensions
 
     def search(
         self,
