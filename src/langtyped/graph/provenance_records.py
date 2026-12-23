@@ -2,19 +2,23 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from langgraph.types import Command
 
-from ..hashing import PROVENANCE_RECORD_DOMAIN, canonical_json, content_hash
+from ..hashing import canonical_json
 from ..outbox import OUTBOX_CHANNEL
 from ..state.channels import (
     PROVENANCE_CHANNEL,
     as_items,
     type_label,
 )
-from ..state.provenance import ArtifactRef, make_ref
+from ..state.provenance import (
+    ArtifactRef,
+    make_ref,
+    provenance_record_id,
+)
 from .signature import NodeSpec
 
 
@@ -23,13 +27,16 @@ def build_provenance_record(
     consumed: list[tuple[ArtifactRef, str]],
     output_refs: list[ArtifactRef],
     runtime: Any = None,
+    *,
+    parents: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Build one deterministic, content-addressed provenance record.
 
     ``runtime`` is accepted for call-site compatibility but its volatile task
     ids are deliberately not part of the state record: identical derivations
     produce identical records and state hashes across runs. Execution ids stay
-    in tracing spans.
+    in tracing spans. Passing ``parents`` builds a sidecar record chained to
+    committed parent head ids; inline records omit it.
     """
     input_entries: list[dict[str, str]] = []
     seen_inputs: set[tuple[str, str, str]] = set()
@@ -57,20 +64,21 @@ def build_provenance_record(
         )
     ]
     output_entries.sort(key=canonical_json)
-    payload = {
-        "node": spec.name,
-        "inputs": input_entries,
-        "outputs": output_entries,
-    }
-    record_id = (
-        f"{spec.name}:{content_hash(payload, domain=PROVENANCE_RECORD_DOMAIN)[:24]}"
+    record_id = provenance_record_id(
+        spec.name,
+        input_entries,
+        output_entries,
+        parents=parents,
     )
-    return {
+    record: dict[str, Any] = {
         "id": record_id,
         "node": spec.name,
         "inputs": input_entries,
         "outputs": output_entries,
     }
+    if parents is not None:
+        record["parents"] = sorted(dict.fromkeys(str(parent) for parent in parents))
+    return record
 
 
 def infer_output_refs(

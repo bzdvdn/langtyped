@@ -16,6 +16,7 @@ from ..state.channels import (
     ChannelRegistry,
     make_coercer,
 )
+from ..state.provenance_store import ProvenanceSidecar
 from .schema import (
     OutputBinding,
     StateField,
@@ -45,6 +46,7 @@ class NodePlan:
     uses_outbox: bool
     channel_types: Mapping[str, Any]
     channel_param_names: tuple[str, ...]
+    provenance_sidecar: ProvenanceSidecar | None = None
     router: bool = False
 
 
@@ -131,12 +133,22 @@ def compile_node_plan(
             )
 
     prov_field = fields.get(PROVENANCE_CHANNEL)
-    if not router and prov_field is not None and not prov_field.collection:
-        raise ContractError(
-            f"typed_node {target_name!r}: state field {PROVENANCE_CHANNEL!r} "
-            "must be a list (use Annotated[list[dict[str, Any]], "
-            "provenance_reducer])"
+    provenance_sidecar: ProvenanceSidecar | None = None
+    if not router and prov_field is not None:
+        provenance_sidecar = next(
+            (
+                item
+                for item in prov_field.metadata
+                if isinstance(item, ProvenanceSidecar)
+            ),
+            None,
         )
+        if provenance_sidecar is None and not prov_field.collection:
+            raise ContractError(
+                f"typed_node {target_name!r}: state field {PROVENANCE_CHANNEL!r} "
+                "must be a list (use Annotated[list[dict[str, Any]], "
+                "provenance_reducer]) or sidecar ledger"
+            )
     write_provenance = False if router else prov_field is not None
     outbox_field = fields.get(OUTBOX_CHANNEL)
     if not router and outbox_field is not None and not outbox_field.collection:
@@ -184,6 +196,7 @@ def compile_node_plan(
         uses_outbox=uses_outbox,
         channel_types={field.name: field.element_type for field in fields.values()},
         channel_param_names=tuple(param_fields),
+        provenance_sidecar=provenance_sidecar,
         router=router,
     )
 

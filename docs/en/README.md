@@ -78,7 +78,8 @@ connectors, `knowledge-pdf` adds `pypdf`, `knowledge-office` adds
 python-docx/openpyxl/python-pptx, and `knowledge-s3`/`knowledge-gcs`/
 `knowledge-azure` add their cloud SDKs; `postgres` adds `psycopg` +
 `langgraph-checkpoint-postgres` for `PostgresTraceStore`,
-`PostgresSessionStore` and PostgreSQL LangGraph checkpointers. LangChain vector-store providers
+`PostgresSessionStore`, `PostgresProvenanceStore` and PostgreSQL LangGraph
+checkpointers. LangChain vector-store providers
 (e.g. `langchain-qdrant`, `langchain-chroma`, `langchain-postgres`) are
 installed separately and plug into `LangChainVectorStoreIndex`.
 

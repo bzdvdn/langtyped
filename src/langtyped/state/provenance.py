@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
 from pydantic import BaseModel
 
-from ..hashing import canonical_json, content_hash
+from ..hashing import PROVENANCE_RECORD_DOMAIN, canonical_json, content_hash
 
 
 @dataclass(frozen=True)
@@ -184,6 +184,29 @@ def make_ref(channel: str, element_type: str, value: Any) -> ArtifactRef:
     return ArtifactRef(channel=channel, type=element_type, hash=canonical_hash(value))
 
 
+def provenance_record_id(
+    node: str,
+    inputs: Sequence[Mapping[str, Any]],
+    outputs: Sequence[Mapping[str, Any]],
+    *,
+    parents: Sequence[str] | None = None,
+) -> str:
+    """Deterministic id of a provenance record.
+
+    Inline records omit ``parents`` to keep the original content-addressed id;
+    sidecar records include their parent head ids so each committed chain node
+    has a unique, reproducible identity.
+    """
+    payload: dict[str, Any] = {
+        "node": node,
+        "inputs": list(inputs),
+        "outputs": list(outputs),
+    }
+    if parents is not None:
+        payload["parents"] = sorted(dict.fromkeys(str(parent) for parent in parents))
+    return f"{node}:{content_hash(payload, domain=PROVENANCE_RECORD_DOMAIN)[:24]}"
+
+
 class ProvenanceGraph:
     """Traversable "why / from what" graph for one artifact in a finished run."""
 
@@ -319,4 +342,5 @@ __all__ = [
     "build_provenance_graph",
     "canonical_hash",
     "make_ref",
+    "provenance_record_id",
 ]

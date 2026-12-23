@@ -401,3 +401,30 @@ def test_typed_node_validation_and_missing_input_errors() -> None:
     graph = builder.compile()
     with pytest.raises(MissingInputError, match="state field 'question'"):
         graph.invoke({})
+
+
+def test_typed_node_without_provenance_skips_ref_hashing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import langtyped.graph.wrapper as wrapper
+
+    def boom(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("ref hashing should be skipped without provenance")
+
+    monkeypatch.setattr(wrapper, "make_ref", boom)
+    monkeypatch.setattr(wrapper, "build_provenance_record", boom)
+
+    class PlainState(TypedDict, total=False):
+        question: Question
+        answer: Answer
+
+    def answer(question: Question) -> Answer:
+        return Answer(text=question.text)
+
+    builder = StateGraph(PlainState)
+    builder.add_node("answer", typed_node(answer, state_schema=PlainState))
+    builder.add_edge(START, "answer")
+    builder.add_edge("answer", END)
+    state = builder.compile().invoke({"question": {"text": "no provenance"}})
+    assert state["question"] == {"text": "no provenance"}
+    assert state["answer"] == Answer(text="no provenance")

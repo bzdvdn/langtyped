@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, TypeVar, get_origin
 
@@ -17,6 +17,8 @@ T = TypeVar("T")
 #: Hidden state channel holding the provenance log.
 PROVENANCE_CHANNEL = "__langtyped_provenance__"
 DEFAULT_RELATION = "derived_from"
+SIDECAR_PROVENANCE_SCHEMA = 1
+SIDECAR_PROVENANCE_MODE = "sidecar"
 
 _LIST_ORIGINS = {list, Sequence}
 
@@ -69,6 +71,68 @@ def bounded_provenance_reducer(
 
     provenance_bounded.__name__ = "provenance_reducer"
     return provenance_bounded
+
+
+def sidecar_ledger(record_id: str, parents: Sequence[str]) -> dict[str, Any]:
+    """Compact sidecar channel update referencing one committed record."""
+    return {
+        "schema": SIDECAR_PROVENANCE_SCHEMA,
+        "mode": SIDECAR_PROVENANCE_MODE,
+        "record_id": str(record_id),
+        "parents": [str(parent) for parent in parents],
+    }
+
+
+def sidecar_heads(value: Any) -> list[str]:
+    """Committed record heads from a sidecar ledger channel value."""
+    if not isinstance(value, Mapping) or value.get("mode") != SIDECAR_PROVENANCE_MODE:
+        return []
+    raw = value.get("heads")
+    if isinstance(raw, str):
+        raw = [raw]
+    if not isinstance(raw, (list, tuple, set, frozenset)):
+        return []
+    return [str(item) for item in raw if str(item)]
+
+
+def sidecar_provenance_reducer(left: Any, right: Any) -> dict[str, Any]:
+    """Merge sidecar updates into a frontier of committed record heads.
+
+    Each node update names the head(s) it consumed as ``parents`` and its new
+    ``record_id``. Applying an update replaces its parents in the frontier, so
+    sequential updates leave one head, parallel siblings keep both heads, and a
+    join node collapses them. Re-applying the same update is idempotent.
+    """
+    heads = sidecar_heads(left)
+
+    def apply(update: Any) -> None:
+        nonlocal heads
+        if not isinstance(update, Mapping):
+            return
+        if update.get("mode") == SIDECAR_PROVENANCE_MODE and "heads" in update:
+            for raw in update.get("heads") or ():
+                head = str(raw)
+                if head and head not in heads:
+                    heads.append(head)
+            return
+        record_id = update.get("record_id")
+        if not isinstance(record_id, str) or not record_id:
+            return
+        parents = [str(parent) for parent in (update.get("parents") or ())]
+        updated = [head for head in heads if head not in parents and head != record_id]
+        updated.append(record_id)
+        heads = sorted(set(updated))
+
+    if isinstance(right, (list, tuple)):
+        for item in right:
+            apply(item)
+    else:
+        apply(right)
+    return {
+        "schema": SIDECAR_PROVENANCE_SCHEMA,
+        "mode": SIDECAR_PROVENANCE_MODE,
+        "heads": sorted(set(heads)),
+    }
 
 
 def is_list_annotation(annotation: Any) -> bool:
@@ -181,12 +245,17 @@ __all__ = [
     "ChannelSpec",
     "DEFAULT_RELATION",
     "PROVENANCE_CHANNEL",
+    "SIDECAR_PROVENANCE_MODE",
+    "SIDECAR_PROVENANCE_SCHEMA",
     "append_reducer",
     "bounded_provenance_reducer",
     "as_items",
     "is_list_annotation",
     "make_coercer",
     "provenance_reducer",
+    "sidecar_heads",
+    "sidecar_ledger",
+    "sidecar_provenance_reducer",
     "snake_case",
     "type_label",
 ]

@@ -14,6 +14,9 @@ from .channels import (
     is_list_annotation,
     make_coercer,
     provenance_reducer,
+    sidecar_heads,
+    sidecar_ledger,
+    sidecar_provenance_reducer,
     snake_case,
     type_label,
 )
@@ -28,6 +31,14 @@ from .provenance import (
     build_provenance_graph,
     canonical_hash,
     make_ref,
+)
+from .provenance_postgres import PostgresProvenanceStore
+from .provenance_store import (
+    ProvenanceSidecar,
+    ProvenanceStore,
+    SqliteProvenanceStore,
+    load_sidecar_records,
+    open_provenance_store,
 )
 from .schema import ProvenanceReducer, assistant_state
 
@@ -45,6 +56,10 @@ __all__ = [
     "PROVENANCE_CHANNEL",
     "ProvenanceEdge",
     "ProvenanceGraph",
+    "PostgresProvenanceStore",
+    "ProvenanceSidecar",
+    "ProvenanceStore",
+    "SqliteProvenanceStore",
     "append_reducer",
     "assistant_state",
     "bounded_provenance_reducer",
@@ -53,8 +68,13 @@ __all__ = [
     "canonical_hash",
     "is_list_annotation",
     "make_coercer",
+    "load_sidecar_records",
     "make_ref",
+    "open_provenance_store",
     "provenance_reducer",
+    "sidecar_heads",
+    "sidecar_ledger",
+    "sidecar_provenance_reducer",
     "snake_case",
     "type_label",
 ]

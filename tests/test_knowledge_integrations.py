@@ -165,14 +165,15 @@ def test_langchain_vector_store_index_dense_hybrid_sync_and_reset(
     removed = fresh.ingest_connector(connector)
     assert removed.deleted_documents == 1
     assert all(
-        doc.metadata.get("_fa_uri") != "a.md" for doc in store.documents.values()
+        doc.metadata.get("_langtyped_uri") != "a.md" for doc in store.documents.values()
     )
 
     # delete_source removes vector ids and state points.
     assert fresh.delete_source("mem") >= 1
     assert fresh.count() == 2  # refund.md + runbook.md from source "docs"
     assert all(
-        doc.metadata.get("_fa_source_id") != "mem" for doc in store.documents.values()
+        doc.metadata.get("_langtyped_source_id") != "mem"
+        for doc in store.documents.values()
     )
 
     # reset clears vector ids and allows a different embedder signature.

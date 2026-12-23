@@ -77,8 +77,8 @@ def test_typed_graph_router_auto_path_map_and_wrapper_metadata() -> None:
     # The original typed function stays directly callable/testable via .fn.
     branch_path = tg.builder.branches["decide"]["route"].path
     route = branch_path.func
-    assert getattr(route, "__fa_typed_router__", False) is True
-    assert getattr(route, "__fa_route_options__", None) == ("approve", "reject")
+    assert getattr(route, "__langtyped_typed_router__", False) is True
+    assert getattr(route, "__langtyped_route_options__", None) == ("approve", "reject")
     router_fn = route.fn
     assert router_fn(Decision(requires_approval=True)) == "approve"
     assert router_fn(Decision(requires_approval=False)) == "reject"

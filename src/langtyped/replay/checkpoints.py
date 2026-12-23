@@ -11,15 +11,28 @@ from ..graph.typed_node import state_hash
 
 @dataclass(frozen=True)
 class CheckpointView:
-    """Read-only state reconstruction from a LangGraph checkpoint."""
+    """Read-only state reconstruction from a LangGraph checkpoint.
+
+    ``state_hash`` is computed lazily on first access and cached, so listing
+    checkpoint history does not eagerly hash every snapshot's state.
+    """
 
     checkpoint_id: str
     values: dict[str, Any]
     next: tuple[str, ...]
     metadata: dict[str, Any]
-    state_hash: str
     created_at: str | None = None
     config: dict[str, Any] = field(default_factory=dict)
+    _state_schema: Any = field(default=None, repr=False, compare=False)
+    _state_hash: str | None = field(default=None, repr=False, compare=False)
+
+    @property
+    def state_hash(self) -> str:
+        cached = self._state_hash
+        if cached is None:
+            cached = state_hash(self.values, self._state_schema)
+            object.__setattr__(self, "_state_hash", cached)
+        return cached
 
 
 def _view_from_snapshot(snapshot: Any, state_schema: type[Any]) -> CheckpointView:
@@ -32,9 +45,9 @@ def _view_from_snapshot(snapshot: Any, state_schema: type[Any]) -> CheckpointVie
         values=values,
         next=tuple(getattr(snapshot, "next", ()) or ()),
         metadata=dict(getattr(snapshot, "metadata", {}) or {}),
-        state_hash=state_hash(values, state_schema),
         created_at=str(created_at) if created_at is not None else None,
         config=config,
+        _state_schema=state_schema,
     )
 
 

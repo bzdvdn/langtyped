@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from langtyped import (
     ChatAssistant,
+    PostgresProvenanceStore,
     PostgresSessionStore,
     PostgresTraceStore,
     TraceColumn,
@@ -22,6 +23,7 @@ from langtyped import (
     open_session_store,
     open_trace_store,
     postgres_checkpointer,
+    verify_provenance,
 )
 from langtyped.web import create_trace_router
 
@@ -81,6 +83,45 @@ def _chat_graph() -> TypedGraph:
 
     tg.add_edge(START, "handle").add_edge("handle", END)
     return tg
+
+
+def test_postgres_provenance_store_and_sidecar(schema: str) -> None:
+    store = PostgresProvenanceStore(DSN, schema=schema, table_prefix="")
+    try:
+
+        @assistant_state(provenance="sidecar", provenance_store=store, outbox=False)
+        class SidecarState(TypedDict, total=False):
+            question: Question
+            reply: Answer
+
+        tg = TypedGraph(SidecarState)
+
+        @tg.typed_node
+        def handle(question: Question) -> Answer:
+            return Answer(text="sidecar:" + question.text)
+
+        tg.add_edge(START, "handle").add_edge("handle", END)
+        state = tg.compile().invoke({"question": {"text": "hi"}})
+        assert state["reply"] == Answer(text="sidecar:hi")
+        assert verify_provenance(state, SidecarState, Answer) is True
+
+        record = {"id": "pg:n1", "node": "n1", "inputs": [], "outputs": []}
+        store.put_record(record, thread_id="t1")
+        store.put_record(record)
+        assert store.get_record("pg:n1") == record
+        assert store.get_record("missing") is None
+        assert store.get_records(["pg:n1", "missing"]) == {"pg:n1": record}
+        with pytest.raises(ValueError, match="non-empty id"):
+            store.put_record({"node": "bad"})
+        with pytest.raises(ValueError, match="requires"):
+            store.prune()
+        with pytest.raises(ValueError, match="max_age_days"):
+            store.prune(max_age_days=0)
+        with pytest.raises(ValueError, match="keep_last"):
+            store.prune(keep_last=-1)
+        assert store.prune(max_age_days=30) >= 0
+    finally:
+        store.close()
 
 
 def test_postgres_trace_store_contract(schema: str) -> None:

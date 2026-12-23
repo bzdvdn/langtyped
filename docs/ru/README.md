@@ -77,8 +77,8 @@ core, evals и OTLP используют только стандартную б�
 `knowledge-pdf` — `pypdf`, `knowledge-office` — python-docx/openpyxl/python-pptx,
 а `knowledge-s3`/`knowledge-gcs`/`knowledge-azure` — соответствующие cloud SDK;
 `postgres` — `psycopg` + `langgraph-checkpoint-postgres` для
-`PostgresTraceStore`, `PostgresSessionStore` и PostgreSQL-checkpointer'ов
-LangGraph. LangChain vector-store провайдеры (например `langchain-qdrant`,
+`PostgresTraceStore`, `PostgresSessionStore`, `PostgresProvenanceStore` и
+PostgreSQL-checkpointer'ов LangGraph. LangChain vector-store провайдеры (например `langchain-qdrant`,
 `langchain-chroma`, `langchain-postgres`) ставятся отдельно и подключаются через
 `LangChainVectorStoreIndex`.
 

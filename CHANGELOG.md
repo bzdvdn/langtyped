@@ -34,6 +34,20 @@ Initial public release.
     `BaseStore`/`Outbox` injection and implicit traced-run scopes.
 
 - **Provenance, hashing and replay**
+  - Sidecar provenance: `@assistant_state(provenance="sidecar",
+    provenance_store=...)` with `ProvenanceStore` protocol,
+    `SqliteProvenanceStore` (stdlib core) and `PostgresProvenanceStore`
+    (`postgres` extra), `open_provenance_store(path_or_dsn)`, deterministic
+    parent-chained records, compact `{"mode":"sidecar","heads":[...]}` state
+    ledger (`sidecar_provenance_reducer`), write-ahead idempotent node writes,
+    transparent `state_provenance`/`provenance_report`/`verify_provenance`,
+    pruning and `provenance_record_count`.
+  - State/checkpoint overhead fixes: `typed_node` skips all artifact-ref
+    hashing when provenance is disabled; `CheckpointView.state_hash` is lazy
+    and cached instead of hashing every snapshot during history listing;
+    internal provenance/outbox channels use Pydantic `SkipJsonSchema` so
+    Studio/generated input-output JSON schemas expose only business fields;
+    `state_hash` canonicalizes the sidecar heads ledger.
   - Opt-in content-addressed provenance records (`__langtyped_provenance__`
     or `@assistant_state`), `state_provenance`, `provenance_report`
     (JSON/Markdown), `verify_provenance`, `bounded_provenance_reducer` and
@@ -126,6 +140,9 @@ Initial public release.
   - `postgres_checkpointer(dsn)` / `apostgres_checkpointer(dsn)` wrappers over
     LangGraph `PostgresSaver`/`AsyncPostgresSaver` with `setup()`, enabling
     restart-safe HITL resume when combined with `PostgresSessionStore`.
+  - `PostgresProvenanceStore` sidecar backend (same protocol as
+    `SqliteProvenanceStore`, JSONB records, pruning, schema/table prefixes)
+    for `@assistant_state(provenance="sidecar", provenance_store=dsn)`.
 
 - **Evals and gates**
   - `EvalCase` JSON/JSONL loaders, deterministic metrics (`exact_match`,

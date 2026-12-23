@@ -4,6 +4,7 @@ import asyncio
 import json
 import math
 import warnings
+from collections.abc import Mapping
 from typing import Annotated, Any, ClassVar, TypedDict
 
 import pytest
@@ -560,3 +561,39 @@ def test_checkpoint_history_and_state_at_checkpoint_do_not_reexecute() -> None:
             state_at_checkpoint(graph, config, "missing-checkpoint", state_schema=State)
             is None
         )
+
+
+def test_checkpoint_history_state_hash_is_lazy(monkeypatch: pytest.MonkeyPatch) -> None:
+    import langtyped.replay.checkpoints as checkpoints_mod
+
+    class LazyState(TypedDict, total=False):
+        question: Question
+        answer: Answer
+
+    def answer(question: Question) -> Answer:
+        return Answer(text="lazy:" + question.text)
+
+    builder = StateGraph(LazyState)
+    builder.add_node("answer", typed_node(answer, state_schema=LazyState))
+    builder.add_edge(START, "answer")
+    builder.add_edge("answer", END)
+    graph = builder.compile(checkpointer=InMemorySaver())
+    config = {"configurable": {"thread_id": "lazy-hash"}}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        graph.invoke({"question": {"text": "one"}}, config)
+    calls: list[int] = []
+    real = checkpoints_mod.state_hash
+
+    def spy(values: Mapping[str, Any], schema: type[Any], **kwargs: Any) -> str:
+        calls.append(1)
+        return real(values, schema, **kwargs)
+
+    monkeypatch.setattr(checkpoints_mod, "state_hash", spy)
+    views = checkpoint_history(graph, config, state_schema=LazyState)
+    assert views
+    assert calls == []
+    first_hash = views[0].state_hash
+    assert len(calls) == 1
+    assert views[0].state_hash == first_hash
+    assert len(calls) == 1

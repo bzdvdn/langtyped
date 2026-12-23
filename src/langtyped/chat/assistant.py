@@ -11,8 +11,8 @@ from typing import Any
 from langgraph.types import Command
 from pydantic import BaseModel, Field
 
+from ..graph.provenance_query import provenance_record_count
 from ..graph.state_hash import state_hash
-from ..state.channels import PROVENANCE_CHANNEL
 from ..tracing import PostgresTraceStore, Tracer, TraceStore
 from ..tracing.serialize import to_jsonable
 from ..tracing.store import open_trace_store
@@ -598,7 +598,11 @@ class ChatAssistant:
                     fingerprint = state_hash(values, self.state_schema)
                 except Exception:  # pragma: no cover - defensive
                     fingerprint = None
-            provenance_count = len(values.get(PROVENANCE_CHANNEL) or [])
+            provenance_count = (
+                provenance_record_count(values, self.state_schema)
+                if self.state_schema is not None
+                else 0
+            )
             text = str(reply_payload.get("text", ""))
             kind = str(reply_payload.get("kind", "text"))
             self._append(

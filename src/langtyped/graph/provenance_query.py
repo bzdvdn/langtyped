@@ -9,15 +9,14 @@ from typing import Any, get_origin
 from pydantic import BaseModel
 
 from ..hashing import (
-    PROVENANCE_RECORD_DOMAIN,
     CanonicalizationError,
     canonical_json,
-    content_hash,
 )
 from ..state.channels import (
     PROVENANCE_CHANNEL,
     as_items,
     make_coercer,
+    sidecar_heads,
     type_label,
 )
 from ..state.provenance import (
@@ -29,10 +28,66 @@ from ..state.provenance import (
     artifact_key,
     build_provenance_graph,
     make_ref,
+    provenance_record_id,
+)
+from ..state.provenance_store import (
+    ProvenanceSidecar,
+    load_sidecar_records,
 )
 from .provenance_normalize import clean_provenance
 from .schema import StateField, schema_fields, types_match
 from .state_hash import state_hash
+
+
+def _sidecar_config(state_schema: type[Any]) -> ProvenanceSidecar | None:
+    field = schema_fields(state_schema).get(PROVENANCE_CHANNEL)
+    if field is None:
+        return None
+    for item in field.metadata:
+        if isinstance(item, ProvenanceSidecar):
+            return item
+    return None
+
+
+def _raw_provenance(state: Mapping[str, Any] | Any) -> Any:
+    if isinstance(state, Mapping):
+        return state.get(PROVENANCE_CHANNEL)
+    return getattr(state, PROVENANCE_CHANNEL, None)
+
+
+def _provenance_records(
+    state: Mapping[str, Any] | Any,
+    state_schema: type[Any],
+    *,
+    strict: bool = True,
+) -> list[dict[str, Any]]:
+    config = _sidecar_config(state_schema)
+    raw = _raw_provenance(state)
+    if config is not None:
+        heads = sidecar_heads(raw)
+        if not heads:
+            return []
+        return load_sidecar_records(config.store, heads, strict=strict)
+    return [record for record in as_items(raw) if isinstance(record, dict)]
+
+
+def provenance_record_count(
+    state: Mapping[str, Any] | Any,
+    state_schema: type[Any],
+) -> int:
+    """Number of provenance records represented by ``state`` (inline or sidecar)."""
+    if _sidecar_config(state_schema) is not None:
+        try:
+            return len(_provenance_records(state, state_schema, strict=False))
+        except (KeyError, ValueError):
+            return 0
+    return len(
+        [
+            record
+            for record in as_items(_raw_provenance(state))
+            if isinstance(record, dict)
+        ]
+    )
 
 
 def state_provenance(
@@ -111,17 +166,15 @@ def state_provenance(
 
     values: dict[ArtifactRef, Any] = {}
     for field in fields.values():
+        if field.name == PROVENANCE_CHANNEL:
+            continue
         for raw in state_items(field):
             value = coerce(field, raw)
             values.setdefault(
                 make_ref(field.name, type_label(field.element_type), value),
                 value,
             )
-    records = [
-        record
-        for record in as_items(state.get(PROVENANCE_CHANNEL))
-        if isinstance(record, dict)
-    ]
+    records = _provenance_records(state, state_schema)
     return build_provenance_graph(ref, records, values)
 
 
@@ -147,15 +200,9 @@ def provenance_report(
 ) -> ProvenanceReport:
     """Build a verifiable audit report for one artifact in state."""
     graph = state_provenance(state, state_schema, target)
-    raw_records = (
-        state.get(PROVENANCE_CHANNEL)
-        if isinstance(state, Mapping)
-        else getattr(state, PROVENANCE_CHANNEL, None)
-    )
+    records = _provenance_records(state, state_schema)
     producers: dict[ArtifactRef, set[str]] = {}
-    for record in as_items(raw_records):
-        if not isinstance(record, Mapping):
-            continue
+    for record in records:
         node = record.get("node")
         if not isinstance(node, str):
             continue
@@ -217,28 +264,50 @@ def verify_provenance(
         graph = state_provenance(state, state_schema, target)
     except (KeyError, ValueError, CanonicalizationError):
         return False
-    raw_records = (
-        state.get(PROVENANCE_CHANNEL)
-        if isinstance(state, Mapping)
-        else getattr(state, PROVENANCE_CHANNEL, None)
-    )
-    for raw in as_items(raw_records):
-        if not isinstance(raw, Mapping):
-            continue
+    config = _sidecar_config(state_schema)
+    raw_value = _raw_provenance(state)
+    records: list[dict[str, Any]] = []
+    loaded_ids: set[str] = set()
+    if config is not None:
+        heads = sidecar_heads(raw_value)
+        try:
+            records = load_sidecar_records(config.store, heads, strict=True)
+        except (KeyError, ValueError):
+            return False
+        loaded_ids = {str(record.get("id")) for record in records}
+        if not set(heads) <= loaded_ids:
+            return False
+    else:
+        records = [
+            dict(record)
+            for record in as_items(raw_value)
+            if isinstance(record, Mapping)
+        ]
+    for raw in records:
         cleaned = clean_provenance(raw)
-        payload = {
-            "node": cleaned.get("node"),
-            "inputs": cleaned.get("inputs", []),
-            "outputs": cleaned.get("outputs", []),
-        }
-        for key in ("inputs", "outputs"):
-            items = payload.get(key)
-            if isinstance(items, list):
-                payload[key] = sorted(items, key=canonical_json)
-        expected_id = (
-            f"{payload['node']}:"
-            f"{content_hash(payload, domain=PROVENANCE_RECORD_DOMAIN)[:24]}"
+        raw_inputs = cleaned.get("inputs", [])
+        raw_outputs = cleaned.get("outputs", [])
+        inputs = (
+            sorted(raw_inputs, key=canonical_json)
+            if isinstance(raw_inputs, list)
+            else []
         )
+        outputs = (
+            sorted(raw_outputs, key=canonical_json)
+            if isinstance(raw_outputs, list)
+            else []
+        )
+        node = str(cleaned.get("node") or "")
+        if config is not None:
+            raw_parents = cleaned.get("parents")
+            if not isinstance(raw_parents, list):
+                return False
+            parents = [str(parent) for parent in raw_parents]
+            if not set(parents) <= loaded_ids:
+                return False
+            expected_id = provenance_record_id(node, inputs, outputs, parents=parents)
+        else:
+            expected_id = provenance_record_id(node, inputs, outputs)
         if raw.get("id") != expected_id:
             return False
     if expected_state_hash is not None and not hmac.compare_digest(
@@ -268,6 +337,7 @@ def verify_provenance(
 
 
 __all__ = [
+    "provenance_record_count",
     "provenance_report",
     "state_provenance",
     "verify_provenance",

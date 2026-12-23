@@ -11,6 +11,7 @@ from typing import Any
 
 from ._extras import require_extra
 from .chat.session import PostgresSessionStore
+from .state.provenance_postgres import PostgresProvenanceStore
 from .tracing.postgres import PostgresTraceStore
 
 
@@ -51,6 +52,7 @@ async def apostgres_checkpointer(
 
 
 __all__ = [
+    "PostgresProvenanceStore",
     "PostgresSessionStore",
     "PostgresTraceStore",
     "apostgres_checkpointer",

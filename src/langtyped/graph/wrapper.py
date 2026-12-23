@@ -19,12 +19,15 @@ from ..outbox import OUTBOX_CHANNEL, Outbox
 from ..state.channels import (
     PROVENANCE_CHANNEL,
     as_items,
+    sidecar_heads,
+    sidecar_ledger,
     type_label,
 )
 from ..state.provenance import ArtifactRef, make_ref
 from ..tracing import current_trace, span
 from .compiler import NodePlan, compile_node_plan
 from .provenance_records import (
+    attach_command_channel,
     attach_command_outbox,
     attach_command_provenance,
     build_provenance_record,
@@ -83,17 +86,18 @@ def _resolve_kwargs(
                     )
                 values = [coercer(raw)]
             kwargs[param.name] = values if param.collection else values[0]
-            for value in values:
-                consumed.append(
-                    (
-                        make_ref(
-                            field.name,
-                            type_label(field.element_type),
-                            value,
-                        ),
-                        param.relation,
+            if plan.write_provenance:
+                for value in values:
+                    consumed.append(
+                        (
+                            make_ref(
+                                field.name,
+                                type_label(field.element_type),
+                                value,
+                            ),
+                            param.relation,
+                        )
                     )
-                )
         elif param.kind == "resource":
             # Resolved by the wrapper (sync or async) after this pass.
             continue
@@ -128,12 +132,49 @@ def _resolve_kwargs(
     return kwargs, consumed
 
 
+def _config_thread_id(config: Any) -> str | None:
+    if not isinstance(config, Mapping):
+        return None
+    configurable = config.get("configurable")
+    if isinstance(configurable, Mapping) and configurable.get("thread_id") is not None:
+        return str(configurable["thread_id"])
+    return None
+
+
+def _provenance_parents(plan: NodePlan, state: Any) -> list[str] | None:
+    if plan.provenance_sidecar is None:
+        return None
+    return sidecar_heads(state_get(state, PROVENANCE_CHANNEL))
+
+
+def _persist_sidecar_record(plan: NodePlan, record: dict[str, Any], config: Any) -> str:
+    sidecar = plan.provenance_sidecar
+    if sidecar is None:  # pragma: no cover - defensive
+        return str(record["id"])
+    sidecar.store.put_record(record, thread_id=_config_thread_id(config))
+    return str(record["id"])
+
+
+def _provenance_update(
+    plan: NodePlan,
+    record: dict[str, Any],
+    parents: list[str] | None,
+    config: Any,
+) -> Any:
+    if plan.provenance_sidecar is not None:
+        record_id = _persist_sidecar_record(plan, record, config)
+        return sidecar_ledger(record_id, parents or [])
+    return [record]
+
+
 def _build_updates(
     plan: NodePlan,
     result: Any,
     consumed: list[tuple[ArtifactRef, str]],
     runtime: Any,
     collector: Outbox | None,
+    state: Any = None,
+    config: Any = None,
 ) -> Any:
     spec = plan.spec
     target_name = plan.target_name
@@ -151,8 +192,17 @@ def _build_updates(
             updated = result
             if plan.write_provenance:
                 command_refs = infer_output_refs(result.update, plan.channel_types)
-                record = build_provenance_record(spec, consumed, command_refs, runtime)
-                updated = attach_command_provenance(updated, record)
+                parents = _provenance_parents(plan, state)
+                record = build_provenance_record(
+                    spec, consumed, command_refs, runtime, parents=parents
+                )
+                if plan.provenance_sidecar is not None:
+                    update = _provenance_update(plan, record, parents, config)
+                    updated = attach_command_channel(
+                        updated, PROVENANCE_CHANNEL, [update]
+                    )
+                else:
+                    updated = attach_command_provenance(updated, record)
             if outbox_items:
                 updated = attach_command_outbox(updated, outbox_items)
             return updated
@@ -188,15 +238,19 @@ def _build_updates(
             continue
         field = plan.fields[field_name]
         updates[field_name] = values if field.collection else values[0]
-        for value in values:
-            ref = make_ref(field_name, type_label(field.element_type), value)
-            if (ref.channel, ref.hash) in seen_outputs:
-                continue
-            seen_outputs.add((ref.channel, ref.hash))
-            output_refs.append(ref)
+        if plan.write_provenance:
+            for value in values:
+                ref = make_ref(field_name, type_label(field.element_type), value)
+                if (ref.channel, ref.hash) in seen_outputs:
+                    continue
+                seen_outputs.add((ref.channel, ref.hash))
+                output_refs.append(ref)
     if plan.write_provenance:
-        record = build_provenance_record(spec, consumed, output_refs, runtime)
-        updates[PROVENANCE_CHANNEL] = [record]
+        parents = _provenance_parents(plan, state)
+        record = build_provenance_record(
+            spec, consumed, output_refs, runtime, parents=parents
+        )
+        updates[PROVENANCE_CHANNEL] = _provenance_update(plan, record, parents, config)
     if outbox_items:
         updates[OUTBOX_CHANNEL] = outbox_items
     return updates
@@ -259,7 +313,9 @@ def _make_async_wrapper(plan: NodePlan) -> Callable[..., Any]:
                 node_span.set_input(_span_input(plan, kwargs))
                 result = await spec.fn(**kwargs)
                 node_span.set_output(result)
-                return _build_updates(plan, result, consumed, runtime, collector)
+                return _build_updates(
+                    plan, result, consumed, runtime, collector, state, config
+                )
         kwargs, consumed = _resolve_kwargs(plan, state, runtime, config, collector)
         for param in plan.resource_params:
             kwargs[param.name] = await resolve_resource_async(
@@ -272,7 +328,7 @@ def _make_async_wrapper(plan: NodePlan) -> Callable[..., Any]:
                 optional=param.optional,
             )
         result = await spec.fn(**kwargs)
-        return _build_updates(plan, result, consumed, runtime, collector)
+        return _build_updates(plan, result, consumed, runtime, collector, state, config)
 
     async_wrapper.__annotations__ = {
         "state": dict[str, Any],
@@ -310,7 +366,9 @@ def _make_sync_wrapper(plan: NodePlan) -> Callable[..., Any]:
                 node_span.set_input(_span_input(plan, kwargs))
                 result = spec.fn(**kwargs)
                 node_span.set_output(result)
-                return _build_updates(plan, result, consumed, runtime, collector)
+                return _build_updates(
+                    plan, result, consumed, runtime, collector, state, config
+                )
         kwargs, consumed = _resolve_kwargs(plan, state, runtime, config, collector)
         for param in plan.resource_params:
             kwargs[param.name] = resolve_resource(
@@ -323,7 +381,7 @@ def _make_sync_wrapper(plan: NodePlan) -> Callable[..., Any]:
                 optional=param.optional,
             )
         result = spec.fn(**kwargs)
-        return _build_updates(plan, result, consumed, runtime, collector)
+        return _build_updates(plan, result, consumed, runtime, collector, state, config)
 
     sync_wrapper.__annotations__ = {
         "state": dict[str, Any],

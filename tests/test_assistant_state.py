@@ -14,7 +14,7 @@ from typing import (
 
 import pytest
 from langgraph.graph import END, START
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter
 
 from langtyped import (
     OUTBOX_CHANNEL,
@@ -53,7 +53,7 @@ class Final(BaseModel):
 def _metadata(annotation: Any) -> Any:
     while get_origin(annotation) in (Required, NotRequired):
         annotation = get_args(annotation)[0]
-    return annotation.__metadata__[0]
+    return annotation.__metadata__[-1]
 
 
 def test_assistant_state_decorator_adds_hidden_channels_and_preserves_fields() -> None:
@@ -83,6 +83,10 @@ def test_assistant_state_decorator_adds_hidden_channels_and_preserves_fields() -
     assert fields["question"].element_type is Question
     assert fields[PROVENANCE_CHANNEL].collection is True
     assert fields[OUTBOX_CHANNEL].element_type.__name__ == "OutboxAction"
+    schema_props = TypeAdapter(SupportState).json_schema()["properties"]
+    assert "question" in schema_props and "answer" in schema_props
+    assert PROVENANCE_CHANNEL not in schema_props
+    assert OUTBOX_CHANNEL not in schema_props
 
 
 def test_assistant_state_decorator_total_true_required_not_required_and_custom_reducers() -> (
@@ -179,6 +183,10 @@ def test_assistant_state_integrates_with_typed_graph_provenance_outbox_and_hash(
     tg.add_edge(START, "one").add_edge("one", "two").add_edge("two", "three")
     tg.add_edge("three", END)
     compiled = tg.compile()
+    assert PROVENANCE_CHANNEL not in compiled.get_input_jsonschema()["properties"]
+    assert PROVENANCE_CHANNEL not in compiled.get_output_jsonschema()["properties"]
+    assert OUTBOX_CHANNEL not in compiled.get_input_jsonschema()["properties"]
+    assert OUTBOX_CHANNEL not in compiled.get_output_jsonschema()["properties"]
     state = compiled.invoke({"start": {"text": "q"}})
     assert state["final"] == Final(text="q-2-3-final")
     records = state[PROVENANCE_CHANNEL]

@@ -14,7 +14,12 @@ from ..hashing import (
     content_hash,
 )
 from ..outbox import OUTBOX_CHANNEL
-from ..state.channels import PROVENANCE_CHANNEL, type_label
+from ..state.channels import (
+    PROVENANCE_CHANNEL,
+    SIDECAR_PROVENANCE_MODE,
+    sidecar_heads,
+    type_label,
+)
 from .provenance_normalize import canonical_provenance_records
 from .schema import schema_fields
 
@@ -63,7 +68,16 @@ def state_hash(
             if isinstance(state, Mapping)
             else getattr(state, PROVENANCE_CHANNEL, None)
         )
-        payload["provenance"] = canonical_provenance_records(raw_records)
+        if (
+            isinstance(raw_records, Mapping)
+            and raw_records.get("mode") == SIDECAR_PROVENANCE_MODE
+        ):
+            payload["provenance"] = {
+                "mode": SIDECAR_PROVENANCE_MODE,
+                "heads": sorted(sidecar_heads(raw_records)),
+            }
+        else:
+            payload["provenance"] = canonical_provenance_records(raw_records)
     return content_hash(payload, domain=STATE_DOMAIN)
 
 

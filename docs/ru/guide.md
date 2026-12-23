@@ -217,6 +217,15 @@ class SupportState(TypedDict, total=False):
 - `provenance=False` и/или `outbox=False` убирают канал. Outbox-reducer
   остаётся фиксированным `outbox_reducer` (дедупликация/статусы — часть
   контракта outbox).
+- `provenance="sidecar"` с `provenance_store=store` (`ProvenanceStore`,
+  путь к SQLite или DSN PostgreSQL) хранит полные контент-адресуемые записи в
+  sidecar (`SqliteProvenanceStore` / `PostgresProvenanceStore`); в state и
+  checkpoints остаётся только компактный ledger закоммиченных head-записей.
+  Inline-лимиты/reducer'ы в sidecar-режиме не используются.
+- Служебные каналы provenance/outbox помечены Pydantic `SkipJsonSchema`,
+  поэтому сгенерированные JSON-схемы (LangGraph Studio, OpenAPI,
+  `TypeAdapter(State).json_schema()`) показывают только бизнес-поля, а
+  `invoke()`/checkpoints по-прежнему содержат служебные каналы для запросов.
 - Результат — настоящий `TypedDict`, который понимают LangGraph, mypy,
   `TypedGraph`, `typed_node`, `state_provenance` и `state_hash`; пользователь не
   пишет зарезервированные имена. `@assistant_state` без скобок тоже работает.
@@ -233,7 +242,38 @@ __langtyped_provenance__: Annotated[list[dict[str, Any]], provenance_reducer]
 После этого `typed_node` пишет контент-адресуемые хэши артефактов, входы,
 выходы, рёбра `derived_from`/`Relate(...)` и обновления `Command`. Id записей
 выводятся из канонического содержимого (без случайных task/checkpoint id),
-поэтому повторные запуски дают стабильные записи и отпечатки состояния.
+поэтому повторные запуски дают стабильные записи и отпечатки состояния. Если
+provenance не включён, `typed_node` вообще не хэширует ссылки.
+
+### Sidecar provenance для долгоживущих графов
+
+Inline provenance ограничен и едет вместе с state. Для длинных чатов, HITL и
+истории checkpoints используйте sidecar-режим:
+
+```python
+from langtyped import SqliteProvenanceStore, assistant_state
+
+store = SqliteProvenanceStore("provenance.db")
+
+@assistant_state(provenance="sidecar", provenance_store=store, outbox=False)
+class SupportState(TypedDict, total=False):
+    question: Question
+    reply: Reply
+```
+
+- `typed_node` пишет детерминированную запись `(id, node, inputs, outputs,
+  parents)` в store до возврата state-обновления. В state остаётся только
+  `{"mode": "sidecar", "heads": [...]}`; параллельные ветки держат несколько
+  heads, пока join их не схлопнет, а повторы идемпотентны.
+- `state_provenance`, `provenance_report` и `verify_provenance` прозрачно
+  загружают записи, достижимые из закоммиченных heads. Осиротевшие записи от
+  упавшего/прерванного superstep не упоминаются state и безопасно чистятся.
+- `PostgresProvenanceStore(dsn, ...)` (в optional-extra `postgres`, также
+  реэкспортируется из `langtyped.postgres`) реализует тот же протокол;
+  `open_provenance_store(path_or_dsn)` выбирает SQLite или PostgreSQL.
+- Store поддерживают `prune(max_age_days=..., keep_last=...)`. Удаление
+  записей, на которые ещё ссылаются активные threads, ломает их lineage —
+  применяйте retention только после жизненного цикла checkpoint/thread.
 
 Запросы:
 
@@ -262,8 +302,8 @@ assert verify_state_hash(state, State, state_hash(state, State))
 
 `state_hash(state, State, include_provenance=True, exclude_fields=())` хэширует
 объявленные поля схемы + нормализованные и отсортированные provenance/outbox-
-записи, игнорируя волатильные runtime-id и таймстемпы. `verify_state_hash`
-сравнивает за постоянное время.
+записи (для sidecar — маленький ledger heads), игнорируя волатильные runtime-id
+и таймстемпы. `verify_state_hash` сравнивает за постоянное время.
 
 ## 6. Каноническое хэширование
 

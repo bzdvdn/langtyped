@@ -13,8 +13,8 @@ from .errors import ConfigError
 from .index import Indexer, MemoryIndex, SqliteIndex
 from .models import Chunk, SearchHit, SyncJob, chunk_point_id
 
-_SOURCE_KEY = "_fa_source_id"
-_URI_KEY = "_fa_uri"
+_SOURCE_KEY = "_langtyped_source_id"
+_URI_KEY = "_langtyped_uri"
 
 
 class LangChainVectorStoreIndex:

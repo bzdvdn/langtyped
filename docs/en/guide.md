@@ -214,6 +214,15 @@ class SupportState(TypedDict, total=False):
 - `provenance=False` and/or `outbox=False` omit those channels. The outbox
   reducer itself stays the framework `outbox_reducer` (its dedupe/status rules
   are part of the outbox contract).
+- `provenance="sidecar"` with `provenance_store=store` (a `ProvenanceStore`,
+  SQLite path or PostgreSQL DSN) stores full content-addressed records in a
+  sidecar (`SqliteProvenanceStore` / `PostgresProvenanceStore`); state and
+  checkpoints only carry a tiny ledger of committed record heads. Inline
+  limits/reducers are not used in sidecar mode.
+- Internal provenance/outbox channels are marked with Pydantic
+  `SkipJsonSchema`, so generated JSON schemas (LangGraph Studio, OpenAPI,
+  `TypeAdapter(State).json_schema()`) expose only your business fields, while
+  `invoke()`/checkpoints still contain the internal channels for queries.
 - The result is a real `TypedDict` understood by LangGraph, mypy, `TypedGraph`,
   `typed_node`, `state_provenance` and `state_hash`; users never write the
   reserved field names. `@assistant_state` without parentheses works too.
@@ -230,7 +239,38 @@ __langtyped_provenance__: Annotated[list[dict[str, Any]], provenance_reducer]
 Then `typed_node` records content-addressed artifact hashes, inputs, outputs,
 `derived_from`/`Relate(...)` edges, and `Command` updates. Record ids are
 derived from canonical content (not random task/checkpoint ids), so repeated
-runs produce stable records and state fingerprints.
+runs produce stable records and state fingerprints. When provenance is not
+enabled, `typed_node` skips all reference hashing.
+
+### Sidecar provenance for long-running graphs
+
+Inline provenance is bounded and travels with state. For long chats, HITL and
+checkpoint history use sidecar mode:
+
+```python
+from langtyped import SqliteProvenanceStore, assistant_state
+
+store = SqliteProvenanceStore("provenance.db")
+
+@assistant_state(provenance="sidecar", provenance_store=store, outbox=False)
+class SupportState(TypedDict, total=False):
+    question: Question
+    reply: Reply
+```
+
+- `typed_node` writes a deterministic record `(id, node, inputs, outputs,
+  parents)` to the store before returning the state update. State carries only
+  `{"mode": "sidecar", "heads": [...]}`; parallel branches keep multiple heads
+  until a join collapses them, and retries are idempotent.
+- `state_provenance`, `provenance_report` and `verify_provenance` transparently
+  load records reachable from the committed heads. Orphan records written
+  before a failed/interrupted superstep are never referenced by state.
+- `PostgresProvenanceStore(dsn, ...)` (in the optional `postgres` extra, also
+  re-exported from `langtyped.postgres`) implements the same protocol;
+  `open_provenance_store(path_or_dsn)` selects SQLite or PostgreSQL.
+- Sidecar stores support `prune(max_age_days=..., keep_last=...)`. Pruning
+  records still referenced by active threads breaks their lineage, so apply
+  retention only beyond checkpoint/thread lifetimes.
 
 Queries:
 
@@ -259,8 +299,8 @@ assert verify_state_hash(state, State, state_hash(state, State))
 
 `state_hash(state, State, include_provenance=True, exclude_fields=())`
 hashes declared schema fields plus normalized/sorted provenance and outbox
-records while ignoring volatile runtime ids and timestamps. `verify_state_hash`
-uses constant-time comparison.
+records (for sidecar, the tiny heads ledger) while ignoring volatile runtime
+ids and timestamps. `verify_state_hash` uses constant-time comparison.
 
 ## 6. Canonical hashing
 

@@ -50,7 +50,19 @@ LangGraph-графов.** Основная единица авторского A
   включает детерминированные контент-адресуемые артефакты, рёбра
   (`derived_from` / `Relate("...")`) и обновления `Command`. `state_provenance`,
   `provenance_report` (JSON/Markdown) и `verify_provenance` дают запрос, аудит и
-  проверку; `bounded_provenance_reducer(n)` ограничивает журнал.
+  проверку; `bounded_provenance_reducer(n)` ограничивает журнал. Без provenance
+  `typed_node` вообще пропускает хэширование ссылок. Служебные каналы несут
+  `SkipJsonSchema`, поэтому Studio/публичные JSON-схемы их не показывают, а
+  state/checkpoints хранят для запросов.
+- **Sidecar provenance.** `@assistant_state(provenance="sidecar",
+  provenance_store=store)` пишет детерминированные записи `(id, node, inputs,
+  outputs, parents)` в `ProvenanceStore` (`SqliteProvenanceStore` в core,
+  `PostgresProvenanceStore` в extra `postgres`, выбор через
+  `open_provenance_store`) до возврата обновления узла. В state/checkpoints
+  остаётся только `{"mode": "sidecar", "heads": [...]}`; reducer заменяет
+  parents в frontier, сохраняет heads параллельных ветвей и идемпотентен при
+  повторе. Запросы/отчёты/проверка прозрачно загружают достижимые записи;
+  осиротевшие до коммита записи не упоминаются state.
 
 ## 3. Хэширование, replay и outbox
 
@@ -62,8 +74,10 @@ LangGraph-графов.** Основная единица авторского A
   domain=...)`, `domain_hash`, constant-time `verify_domain_hash`.
 - **Отпечатки состояния.** `state_hash`/`verify_state_hash` хэшируют
   объявленные поля + нормализованные и отсортированные provenance/outbox
-  записи, игнорируя волатильные task/checkpoint/trace id и таймстемпы. Есть
-  `exclude_fields` и `include_provenance=False`.
+  записи (для sidecar — компактный ledger heads), игнорируя волатильные
+  task/checkpoint/trace id и таймстемпы. Есть `exclude_fields` и
+  `include_provenance=False`. `CheckpointView.state_hash` ленивый и кэшируется,
+  поэтому листинг истории чекпоинтов не хэширует каждый снапшот сразу.
 - **Record/replay.** `RecordingChatModel`/`ReplayChatModel` — обёртки
   `BaseChatModel`, инжектируемые через `ResourceRegistry`; ключ вызова включает
   model label, сообщения, stop и bound kwargs (`bind_tools`, temperature,
@@ -206,7 +220,10 @@ tracing-хелперы; `replay` использует `state_hash` и hashing; o
   ответственность приложения.
 - Outbox — at-least-once с внешними idempotency keys; runtime не может сделать
   внешний I/O exactly-once.
-- Provenance растёт с числом узлов; используйте `bounded_provenance_reducer(n)`
+- Inline provenance растёт с числом узлов; используйте
+  `bounded_provenance_reducer(n)` или `provenance="sidecar"` для долгоживущих
+  графов и HITL-тредов. Retention sidecar (`prune`) должен переживать активные
+  checkpoints/threads, ссылающиеся на его heads.
   или снапшоты приложения.
 - Redaction — best-effort; не трассируйте секреты намеренно. Trace router по
   умолчанию без аутентификации (есть опциональный HTTP Basic auth); держите

@@ -129,9 +129,9 @@ def _make_sync_router_wrapper(
     router_wrapper.__doc__ = getattr(plan.func, "__doc__", None)
     router_any: Any = router_wrapper
     router_any.fn = plan.func
-    router_any.__fa_typed_router__ = True
-    router_any.__fa_router_name__ = target_name
-    router_any.__fa_route_options__ = options
+    router_any.__langtyped_typed_router__ = True
+    router_any.__langtyped_router_name__ = target_name
+    router_any.__langtyped_route_options__ = options
     return router_wrapper
 
 
@@ -167,9 +167,9 @@ def _make_async_router_wrapper(
     router_wrapper.__doc__ = getattr(plan.func, "__doc__", None)
     router_any: Any = router_wrapper
     router_any.fn = plan.func
-    router_any.__fa_typed_router__ = True
-    router_any.__fa_router_name__ = target_name
-    router_any.__fa_route_options__ = options
+    router_any.__langtyped_typed_router__ = True
+    router_any.__langtyped_router_name__ = target_name
+    router_any.__langtyped_route_options__ = options
     return router_wrapper
 
 

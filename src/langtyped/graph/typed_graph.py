@@ -210,7 +210,7 @@ class TypedGraph:
         """
         if not callable(router):
             raise TypeError("router must be callable")
-        if getattr(router, "__fa_typed_router__", False) and name is None:
+        if getattr(router, "__langtyped_typed_router__", False) and name is None:
             wrapped = router
         else:
             original = getattr(router, "fn", router)
@@ -236,11 +236,15 @@ class TypedGraph:
         ``Enum`` return annotation supplies the default identity ``path_map``;
         an explicit ``path_map`` must contain exactly those route keys.
         """
-        if getattr(path, "__fa_typed_router__", False):
+        if getattr(path, "__langtyped_typed_router__", False):
             router_name = str(
-                getattr(path, "__fa_router_name__", getattr(path, "__name__", "router"))
+                getattr(
+                    path,
+                    "__langtyped_router_name__",
+                    getattr(path, "__name__", "router"),
+                )
             )
-            options = getattr(path, "__fa_route_options__", None)
+            options = getattr(path, "__langtyped_route_options__", None)
             if options is not None:
                 option_set = set(options)
                 if path_map is None:

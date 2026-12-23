@@ -50,6 +50,18 @@ replacement graph engine.
   `Relate("...")`), and `Command` updates. `state_provenance`,
   `provenance_report` (JSON/Markdown) and `verify_provenance` provide query,
   audit and verification; `bounded_provenance_reducer(n)` bounds the journal.
+  Without provenance, `typed_node` skips all artifact-ref hashing. Internal
+  channels carry `SkipJsonSchema` metadata so Studio/public JSON schemas hide
+  them while state/checkpoints retain them for queries.
+- **Sidecar provenance.** `@assistant_state(provenance="sidecar",
+  provenance_store=store)` writes deterministic records `(id, node, inputs,
+  outputs, parents)` to a `ProvenanceStore` (`SqliteProvenanceStore` in core,
+  `PostgresProvenanceStore` in the `postgres` extra, selected by
+  `open_provenance_store`) before returning the node update. State/checkpoints
+  hold only `{"mode": "sidecar", "heads": [...]}`; the reducer replaces
+  consumed parent heads, keeps parallel frontier heads and is retry-idempotent.
+  Queries/reports/verification transparently load reachable records; orphan
+  pre-commit records are never referenced by committed state.
 
 ## 3. Hashing, replay and outbox
 
@@ -60,9 +72,11 @@ replacement graph engine.
   `content_hash(value, domain=...)`, `domain_hash`, constant-time
   `verify_domain_hash`.
 - **State fingerprints.** `state_hash`/`verify_state_hash` hash declared fields
-  plus normalized, sorted provenance/outbox records while ignoring volatile
-  task/checkpoint/trace ids and timestamps. `exclude_fields` and
-  `include_provenance=False` are available.
+  plus normalized, sorted provenance/outbox records (or the compact sidecar
+  heads ledger) while ignoring volatile task/checkpoint/trace ids and
+  timestamps. `exclude_fields` and `include_provenance=False` are available.
+  `CheckpointView.state_hash` is lazy and cached so listing checkpoint history
+  does not hash every snapshot eagerly.
 - **Record/replay.** `RecordingChatModel`/`ReplayChatModel` are
   `BaseChatModel` wrappers injected via `ResourceRegistry`; calls are keyed by
   model label, messages, stop and bound kwargs (`bind_tools`, temperature,
@@ -96,7 +110,8 @@ src/langtyped/
   hashing.py           canonical JSON, content/domain hashes, transient fields
   injection/           registry, factories, per-run scope, context lookup
   state/               channels/reducers, provenance graph/report,
-                       schema.py: @assistant_state TypedDict decorator
+                       provenance_store.py / provenance_postgres.py sidecar
+                       stores, schema.py: @assistant_state TypedDict decorator
   graph/
     typed_graph.py     TypedGraph composition facade
     typed_node.py      thin public typed_node facade + query re-exports
@@ -205,8 +220,10 @@ No module in `state/`, `injection/` or `hashing.py` imports the graph wrappers.
   side effects and parallel reducer ordering are application responsibilities.
 - Outbox is at-least-once with external idempotency keys; runtime cannot make
   external I/O exactly-once.
-- Provenance grows with node count; use `bounded_provenance_reducer(n)` or
-  application-level snapshots when needed.
+- Inline provenance grows with node count; use
+  `bounded_provenance_reducer(n)` or `provenance="sidecar"` for long-running
+  graphs and HITL threads. Sidecar retention (`prune`) must outlive active
+  checkpoints/threads that reference its record heads.
 - Redaction is best-effort; never intentionally trace credentials. The trace
   router has no auth by default (optional HTTP Basic auth); keep it local or
   behind an authenticated proxy. Replay JSONL files and checkpoints are trusted

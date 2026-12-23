@@ -35,7 +35,7 @@ uv sync --all-extras
 | `knowledge-s3` | `boto3` | S3 connector |
 | `knowledge-gcs` | `google-cloud-storage` | GCS connector |
 | `knowledge-azure` | `azure-storage-blob` | Azure Blob connector |
-| `postgres` | `psycopg[binary]`, `psycopg-pool`, `langgraph-checkpoint-postgres` | PostgreSQL trace store, chat session store and LangGraph checkpointer |
+| `postgres` | `psycopg[binary]`, `psycopg-pool`, `langgraph-checkpoint-postgres` | PostgreSQL trace store, chat session store, sidecar provenance store and LangGraph checkpointer |
 
 LangChain vector-store providers (`langchain-qdrant`, `langchain-chroma`,
 `langchain-postgres`, ...) are installed separately and plug into
@@ -183,8 +183,8 @@ GitLab/S3/Confluence/filesystem/HTTP connectors sync incrementally through
 | --- | --- |
 | **Typed nodes** | Signature-based inputs/outputs, Pydantic boundary coercion, explicit `Channel`/`Relate`, `typed_router` for typed conditional edges with auto `path_map`/validation, `@assistant_state` decorator for provenance/outbox channels, raw-node escape hatches |
 | **Dependency injection** | `ResourceRegistry`, values/overrides, run/call-scoped factories, `Injected`, `ResourceKey`, `context_schema`, per-run `resource_scope` |
-| **Provenance & audit** | Content-addressed records, `state_provenance`, canonical `provenance_report` (JSON/Markdown), `verify_provenance`, stable `state_hash` |
-| **Reproducibility** | Canonical domain-separated hashing, LangChain model/tool record-replay, `@typed_tool` decorator, `ReplayMiss`, `verify_run`, read-only checkpoint reconstruction |
+| **Provenance & audit** | Content-addressed records, `state_provenance`, canonical `provenance_report` (JSON/Markdown), `verify_provenance`, stable `state_hash`; inline bounded journal or `provenance="sidecar"` (`SqliteProvenanceStore` / Postgres) with tiny checked-in head ledger; internal channels hidden from Studio JSON schemas via `SkipJsonSchema`; zero ref-hashing when provenance is off |
+| **Reproducibility** | Canonical domain-separated hashing, LangChain model/tool record-replay, `@typed_tool` decorator, `ReplayMiss`, `verify_run`, lazy-hashed read-only checkpoint reconstruction |
 | **Outbox** | Atomic side-effect intents in state, deterministic dedupe, kind-routed dispatchers, fail-loud drain, explicit retry, at-least-once contract |
 | **Tracing** | SQLite `TraceStore` or `PostgresTraceStore` (DSN), FastAPI trace dashboard (pagination/stats/export/tags/sessions/live, configurable `TraceColumn` columns), LangChain callback spans, embeddings/vector-store wrappers, redaction, pricing, OTLP export |
 | **Chat & FastAPI web** | `ChatAssistant` (SSE events, sessions, HITL resume, traces, pluggable `session_store`), `ChatAssistant.from_typed_graph`, `create_chat_app` helper + pluggable `create_chat_router`, `create_trace_router`, `create_knowledge_router` (optional `web` extra); PostgreSQL tracing/sessions/checkpointer via `postgres` extra |
