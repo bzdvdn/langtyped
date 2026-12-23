@@ -101,6 +101,12 @@ Routes:
 
 - UI: `/traces` (list/filter/sort), `/traces/{id}` (shareable deep link),
   `/sessions` (sessions grouped from trace `session_id`/`thread_id`).
+  The trace detail `Work` tree renders typed I/O chips (`on … → out …`) and
+  `step` badges: `typed_node` records input/output type names and
+  `input_fields` from annotations in span metadata, nested LLM/tool spans
+  inherit `step`, and manual `span()` calls fall back to runtime Pydantic/enum
+  type names. Traces recorded before this metadata existed still render with
+  step names and payloads.
 - Read API: `GET /api/traces` returns
   `{items, total, limit, offset, stats}` with `q`, `status`, `name`, `kind`,
   `tag`, `thread_id`, `session_id`, `sort` (`started_at`, `finished_at`,

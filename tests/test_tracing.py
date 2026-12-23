@@ -294,3 +294,57 @@ def test_nested_manual_spans_parent_chain() -> None:
     inner_span = next(item for item in spans if item["name"] == "inner")
     assert outer_span["parent_id"] is None
     assert inner_span["parent_id"] == outer_span["id"]
+
+
+def test_manual_span_auto_records_runtime_types_and_step() -> None:
+    store = TraceStore(":memory:")
+    tracer = Tracer(store)
+    with tracer.trace("auto") as active:
+        with span(
+            "outer", kind="node", input={"question": Question(text="hi")}
+        ) as outer:
+            with span("inner", kind="tool") as inner:
+                inner.set_output(Answer(text="ok"))
+            outer.set_output(Answer(text="done"))
+        active.set_output("ok")
+
+    detail = store.get_trace(store.list_traces()[0]["id"])
+    assert detail is not None
+    outer_span = next(item for item in detail["spans"] if item["name"] == "outer")
+    inner_span = next(item for item in detail["spans"] if item["name"] == "inner")
+    assert outer_span["metadata"]["input_types"] == ["Question"]
+    assert outer_span["metadata"]["output_types"] == ["Answer"]
+    assert outer_span["metadata"]["step"] == "outer"
+    assert inner_span["metadata"]["output_types"] == ["Answer"]
+    assert inner_span["metadata"]["step"] == "outer"
+
+
+def test_runtime_type_names_handles_models_enums_containers_and_limits() -> None:
+    from enum import Enum
+
+    from langtyped.tracing.io_types import runtime_type_names
+
+    class Mode(Enum):
+        FAST = "fast"
+
+    class Custom:
+        pass
+
+    assert runtime_type_names(None) == []
+    assert runtime_type_names("plain") == []
+    assert runtime_type_names(42) == []
+    assert runtime_type_names(Question(text="q")) == ["Question"]
+    assert runtime_type_names([Question(text="a"), Question(text="b")]) == ["Question"]
+    assert runtime_type_names({"q": Question(text="q"), "m": Mode.FAST}) == [
+        "Question",
+        "Mode",
+    ]
+    assert runtime_type_names({Custom()}) == ["Custom"]
+    deep: Any = Question(text="deep")
+    for _ in range(5):
+        deep = {"x": deep}
+    assert runtime_type_names(deep) == []
+    many = [Question(text=str(i)) for i in range(10)]
+    assert runtime_type_names(many) == ["Question"]
+    mixed = [Custom(), Mode.FAST, Answer(text="a")]
+    assert runtime_type_names(mixed) == ["Custom", "Mode", "Answer"]

@@ -14,6 +14,7 @@ from typing import Any, cast
 from langchain_core.callbacks import BaseCallbackHandler, BaseCallbackManager
 
 from .graph_proxy import TracedGraph, trace_graph
+from .io_types import runtime_type_names
 from .postgres import PostgresTraceStore
 from .pricing import Pricing, attach_cost
 from .redact import Redactor, redact_text_value, redact_value
@@ -96,6 +97,9 @@ _ACTIVE_TRACE: contextvars.ContextVar[ActiveTrace | None] = contextvars.ContextV
 _SPAN_STACK: contextvars.ContextVar[tuple[str, ...]] = contextvars.ContextVar(
     "langtyped_span_stack", default=()
 )
+_STEP_STACK: contextvars.ContextVar[tuple[str, ...]] = contextvars.ContextVar(
+    "langtyped_step_stack", default=()
+)
 
 
 def _is_interrupt(exc: BaseException) -> bool:
@@ -116,6 +120,12 @@ def current_trace_id() -> str | None:
 
 def current_parent_span_id() -> str | None:
     stack = _SPAN_STACK.get()
+    return stack[-1] if stack else None
+
+
+def current_step() -> str | None:
+    """Name of the enclosing typed node/step span, if any."""
+    stack = _STEP_STACK.get()
     return stack[-1] if stack else None
 
 
@@ -145,6 +155,12 @@ def span(
     stack = _SPAN_STACK.get()
     parent_id = stack[-1] if stack else None
     token = _SPAN_STACK.set((*stack, span_id))
+    step_stack = _STEP_STACK.get()
+    step = name if kind == "node" else (step_stack[-1] if step_stack else None)
+    step_token = _STEP_STACK.set((*step_stack, name)) if kind == "node" else None
+    base_metadata = dict(metadata or {})
+    if step is not None and "step" not in base_metadata:
+        base_metadata["step"] = step
     handle = SpanHandle(span_id=span_id, input=input)
     span_error: str | None = None
     try:
@@ -160,6 +176,17 @@ def span(
     finally:
         try:
             error_text = span_error or handle.error
+            input_value = None if handle.input is _UNSET else handle.input
+            output_value = None if handle.output is _UNSET else handle.output
+            span_metadata = {**base_metadata, **handle.metadata}
+            if "input_types" not in span_metadata:
+                input_types = runtime_type_names(input_value)
+                if input_types:
+                    span_metadata["input_types"] = input_types
+            if "output_types" not in span_metadata and kind != "llm":
+                output_types = runtime_type_names(output_value)
+                if output_types:
+                    span_metadata["output_types"] = output_types
             active.store.add_span(
                 active.trace_id,
                 name,
@@ -167,14 +194,8 @@ def span(
                 span_id=span_id,
                 status=handle.status,
                 started_at=started_at,
-                input=redact_value(
-                    active.redactor,
-                    None if handle.input is _UNSET else handle.input,
-                ),
-                output=redact_value(
-                    active.redactor,
-                    None if handle.output is _UNSET else handle.output,
-                ),
+                input=redact_value(active.redactor, input_value),
+                output=redact_value(active.redactor, output_value),
                 error=(
                     redact_text_value(active.redactor, error_text)
                     if error_text
@@ -188,13 +209,15 @@ def span(
                         active.pricing,
                         kind=kind,
                         name=name,
-                        metadata={**(metadata or {}), **handle.metadata},
+                        metadata=span_metadata,
                     ),
                 ),
                 max_payload_chars=active.max_payload_chars,
             )
         finally:
             _SPAN_STACK.reset(token)
+            if step_token is not None:
+                _STEP_STACK.reset(step_token)
 
 
 class Tracer:

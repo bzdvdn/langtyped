@@ -431,13 +431,55 @@ function artifactHeadings(kind) {
   if (kind === "node") return ["Received artifacts", "Produced artifact"];
   return ["Input", "Output"];
 }
+function spanMeta(span) {
+  return span && span.metadata && typeof span.metadata === "object" ? span.metadata : {};
+}
+function spanTypeNames(span, side) {
+  const meta = spanMeta(span);
+  const names = meta[side === "input" ? "input_types" : "output_types"];
+  return Array.isArray(names) ? names.map(String).filter(Boolean) : [];
+}
+function spanFieldTypes(span, side) {
+  const meta = spanMeta(span);
+  const fields = meta[side === "input" ? "input_fields" : "output_fields"];
+  return fields && typeof fields === "object" && !Array.isArray(fields) ? fields : {};
+}
+function typeChipsHtml(names) {
+  return (names || []).map(name =>
+    `<span class="type-chip" style="${tagStyle(String(name))}" title="${esc(name)}">${esc(name)}</span>`).join("");
+}
+function ioSequenceHtml(span, isNode) {
+  const inputs = spanTypeNames(span, "input");
+  const outputs = spanTypeNames(span, "output");
+  if (!inputs.length && !outputs.length) return "";
+  const parts = [];
+  if (inputs.length) {
+    parts.push((isNode ? '<span class="io-label">on</span>' : "") +
+      `<span class="io-chips">${typeChipsHtml(inputs)}</span>`);
+  }
+  parts.push('<span class="io-arrow" aria-hidden="true">→</span>');
+  if (outputs.length) {
+    parts.push((isNode ? '<span class="io-label">out</span>' : "") +
+      `<span class="io-chips">${typeChipsHtml(outputs)}</span>`);
+  }
+  return `<span class="io-seq">${parts.join("")}</span>`;
+}
+function stepChipHtml(step) {
+  if (!step) return "";
+  return `<span class="step-chip">step <b>${esc(step)}</b></span>`;
+}
 function artifactItems(span, heading, side) {
   const value = side === "input" ? span.input : span.output;
   if (isEmptyValue(value)) return '<span class="faint">—</span>';
   const op = side === "input" ? "read" : "write";
-  const typeLabel = span.kind || (side === "input" ? "input" : "output");
+  const fieldTypes = spanFieldTypes(span, side);
+  const listTypes = spanTypeNames(span, side);
+  const fallbackType = listTypes.length === 1
+    ? listTypes[0]
+    : (span.kind || (side === "input" ? "input" : "output"));
   if (side === "input" && typeof value === "object" && !Array.isArray(value)) {
     return Object.entries(value).map(([key, val]) => {
+      const typeLabel = fieldTypes[key] || fallbackType;
       const meta = typeof val === "object" && val && !Array.isArray(val) && "status" in val ? String(val.status) : "";
       return artifactBlockHtml(op, typeLabel, key, meta, `${span.name} · ${heading} · ${key}`, val);
     }).join("");
@@ -446,14 +488,14 @@ function artifactItems(span, heading, side) {
     // Output is one produced artifact even when it is a structured model.
     return artifactBlockHtml(
       op,
-      typeLabel,
+      fallbackType,
       "result",
       "",
       `${span.name} · ${heading}`,
       value
     );
   }
-  return artifactBlockHtml(op, typeLabel, "value", "", `${span.name} · ${heading}`, value);
+  return artifactBlockHtml(op, fallbackType, "value", "", `${span.name} · ${heading}`, value);
 }
 function metadataArtifact(span) {
   if (!span.metadata || typeof span.metadata !== "object" || !Object.keys(span.metadata).length) return "";
@@ -461,30 +503,42 @@ function metadataArtifact(span) {
     artifactBlockHtml("read", "metadata", "metadata", "", `${span.name} · Metadata`, span.metadata) +
     '</details>';
 }
-function renderSpanNode(span, tree, included, forceOpen, openIds) {
+function renderSpanNode(span, tree, included, forceOpen, openIds, stepName) {
+  const meta = spanMeta(span);
+  const isNode = span.kind === "node";
+  const step = isNode ? span.name : (meta.step || stepName || "");
   const children = (tree.children.get(span.id) || []).filter(child => included.has(child.id));
   const desc = descendants(span, tree, included);
   const toolN = desc.filter(s => s.kind === "tool").length;
   const llmN = desc.filter(s => s.kind === "llm").length;
   const otherN = desc.filter(s => s.kind !== "tool" && s.kind !== "llm").length;
-  const subBits = [];
-  if (toolN) subBits.push(num(toolN) + " tool" + (toolN === 1 ? "" : "s"));
-  if (llmN) subBits.push(num(llmN) + " llm");
-  if (otherN) subBits.push(num(otherN) + " nested");
+  const countBits = [];
+  if (desc.length) countBits.push(num(desc.length) + " span" + (desc.length === 1 ? "" : "s"));
+  if (toolN) countBits.push(num(toolN) + " tool" + (toolN === 1 ? "" : "s"));
+  if (llmN) countBits.push(num(llmN) + " llm");
+  if (otherN) countBits.push(num(otherN) + " nested");
   const cls = span.status === "error" ? "err" : (span.status === "interrupted" ? "amber" : "ok");
+  const dotCls = span.status === "error" || span.error ? "err" : (span.status === "interrupted" ? "amber" : "ok");
   const open = forceOpen.has(span.id) || openIds.has(span.id) ? " open" : "";
   const headings = artifactHeadings(span.kind);
+  const ioSeq = ioSequenceHtml(span, isNode);
+  const stepChip = stepChipHtml(step);
+  const statusBadge = span.status !== "success"
+    ? `<span class="badge ${cls}"><span class="dot"></span>${esc(span.status)}</span>`
+    : "";
   const nested = children.length
-    ? `<div class="nested-spans"><div class="nested-title">${children.length} nested step${children.length === 1 ? "" : "s"} inside this ${esc(span.kind || "span")}</div>${children.map(child => renderSpanNode(child, tree, included, forceOpen, openIds)).join("")}</div>`
+    ? `<div class="nested-spans"><div class="nested-title">${children.length} nested step${children.length === 1 ? "" : "s"} inside this ${esc(span.kind || "span")}</div>${children.map(child => renderSpanNode(child, tree, included, forceOpen, openIds, step)).join("")}</div>`
     : "";
   return `<details class="node span-card kind-${esc(span.kind || "node")}" data-span-id="${esc(span.id)}"${open}>` +
     '<summary>' +
     '<span class="caret">▸</span>' +
-    `<span class="s-dot ${span.status === "error" || span.error ? "err" : "ok"}"></span>` +
+    `<span class="s-dot ${dotCls}" title="${esc(span.status)}"></span>` +
     `<span class="nid">${esc(span.name)}</span>` +
-    `<span class="cx-kind ${spanKindClass(span.kind)}">${esc(String(span.kind || "span").toUpperCase())}</span>` +
-    `<span class="badge ${cls}"><span class="dot"></span>${esc(span.status)}</span>` +
-    (subBits.length ? `<span class="span-nested-count">${esc(subBits.join(" · "))}</span>` : "") +
+    (isNode ? "" : `<span class="cx-kind ${spanKindClass(span.kind)}">${esc(String(span.kind || "span").toUpperCase())}</span>`) +
+    ioSeq +
+    stepChip +
+    statusBadge +
+    (countBits.length ? `<span class="span-nested-count">${esc(countBits.join(" · "))}</span>` : "") +
     `<span class="stat span-stat">${esc(fmtMs(span.duration_ms))}</span>` +
     '</summary>' +
     '<div class="node-body">' +
@@ -555,9 +609,14 @@ function renderWork() {
   $("work-note").innerHTML = note;
   const openIds = new Set();
   const openKey = "fa-open-spans-" + TRACE_ID;
-  try { const raw = sessionStorage.getItem(openKey); if (raw) JSON.parse(raw).forEach(id => openIds.add(id)); } catch (e) {}
+  let hasSavedOpen = false;
+  try {
+    const raw = sessionStorage.getItem(openKey);
+    if (raw) { hasSavedOpen = true; JSON.parse(raw).forEach(id => openIds.add(id)); }
+  } catch (e) {}
+  if (!hasSavedOpen) spans.forEach(s => { if (s.kind === "node") openIds.add(s.id); });
   $("spans").innerHTML = fs.included.size
-    ? tree.roots.map(root => renderSpanNode(root, tree, fs.included, fs.forceOpen, openIds)).join("")
+    ? tree.roots.map(root => renderSpanNode(root, tree, fs.included, fs.forceOpen, openIds, "")).join("")
     : '<div class="empty">No spans match the current filter.</div>';
   bindArtifactTargets($("spans"));
   $("spans").querySelectorAll("details.span-card").forEach(d => d.addEventListener("toggle", () => {

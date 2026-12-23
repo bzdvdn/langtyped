@@ -21,11 +21,12 @@ from .callback_payloads import (
     _retriever_output,
     _tool_name,
 )
+from .io_types import runtime_type_names
 from .pricing import attach_cost
 from .redact import redact_text_value, redact_value
 from .serialize import format_error
 from .store import elapsed_ms, now_iso
-from .tracer import ActiveTrace, current_parent_span_id, current_trace
+from .tracer import ActiveTrace, current_parent_span_id, current_step, current_trace
 
 
 @dataclass
@@ -70,6 +71,10 @@ class TracerCallbackHandler(BaseCallbackHandler):
         if active is None:
             return
         parent_id: str | None = None
+        start_metadata = dict(metadata or {})
+        step = current_step()
+        if step is not None and "step" not in start_metadata:
+            start_metadata["step"] = step
         with self._lock:
             if parent_run_id is not None:
                 parent = self._pending.get(parent_run_id)
@@ -86,7 +91,7 @@ class TracerCallbackHandler(BaseCallbackHandler):
                 started_at=now_iso(),
                 input=input,
                 parent_id=parent_id,
-                metadata=dict(metadata or {}),
+                metadata=start_metadata,
             )
 
     def _finish(
@@ -109,6 +114,10 @@ class TracerCallbackHandler(BaseCallbackHandler):
             name=pending.name,
             metadata={**pending.metadata, **(metadata or {})},
         )
+        if pending.kind == "tool" and output is not None:
+            output_types = runtime_type_names(output)
+            if output_types and "output_types" not in merged_meta:
+                merged_meta["output_types"] = output_types
         if error is not None:
             status = "error"
             error_text: str | None = redact_text_value(

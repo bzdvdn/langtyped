@@ -208,6 +208,30 @@ def _span_input(plan: NodePlan, kwargs: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _node_span_metadata(plan: NodePlan) -> dict[str, Any]:
+    """Type names for the node span header/chips, derived from annotations."""
+    input_fields: dict[str, str] = {}
+    input_types: list[str] = []
+    for name, field in plan.param_fields.items():
+        label = type_label(field.element_type)
+        input_fields[name] = label
+        if label not in input_types:
+            input_types.append(label)
+    output_types: list[str] = []
+    for binding in plan.output_bindings:
+        label = type_label(binding.output.element_type)
+        if label not in output_types:
+            output_types.append(label)
+    metadata: dict[str, Any] = {
+        "step": plan.target_name,
+        "input_types": input_types,
+        "input_fields": input_fields,
+    }
+    if output_types:
+        metadata["output_types"] = output_types
+    return metadata
+
+
 def _make_async_wrapper(plan: NodePlan) -> Callable[..., Any]:
     spec = plan.spec
     target_name = plan.target_name
@@ -218,6 +242,7 @@ def _make_async_wrapper(plan: NodePlan) -> Callable[..., Any]:
         collector = Outbox() if plan.uses_outbox else None
         if current_trace() is not None:
             with span(target_name, kind="node") as node_span:
+                node_span.add_metadata(**_node_span_metadata(plan))
                 kwargs, consumed = _resolve_kwargs(
                     plan, state, runtime, config, collector
                 )
@@ -268,6 +293,7 @@ def _make_sync_wrapper(plan: NodePlan) -> Callable[..., Any]:
         collector = Outbox() if plan.uses_outbox else None
         if current_trace() is not None:
             with span(target_name, kind="node") as node_span:
+                node_span.add_metadata(**_node_span_metadata(plan))
                 kwargs, consumed = _resolve_kwargs(
                     plan, state, runtime, config, collector
                 )

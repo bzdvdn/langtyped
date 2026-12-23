@@ -28,6 +28,10 @@ class Answer(BaseModel):
     text: str
 
 
+class Receipt(BaseModel):
+    status: str
+
+
 class State(TypedDict, total=False):
     question: Question
     answer: Answer
@@ -322,3 +326,49 @@ def test_manual_span_redacts_via_active_tracer_configuration() -> None:
     assert span_item["input"]["secret"] == "[redacted]"
     assert span_item["output"]["token"] == "[redacted]"
     assert span_item["output"]["visible"] == 1
+
+
+def test_typed_node_and_nested_spans_record_type_metadata_and_step() -> None:
+    store = TraceStore(":memory:")
+    tracer = Tracer(store)
+    traced = trace_graph(build_graph(ModelBox()), tracer=tracer, name="types")
+    traced.invoke({"question": {"text": "hi"}})
+    detail = store.get_trace(store.list_traces()[0]["id"])
+    assert detail is not None
+    spans = detail["spans"]
+    node_span = next(item for item in spans if item["kind"] == "node")
+    llm_span = next(item for item in spans if item["kind"] == "llm")
+    tool_span = next(item for item in spans if item["kind"] == "tool")
+
+    assert node_span["metadata"]["step"] == "answer"
+    assert node_span["metadata"]["input_types"] == ["Question"]
+    assert node_span["metadata"]["input_fields"] == {"question": "Question"}
+    assert node_span["metadata"]["output_types"] == ["Answer"]
+    assert llm_span["metadata"]["step"] == "answer"
+    assert tool_span["metadata"]["step"] == "answer"
+
+
+def test_tool_span_records_pydantic_output_type() -> None:
+    @tool
+    def receipt_tool(order_id: str) -> Receipt:
+        """Return a typed receipt."""
+        return Receipt(status=f"{order_id}:ok")
+
+    def run_tool(question: Question) -> Answer:
+        receipt = receipt_tool.invoke({"order_id": question.text})
+        assert isinstance(receipt, Receipt)
+        return Answer(text=receipt.status)
+
+    builder = StateGraph(State)
+    builder.add_node("run", typed_node(run_tool, state_schema=State))
+    builder.add_edge(START, "run")
+    builder.add_edge("run", END)
+    store = TraceStore(":memory:")
+    tracer = Tracer(store)
+    traced = trace_graph(builder.compile(), tracer=tracer, name="typed-tool")
+    traced.invoke({"question": {"text": "A1"}})
+    detail = store.get_trace(store.list_traces()[0]["id"])
+    assert detail is not None
+    tool_span = next(item for item in detail["spans"] if item["kind"] == "tool")
+    assert tool_span["metadata"]["output_types"] == ["Receipt"]
+    assert tool_span["metadata"]["step"] == "run_tool"

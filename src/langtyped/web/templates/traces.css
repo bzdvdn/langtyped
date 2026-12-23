@@ -379,7 +379,7 @@ details.agent .cf-label{text-transform:none;letter-spacing:0;font-size:11px;}
 details.node{border:1px solid var(--border);border-left:3px solid var(--span);border-radius:var(--r-sm);background:var(--panel);overflow:hidden;}
 details.node summary{display:flex;align-items:center;gap:8px;padding:6px 10px;cursor:pointer;font-size:13px;min-width:0;}
 details.node summary:hover{background:var(--hover);}
-.s-dot{width:9px;height:9px;border-radius:50%;flex:none;} .s-dot.ok{background:var(--ok);} .s-dot.err{background:var(--err);}
+.s-dot{width:9px;height:9px;border-radius:50%;flex:none;} .s-dot.ok{background:var(--ok);} .s-dot.err{background:var(--err);} .s-dot.amber{background:var(--warn);}
 .nid{font-family:var(--mono);font-weight:600;}
 .ntype{color:var(--muted);font-family:var(--mono);font-size:12px;}
 .stat{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums;margin-left:auto;white-space:nowrap;flex:none;}
@@ -574,7 +574,7 @@ details.span-card.kind-tool { border-left-color: var(--tool); }
 details.span-card.kind-retriever { border-left-color: var(--rag); }
 details.span-card.kind-embedding { border-left-color: var(--embed); }
 details.span-card.kind-index { border-left-color: var(--index); }
-details.span-card > summary { list-style: none; display: flex; align-items: center; gap: 8px; padding: 6px 10px; cursor: pointer; font-size: 13px; min-width: 0; }
+details.span-card > summary { list-style: none; display: flex; align-items: center; flex-wrap: wrap; row-gap: 4px; gap: 8px; padding: 7px 10px; cursor: pointer; font-size: 13px; min-width: 0; }
 details.span-card > summary::-webkit-details-marker { display: none; }
 details.span-card > summary:hover { background: var(--hover); }
 details.span-card[open] > summary .caret { transform: rotate(90deg); }
@@ -617,3 +617,14 @@ details.span-card.flash { box-shadow: 0 0 0 2px var(--accent); }
 .artifact-block .io-more { margin-top: 8px; }
 span.art-open, .adata-preview { outline-offset: 2px; }
 span.art-open:focus-visible, .adata-preview:focus-visible { outline: 2px solid var(--accent); }
+
+/* ---------- typed span chips (I/O types + step) ---------- */
+.io-seq { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 5px; min-width: 0; }
+.io-label { color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .2px; }
+.io-arrow { color: var(--faint); font-size: 12px; }
+.io-chips { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.type-chip { display: inline-flex; align-items: center; border: 1px solid transparent; border-radius: 6px; padding: 1px 7px; font-family: var(--mono); font-size: 11px; line-height: 1.55; max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.step-chip { display: inline-flex; align-items: center; gap: 4px; border: 1px solid transparent; border-radius: 6px; padding: 1px 7px; font-family: var(--mono); font-size: 11px; line-height: 1.55; background: var(--ok-soft); color: var(--ok); white-space: nowrap; }
+.step-chip b { font-weight: 650; }
+details.span-card > summary .nid { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 280px; }
+@media (max-width: 760px) { details.span-card > summary .nid { max-width: 160px; } }

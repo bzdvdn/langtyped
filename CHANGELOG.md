@@ -60,6 +60,10 @@ Initial public release.
     tool/retriever spans, manual `span()`, `TracedEmbeddings`/
     `TracedVectorStore`/`@traced`, redaction, pricing, bounded payloads and
     OTLP/HTTP JSON export.
+  - Typed span metadata: node spans record `step`, `input_types`/`input_fields`
+    and output type names from handler annotations; nested LangChain LLM/tool
+    spans inherit `step`; manual spans derive runtime type names for the
+    dashboard's `on … → out …` type chips, step badges and typed artifact labels.
   - FastAPI trace dashboard/router: paginated/filterable `/api/traces` + stats,
     configurable `TraceColumn` columns, sorting, full-trace JSON export, review
     tags/notes (single + bulk), sessions view/delete, `/traces/{id}` and

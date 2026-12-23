@@ -104,6 +104,12 @@ langtyped-dashboard --db langtyped_traces.db --port 8000 \
 
 - UI: `/traces` (список/фильтры/сортировка), `/traces/{id}` (shareable
   deep-link), `/sessions` (сессии по `session_id` из metadata/`thread_id`).
+  Дерево `Work` на странице трейса рисует типизированные I/O-чипы
+  (`on … → out …`) и бейджи `step`: `typed_node` пишет имена входных/выходных
+  типов и `input_fields` из аннотаций в metadata спана, вложенные LLM/tool
+  спаны наследуют `step`, а ручные `span()` подставляют runtime-имена
+  Pydantic/enum типов. Старые трейсы без этой metadata по-прежнему
+  показывают имена шагов и payload'ы.
 - Read API: `GET /api/traces` возвращает `{items, total, limit, offset,
   stats}` с фильтрами `q`, `status`, `name`, `kind`, `tag`, `thread_id`,
   `session_id`, сортировкой `sort` (`started_at`, `finished_at`,

@@ -309,6 +309,8 @@ def test_trace_router_pagination_export_tags_sessions_and_deep_links() -> None:
         assert f"const TRACE_ID = {json.dumps(first)};" in detail_page.text
         assert "Review" in detail_page.text
         assert "Work" in detail_page.text
+        assert "spanTypeNames" in detail_page.text
+        assert "step-chip" in detail_page.text
         assert client.get("/traces/missing").status_code == 404
         sessions_page = client.get("/sessions")
         assert sessions_page.status_code == 200
