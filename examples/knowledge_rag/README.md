@@ -1,6 +1,6 @@
 # Knowledge / RAG example
 
-Code-first RAG on `fast_assistant.knowledge`: markdown ingestion → heading-aware
+Code-first RAG on `langtyped.knowledge`: markdown ingestion → heading-aware
 chunking → embeddings → SQLite/in-memory vector + BM25 index → hybrid retrieval
 → prompt context → tracing in `/traces` → retrieval evaluation.
 
@@ -16,9 +16,9 @@ The offline demo uses `HashEmbedder` and `MemoryIndex`; production code swaps in
 a LangChain provider and `SqliteIndex`:
 
 ```python
-from fast_assistant import KnowledgeBase, SqliteIndex, init_embedder
+from langtyped import KnowledgeBase, SqliteIndex, init_embedder
 
-# fast_assistant[langchain] installs langchain + langchain-openai
+# langtyped[langchain] installs langchain + langchain-openai
 embedder = init_embedder("openai:text-embedding-3-small")  # uses OPENAI_API_KEY
 # or pass any LangChain Embeddings object directly:
 # from langchain_openai import OpenAIEmbeddings
@@ -30,13 +30,13 @@ hits = kb.search("How long do refunds take?", top_k=4, hybrid=True)
 ```
 
 - Provider packages are LangChain integrations (`langchain-openai`,
-  `langchain-huggingface`, `langchain-ollama`, ...). `fast_assistant` does not
+  `langchain-huggingface`, `langchain-ollama`, ...). `langtyped` does not
   reimplement provider HTTP clients.
 - `hybrid=True` fuses dense + BM25 ranks with reciprocal rank fusion; optional
   `filters=`, `source_id=`, `min_score=`, `max_per_document=`, `mmr=MMR(...)`
   and sync `rerank=` callables are supported.
 - Every ingest/query runs as nested `index` / `embedding` / `retriever` spans
-  visible in the fast_assistant `/traces` dashboard (nested under typed nodes
+  visible in the langtyped `/traces` dashboard (nested under typed nodes
   when called from a graph).
 - `kb.as_tool()` returns a `@typed_tool` LangChain tool for `create_agent`.
 - `assistant.py`/`web.py` wire that tool into LangChain `create_agent` →
@@ -53,7 +53,7 @@ hits = kb.search("How long do refunds take?", top_k=4, hybrid=True)
 
 ```python
 import os
-from fast_assistant import ConfluenceConnector, GitLabConnector, S3Connector
+from langtyped import ConfluenceConnector, GitLabConnector, S3Connector
 
 gitlab = GitLabConnector(
     group="platform",
@@ -75,7 +75,7 @@ s3 = S3Connector("docs-bucket", prefix="handbook/", extensions=(".md", ".txt"))
 kb.ingest_connector(s3, source_id="handbook-s3")
 ```
 
-  Extras: `fast_assistant[knowledge]` (`httpx`) for GitLab/Confluence/HTTP,
-  `fast_assistant[knowledge-s3]` for boto3, `knowledge-gcs` / `knowledge-azure`
+  Extras: `langtyped[knowledge]` (`httpx`) for GitLab/Confluence/HTTP,
+  `langtyped[knowledge-s3]` for boto3, `knowledge-gcs` / `knowledge-azure`
   for GCS/Azure. Listing fingerprints live in `MemoryIndex`/`SqliteIndex`, so a
   second sync skips unchanged documents and reconciles deletions.

@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from fast_assistant import (
+from langtyped import (
     PROVENANCE_CHANNEL,
     RecordingChatModel,
     ReplayChatModel,

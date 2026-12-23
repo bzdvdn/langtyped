@@ -10,7 +10,7 @@ from __future__ import annotations
 import threading
 from typing import Any
 
-from fast_assistant import span
+from langtyped import span
 
 from .llm import LLMClient
 from .models import (

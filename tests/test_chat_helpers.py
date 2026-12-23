@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from langgraph.graph import END, START
 from pydantic import BaseModel
 
-from fast_assistant import (
+from langtyped import (
     HashEmbedder,
     KnowledgeBase,
     MemoryIndex,
@@ -21,8 +21,8 @@ from fast_assistant import (
     TypedGraph,
     assistant_state,
 )
-from fast_assistant.chat import ChatAssistant
-from fast_assistant.web import create_chat_app
+from langtyped.chat import ChatAssistant
+from langtyped.web import create_chat_app
 
 
 class Question(BaseModel):

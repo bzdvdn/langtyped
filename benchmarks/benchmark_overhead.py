@@ -1,4 +1,4 @@
-"""Micro-benchmark: fast_assistant wrapper overhead and checkpoint state size.
+"""Micro-benchmark: langtyped wrapper overhead and checkpoint state size.
 
 Run:  .venv/bin/python benchmarks/benchmark_overhead.py --nodes 50 --iterations 100
 """
@@ -15,7 +15,7 @@ from typing import Annotated, Any, TypedDict
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel
 
-from fast_assistant import (
+from langtyped import (
     PROVENANCE_CHANNEL,
     bounded_provenance_reducer,
     provenance_reducer,
@@ -38,12 +38,12 @@ class RawHistoryState(TypedDict, total=False):
 
 class TypedFullState(TypedDict, total=False):
     counter: Counter
-    __fast_assistant_provenance__: Annotated[list[dict[str, Any]], provenance_reducer]
+    __langtyped_provenance__: Annotated[list[dict[str, Any]], provenance_reducer]
 
 
 class TypedBoundedState(TypedDict, total=False):
     counter: Counter
-    __fast_assistant_provenance__: Annotated[
+    __langtyped_provenance__: Annotated[
         list[dict[str, Any]], bounded_provenance_reducer(20)
     ]
 
@@ -165,11 +165,11 @@ def main() -> None:
         f"({raw_hist_ms * 1000 / args.nodes:6.1f} us/node)"
     )
     print(
-        f"fast_assistant (full provenance):{typed_full_ms:8.3f} ms/run  "
+        f"langtyped (full provenance):{typed_full_ms:8.3f} ms/run  "
         f"({typed_full_ms * 1000 / args.nodes:6.1f} us/node)"
     )
     print(
-        f"fast_assistant (bounded 20):     {typed_bounded_ms:8.3f} ms/run  "
+        f"langtyped (bounded 20):     {typed_bounded_ms:8.3f} ms/run  "
         f"({typed_bounded_ms * 1000 / args.nodes:6.1f} us/node)"
     )
     print(f"overhead vs raw minimal:    {typed_full_ms / raw_ms:8.2f}x")
@@ -189,10 +189,10 @@ def main() -> None:
     print(f"final JSON state bytes after {size_nodes} nodes:")
     print(f"  raw minimal:               {json_bytes(raw_state):9d}")
     print(f"  raw + list history:        {json_bytes(raw_hist_state):9d}")
-    print(f"  fast_assistant full provenance: {json_bytes(typed_full_state):9d}")
-    print(f"  fast_assistant bounded (20):    {json_bytes(typed_bounded_state):9d}")
+    print(f"  langtyped full provenance: {json_bytes(typed_full_state):9d}")
+    print(f"  langtyped bounded (20):    {json_bytes(typed_bounded_state):9d}")
     print(
-        "  fast_assistant provenance records: "
+        "  langtyped provenance records: "
         f"full={len(typed_full_state[PROVENANCE_CHANNEL])}, "
         f"bounded={len(typed_bounded_state[PROVENANCE_CHANNEL])}"
     )

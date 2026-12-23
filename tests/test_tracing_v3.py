@@ -13,7 +13,7 @@ from langchain_core.language_models.fake_chat_models import FakeListChatModel
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel
 
-from fast_assistant import (
+from langtyped import (
     ModelPrice,
     Pricing,
     ResourceRegistry,
@@ -22,9 +22,9 @@ from fast_assistant import (
     span,
     typed_node,
 )
-from fast_assistant.tracing import build_otlp_payload, export_otlp
-from fast_assistant.tracing.pricing import attach_cost
-from fast_assistant.web import create_dashboard_app
+from langtyped.tracing import build_otlp_payload, export_otlp
+from langtyped.tracing.pricing import attach_cost
+from langtyped.web import create_dashboard_app
 
 
 class Question(BaseModel):
@@ -217,7 +217,7 @@ def test_otlp_export_payload_structure_and_http_post() -> None:
     }
     assert resource_attrs["service.name"] == {"stringValue": "svc"}
     scope_spans = resource_spans[0]["scopeSpans"][0]
-    assert scope_spans["scope"] == {"name": "fast_assistant", "version": "test-version"}
+    assert scope_spans["scope"] == {"name": "langtyped", "version": "test-version"}
     spans = scope_spans["spans"]
     assert len(spans) == 2
     root, child = spans
@@ -231,13 +231,13 @@ def test_otlp_export_payload_structure_and_http_post() -> None:
     assert child["name"] == "llm"
     assert child["status"] == {"code": "STATUS_CODE_OK"}
     child_attrs = {attr["key"]: attr["value"] for attr in child["attributes"]}
-    assert child_attrs["fast_assistant.kind"] == {"stringValue": "llm"}
+    assert child_attrs["langtyped.kind"] == {"stringValue": "llm"}
     assert child_attrs["gen_ai.request.model"] == {"stringValue": "gpt-4o"}
     assert child_attrs["gen_ai.usage.input_tokens"] == {"intValue": "1000"}
     assert child_attrs["gen_ai.usage.output_tokens"] == {"intValue": "500"}
-    assert child_attrs["fast_assistant.cost_usd"] == {"doubleValue": 0.007}
-    assert child_attrs["fast_assistant.output"] == {"stringValue": "hello"}
-    assert "fast_assistant.metadata.tags" in child_attrs
+    assert child_attrs["langtyped.cost_usd"] == {"doubleValue": 0.007}
+    assert child_attrs["langtyped.output"] == {"stringValue": "hello"}
+    assert "langtyped.metadata.tags" in child_attrs
     assert all(span["startTimeUnixNano"].isdigit() for span in spans)
     assert all(span["endTimeUnixNano"].isdigit() for span in spans)
 

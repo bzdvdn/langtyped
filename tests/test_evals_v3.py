@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from fast_assistant import (
+from langtyped import (
     EvalCase,
     JudgeBudget,
     JudgeBudgetExceeded,
@@ -15,7 +15,7 @@ from fast_assistant import (
     exact_match,
     llm_judge,
 )
-from fast_assistant.evals.cli import main as eval_cli
+from langtyped.evals.cli import main as eval_cli
 
 
 def test_judge_cache_reuses_verdicts_before_budget() -> None:
@@ -140,7 +140,7 @@ def test_html_report_escapes_content_and_cli_show_html(tmp_path, capsys) -> None
     )
     html = report.to_html()
     assert html.startswith("<!doctype html>")
-    assert "fast_assistant eval" in html
+    assert "langtyped eval" in html
     assert "&lt;case-1&gt;" in html
     assert "<case-1>" not in html
     assert "<script>alert(1)</script>" not in html

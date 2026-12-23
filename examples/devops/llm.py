@@ -447,15 +447,13 @@ def _build_chat_model(config: LLMConfig) -> BaseChatModel:
     except ImportError as exc:
         raise LLMError(
             "LLMClient requires the 'langchain' extra (langchain-openai); "
-            "install fast_assistant[langchain]"
+            "install langtyped[langchain]"
         ) from exc
     base_url = config.base_url
     if base_url.endswith("/chat/completions"):
         base_url = base_url[: -len("/chat/completions")]
     headers = (
-        {"X-Title": "fast_assistant devops"}
-        if config.provider == "openrouter"
-        else None
+        {"X-Title": "langtyped devops"} if config.provider == "openrouter" else None
     )
     return ChatOpenAI(
         model=config.model,

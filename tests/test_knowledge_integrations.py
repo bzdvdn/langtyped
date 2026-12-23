@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 from langchain_core.documents import Document as LangChainDocument
 
-from fast_assistant import (
+from langtyped import (
     ConfigError,
     HashEmbedder,
     InMemoryConnector,
@@ -23,7 +23,7 @@ from fast_assistant import (
     evaluate_rag,
     evaluate_rag_async,
 )
-from fast_assistant.knowledge import cosine_similarity
+from langtyped.knowledge import cosine_similarity
 
 
 class FakeVectorStore:

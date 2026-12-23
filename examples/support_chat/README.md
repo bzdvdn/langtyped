@@ -1,7 +1,7 @@
 # Northstar Support — FastAPI web chat with HITL approval
 
 A small refund-support application built with `typed_node`, `TypedGraph`,
-`ChatAssistant` and the pluggable FastAPI routers from `fast_assistant.web`.
+`ChatAssistant` and the pluggable FastAPI routers from `langtyped.web`.
 
 ```text
 Question

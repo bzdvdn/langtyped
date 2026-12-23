@@ -6,13 +6,13 @@ from typing import Any
 
 import pytest
 
-from fast_assistant import (
+from langtyped import (
     Tracer,
     TraceStore,
     TypedTool,
     format_context,
 )
-from fast_assistant.knowledge import (
+from langtyped.knowledge import (
     MMR,
     AutoChunker,
     CachingEmbedder,

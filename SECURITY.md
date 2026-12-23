@@ -15,10 +15,10 @@ repository's private security advisory channel and include:
 
 ## Trust boundaries and deployment guidance
 
-`fast_assistant` is a library, not a hardened multi-tenant service. Keep these
+`langtyped` is a library, not a hardened multi-tenant service. Keep these
 boundaries explicit in production:
 
-- **Web routers and examples** (`fast_assistant.web`): FastAPI is an optional `web`
+- **Web routers and examples** (`langtyped.web`): FastAPI is an optional `web`
   extra and is imported lazily. `create_chat_router` accepts `request_factory`
   for authentication/context; examples using `X-User` are demo auth only.
   Frontends are app-owned static files mounted with `StaticFiles`; review CORS,
@@ -28,7 +28,7 @@ boundaries explicit in production:
   Keys are never returned by `/api/config`, trace spans or logs; shell
   environment variables override `.env`. Use a secret manager and file
   permissions in production, and do not commit `.env`.
-- **Trace dashboard / router** (`create_trace_router`, `fast_assistant-dashboard`):
+- **Trace dashboard / router** (`create_trace_router`, `langtyped-dashboard`):
   exposes trace payloads, filtered full-trace export, review tag mutations,
   session deletion and delete/prune endpoints. Without `username`/`password`
   it has no authentication; the standalone CLI binds to `127.0.0.1` by default.
@@ -50,7 +50,7 @@ boundaries explicit in production:
   but redaction is best-effort and cannot detect arbitrary opaque secrets.
   Avoid putting credentials in inputs/outputs; configure a stricter
   `Redactor` or disable payload capture where needed.
-- **Eval configs** (`fast_assistant-eval run`): configs resolve `module:attribute`
+- **Eval configs** (`langtyped-eval run`): configs resolve `module:attribute`
   references with `importlib`. Treat eval configs and target modules as trusted
   code and validate them before running in CI.
 - **Replay recordings**: `RecordingChatModel`/`RecordingTool` JSONL files and
@@ -67,7 +67,7 @@ boundaries explicit in production:
   history/pending HITL payloads and LangGraph checkpoints. Keep DSNs in
   environment/secrets, use a least-privilege DB role, restrict schema/table
   permissions, and apply retention to trace tables. PostgreSQL tests read
-  `FAST_ASSISTANT_POSTGRES_DSN`; never point CI/local tests at production DBs.
+  `LANGTYPED_POSTGRES_DSN`; never point CI/local tests at production DBs.
 
 See `README.md` for general operational limits of outbox, replay and
 checkpoint reconstruction.

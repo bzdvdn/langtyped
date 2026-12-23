@@ -6,8 +6,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from fast_assistant import TraceStore
-from fast_assistant.web import create_dashboard_app, create_trace_router
+from langtyped import TraceStore
+from langtyped.web import create_dashboard_app, create_trace_router
 
 
 def _seeded_store() -> tuple[TraceStore, str, str, str]:
@@ -211,7 +211,7 @@ def test_trace_router_pagination_export_tags_sessions_and_deep_links() -> None:
         assert exported.status_code == 200
         assert (
             exported.headers["content-disposition"]
-            == 'attachment; filename="fast_assistant-traces.json"'
+            == 'attachment; filename="langtyped-traces.json"'
         )
         bundle = exported.json()
         assert bundle["count"] == 1
@@ -301,18 +301,18 @@ def test_trace_router_pagination_export_tags_sessions_and_deep_links() -> None:
         # HTML pages and deep links.
         traces_page = client.get("/traces")
         assert traces_page.status_code == 200
-        assert "fast_assistant traces" in traces_page.text
+        assert "langtyped traces" in traces_page.text
         assert 'const BASE = "";' in traces_page.text
         detail_page = client.get(f"/traces/{first}")
         assert detail_page.status_code == 200
-        assert "fast_assistant traces" in detail_page.text
+        assert "langtyped traces" in detail_page.text
         assert f"const TRACE_ID = {json.dumps(first)};" in detail_page.text
         assert "Review" in detail_page.text
         assert "Work" in detail_page.text
         assert client.get("/traces/missing").status_code == 404
         sessions_page = client.get("/sessions")
         assert sessions_page.status_code == 200
-        assert "fast_assistant sessions" in sessions_page.text
+        assert "langtyped sessions" in sessions_page.text
         assert "Search sessions" in sessions_page.text
 
         deleted_session = client.delete("/api/sessions/sess-a")

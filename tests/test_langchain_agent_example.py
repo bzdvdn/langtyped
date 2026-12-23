@@ -12,7 +12,7 @@ from langchain.agents import create_agent
 from langchain_core.messages import HumanMessage
 from langchain_core.tools import tool
 
-from fast_assistant import (
+from langtyped import (
     RecordingTool,
     ReplayMiss,
     ReplayTool,

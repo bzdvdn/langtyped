@@ -10,7 +10,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command
 from pydantic import BaseModel
 
-from fast_assistant import (
+from langtyped import (
     Tracer,
     TraceStore,
     ask,
@@ -18,7 +18,7 @@ from fast_assistant import (
     trace_graph,
     typed_node,
 )
-from fast_assistant.web import create_dashboard_app
+from langtyped.web import create_dashboard_app
 
 
 class Question(BaseModel):
@@ -84,7 +84,7 @@ def test_trace_store_roundtrip_truncation_and_delete() -> None:
 
     detail = store.get_trace(trace_id)
     assert detail is not None
-    assert detail["input"]["__fast_assistant_truncated__"] is True
+    assert detail["input"]["__langtyped_truncated__"] is True
     assert detail["output"] == {"done": True}
     assert detail["metadata"] == {"env": "test"}
     assert len(detail["spans"]) == 1
@@ -249,7 +249,7 @@ def test_dashboard_serves_html_and_json_api(tmp_path) -> None:
 
     with TestClient(create_dashboard_app(store)) as client:
         html = client.get("/traces").text
-        assert "fast_assistant traces" in html
+        assert "langtyped traces" in html
         assert "/api/traces" in html
         assert client.get("/health").json() == {"ok": True, "traces": 1}
         traces = client.get("/api/traces?limit=10").json()["items"]

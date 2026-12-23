@@ -11,7 +11,7 @@ tracing core, evals и OTLP используют только стандартн
 
 ## 1. Продуктовая граница
 
-**`fast_assistant` — тонкий типизированный/операционный слой для существующих
+**`langtyped` — тонкий типизированный/операционный слой для существующих
 LangGraph-графов.** Основная единица авторского API — `typed_node`: он
 компилирует Python-обработчик в обычный узел LangGraph, не меняя схему
 состояния, рёбра, checkpointer, `Command`/`Send`, `interrupt`, стриминг и
@@ -46,7 +46,7 @@ LangGraph-графов.** Основная единица авторского A
   `retry_failed` делегируют outbox-хелперам.
 - **Provenance opt-in.** `@assistant_state(provenance_limit=n)` на `TypedDict`
   (или ручное поле
-  `__fast_assistant_provenance__: Annotated[list[dict[str, Any]], provenance_reducer]`)
+  `__langtyped_provenance__: Annotated[list[dict[str, Any]], provenance_reducer]`)
   включает детерминированные контент-адресуемые артефакты, рёбра
   (`derived_from` / `Relate("...")`) и обновления `Command`. `state_provenance`,
   `provenance_report` (JSON/Markdown) и `verify_provenance` дают запрос, аудит и
@@ -54,7 +54,7 @@ LangGraph-графов.** Основная единица авторского A
 
 ## 3. Хэширование, replay и outbox
 
-- **Каноническое хэширование (`fast_assistant.hashing`).** Сортированный компактный
+- **Каноническое хэширование (`langtyped.hashing`).** Сортированный компактный
   UTF-8 JSON, только конечные числа (`CanonicalizationError` для NaN/Infinity),
   детерминированные множества, рекурсивная поддержка Pydantic/dataclass/enum/
   datetime/bytes, явное исключение `transient_fields`, отказ при коллизиях
@@ -75,7 +75,7 @@ LangGraph-графов.** Основная единица авторского A
   `state_at_checkpoint` читают чекпоинты LangGraph без выполнения узлов.
 - **Outbox.** `OutboxAction` (`id`, `kind`, `key`, канонический `payload`,
   `status`, `attempts`, `error`) живёт в опциональном
-  `__fast_assistant_outbox__: Annotated[list[OutboxAction], outbox_reducer]`
+  `__langtyped_outbox__: Annotated[list[OutboxAction], outbox_reducer]`
   (канал добавляется автоматически через `@assistant_state(outbox=True)`).
   `id` выводится из `(kind, key)`. `Outbox.act/enqueue` собирают намерения
   внутри `typed_node`; действия коммитятся атомарно с результатом узла и
@@ -91,7 +91,7 @@ LangGraph-графов.** Основная единица авторского A
 ## 4. Модули
 
 ```
-src/fast_assistant/
+src/langtyped/
   annotations.py       Inject/Injected/Depends/Channel/Relate/ResourceKey
   errors.py            ContractError, Missing*Error, GateFailure,
                        JudgeBudgetExceeded, MissingDispatcherError
@@ -159,7 +159,7 @@ src/fast_assistant/
     runner.py          evaluate/evaluate_async/evaluate_graph*
     baseline.py        compare_reports, ReportDiff, BaselineGate
     config.py          JSON/TOML config runner (`module:attr` refs)
-    cli.py             fast_assistant-eval run/gate/diff/show
+    cli.py             langtyped-eval run/gate/diff/show
 ```
 
 Направление зависимостей: `typed_node`/`TypedGraph` → state/injection/outbox →
@@ -180,7 +180,7 @@ tracing-хелперы; `replay` использует `state_hash` и hashing; o
 - Redaction и обрезка payload (`Redactor`, `max_payload_chars`) выполняются до
   записи; pricing добавляет `cost_usd` для llm/embedding спанов.
 - Web-слой: `ChatAssistant` транспортно-независим (сессии, структурный поток
-  `ChatEvent`, HITL resume, трассы, provenance, outbox). `fast_assistant.web`
+  `ChatEvent`, HITL resume, трассы, provenance, outbox). `langtyped.web`
   лениво импортирует FastAPI и даёт подключаемые роутеры: `create_chat_router`
   (SSE `/api/chat`, `/api/answer`, history, health), `create_trace_router`
   (`/api/traces`, `/api/prune`, SSE `/api/events`, `/traces` UI, опциональный

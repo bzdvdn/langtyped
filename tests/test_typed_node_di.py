@@ -6,7 +6,7 @@ import pytest
 from langgraph.graph import END, StateGraph
 from pydantic import BaseModel
 
-from fast_assistant import (
+from langtyped import (
     START,
     ContractError,
     Injected,
@@ -210,7 +210,7 @@ def test_context_schema_supplies_resources_and_resource_key_by_field() -> None:
 
 
 def test_context_missing_at_runtime_raises_missing_resource() -> None:
-    from fast_assistant import MissingResourceError
+    from langtyped import MissingResourceError
 
     registry = ResourceRegistry()
 

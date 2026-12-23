@@ -1,9 +1,9 @@
-# Документация fast_assistant
+# Документация langtyped
 
 [Индекс документации](README.md) · [Быстрый старт](quickstart.md) · [Руководство](guide.md) · [Эксплуатация](operations.md) · [Миграция](migration.md) · [Архитектура](design.md)  
 [English documentation](../en/README.md)
 
-`fast_assistant` — тонкий типизированный слой для существующих LangGraph-графов:
+`langtyped` — тонкий типизированный слой для существующих LangGraph-графов:
 типизированные сигнатуры узлов, DI по аннотациям, provenance и аудит,
 детерминированный replay, durable outbox, локальный tracing и evals/gates.
 
@@ -32,7 +32,7 @@ from typing import TypedDict
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel
 
-from fast_assistant import ResourceRegistry, typed_node
+from langtyped import ResourceRegistry, typed_node
 
 
 class Question(BaseModel):

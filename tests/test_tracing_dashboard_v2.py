@@ -3,8 +3,8 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from fast_assistant import Tracer, TraceStore
-from fast_assistant.web import create_dashboard_app
+from langtyped import Tracer, TraceStore
+from langtyped.web import create_dashboard_app
 
 
 def test_store_query_filter_prune_and_span_cascade() -> None:
@@ -59,7 +59,7 @@ def test_fastapi_trace_router_search_delete_and_prune_api() -> None:
 
     with TestClient(create_dashboard_app(store)) as client:
         html = client.get("/traces").text
-        assert "fast_assistant traces" in html
+        assert "langtyped traces" in html
         assert "Search traces" in html
         assert "Prune…" in html
         assert "Delete trace" in html

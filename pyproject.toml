@@ -3,16 +3,17 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "fast_assistant"
+name = "langtyped"
 version = "0.1.0"
-description = "FastAPI-style typed nodes, dependency injection, provenance, replay and outbox for LangGraph"
+description = "Typed production layer for LangGraph: nodes, DI, provenance, replay, outbox, tracing, evals and RAG"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [
-    { name = "fast_assistant contributors" },
+    { name = "langtyped contributors" },
 ]
 keywords = [
+    "langtyped",
     "langgraph",
     "langchain",
     "fastapi",
@@ -87,8 +88,8 @@ postgres = [
 ]
 
 [project.scripts]
-fast_assistant-dashboard = "fast_assistant.tracing.dashboard:main"
-fast_assistant-eval = "fast_assistant.evals.cli:main"
+langtyped-dashboard = "langtyped.tracing.dashboard:main"
+langtyped-eval = "langtyped.evals.cli:main"
 
 [tool.setuptools]
 license-files = ["LICENSE"]
@@ -97,7 +98,7 @@ license-files = ["LICENSE"]
 where = ["src"]
 
 [tool.setuptools.package-data]
-fast_assistant = ["py.typed", "web/templates/*.html", "web/templates/*.css"]
+langtyped = ["py.typed", "web/templates/*.html", "web/templates/*.css"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -116,4 +117,4 @@ ignore = ["E501"]
 python_version = "3.11"
 strict = true
 mypy_path = "src"
-packages = ["fast_assistant"]
+packages = ["langtyped"]

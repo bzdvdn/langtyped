@@ -1,9 +1,9 @@
-# fast_assistant documentation
+# langtyped documentation
 
 [Documentation index](README.md) · [Quickstart](quickstart.md) · [Guide](guide.md) · [Operations](operations.md) · [Migration](migration.md) · [Design](design.md)  
 [Русская документация](../ru/README.md)
 
-`fast_assistant` is a thin, typed toolkit for existing LangGraph graphs: typed node
+`langtyped` is a thin, typed toolkit for existing LangGraph graphs: typed node
 signatures, annotation-driven dependency injection, provenance and audit,
 deterministic replay, durable outbox, local-first tracing and evals/gates.
 
@@ -32,7 +32,7 @@ from typing import TypedDict
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel
 
-from fast_assistant import ResourceRegistry, typed_node
+from langtyped import ResourceRegistry, typed_node
 
 
 class Question(BaseModel):

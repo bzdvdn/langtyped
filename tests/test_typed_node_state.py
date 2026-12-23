@@ -11,7 +11,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command
 from pydantic import BaseModel, ValidationError
 
-from fast_assistant import (
+from langtyped import (
     PROVENANCE_CHANNEL,
     Channel,
     ContractError,
@@ -57,7 +57,7 @@ class ProvenanceState(TypedDict, total=False):
     question: Question
     evidence: Annotated[list[Evidence], operator.add]
     answer: Answer
-    __fast_assistant_provenance__: Annotated[list[dict[str, Any]], provenance_reducer]
+    __langtyped_provenance__: Annotated[list[dict[str, Any]], provenance_reducer]
 
 
 def test_fan_in_provenance_and_state_provenance_query() -> None:

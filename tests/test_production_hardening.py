@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel
 
-from fast_assistant import (
+from langtyped import (
     CanonicalizationError,
     ResourceRegistry,
     Tracer,
@@ -20,8 +20,8 @@ from fast_assistant import (
     trace_graph,
     typed_node,
 )
-from fast_assistant.evals.config import run_eval_config_dict
-from fast_assistant.web import create_dashboard_app
+from langtyped.evals.config import run_eval_config_dict
+from langtyped.web import create_dashboard_app
 
 
 class Question(BaseModel):
@@ -149,7 +149,7 @@ def test_eval_config_rejects_non_mapping_case_entries() -> None:
 
 
 def test_export_otlp_closes_internally_created_store(tmp_path, monkeypatch) -> None:
-    import fast_assistant.tracing.otlp as otlp
+    import langtyped.tracing.otlp as otlp
 
     db_path = tmp_path / "traces.db"
     store = TraceStore(db_path)

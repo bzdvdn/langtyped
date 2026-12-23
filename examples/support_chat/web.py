@@ -7,9 +7,9 @@ from pathlib import Path
 
 from fastapi import FastAPI
 
-from fast_assistant import TraceColumn
-from fast_assistant.chat import ChatAssistant
-from fast_assistant.web import create_chat_app
+from langtyped import TraceColumn
+from langtyped.chat import ChatAssistant
+from langtyped.web import create_chat_app
 
 from .graph import build_support_typed_graph
 from .models import Question
@@ -65,9 +65,20 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--traces-db", default="support_traces.db")
+    parser.add_argument(
+        "--timeout-graceful-shutdown",
+        type=int,
+        default=3,
+        help="Seconds to wait for open SSE/HTTP connections on shutdown (default: 3)",
+    )
     args = parser.parse_args(argv)
     app = create_app(traces_db=args.traces_db)
-    uvicorn.run(app, host=args.host, port=args.port)
+    uvicorn.run(
+        app,
+        host=args.host,
+        port=args.port,
+        timeout_graceful_shutdown=args.timeout_graceful_shutdown,
+    )
 
 
 if __name__ == "__main__":

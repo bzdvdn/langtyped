@@ -11,7 +11,7 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
 from langgraph.graph import END, START
 
-from fast_assistant import (
+from langtyped import (
     TypedGraph,
     bounded_provenance_reducer,
     emit,
@@ -28,7 +28,7 @@ class AgentWorkflowState(TypedDict, total=False):
     intent: TicketIntent
     agent_reply: AgentReply
     answer: FinalAnswer
-    __fast_assistant_provenance__: Annotated[
+    __langtyped_provenance__: Annotated[
         list[dict[str, Any]], bounded_provenance_reducer(30)
     ]
 

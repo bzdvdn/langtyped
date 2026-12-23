@@ -16,7 +16,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, ConfigDict
 
-from fast_assistant import (
+from langtyped import (
     PROVENANCE_CHANNEL,
     CanonicalizationError,
     CheckpointView,
@@ -42,7 +42,7 @@ from fast_assistant import (
     verify_run,
     verify_state_hash,
 )
-from fast_assistant.replay import averify_run
+from langtyped.replay import averify_run
 
 
 class Question(BaseModel):
@@ -69,7 +69,7 @@ class ProvenanceState(TypedDict, total=False):
     question: Question
     evidence: Evidence
     answer: Answer
-    __fast_assistant_provenance__: Annotated[list[dict[str, Any]], provenance_reducer]
+    __langtyped_provenance__: Annotated[list[dict[str, Any]], provenance_reducer]
 
 
 def _build_provenance_graph():
@@ -124,7 +124,7 @@ def test_canonical_hashing_domains_transient_fields_and_errors() -> None:
 
 
 def test_frozen_models_are_lru_cached_but_mutable_are_not() -> None:
-    from fast_assistant.state.provenance import _cached_model_hash
+    from langtyped.state.provenance import _cached_model_hash
 
     class FrozenAnswer(BaseModel):
         model_config = ConfigDict(frozen=True)
@@ -251,9 +251,7 @@ def test_multi_input_provenance_report_is_verifiable() -> None:
         question: Question
         evidence: Evidence
         answer: Answer
-        __fast_assistant_provenance__: Annotated[
-            list[dict[str, Any]], provenance_reducer
-        ]
+        __langtyped_provenance__: Annotated[list[dict[str, Any]], provenance_reducer]
 
     def retrieve(question: Question) -> Evidence:
         return Evidence(source="doc.md", text=question.text)
@@ -374,9 +372,7 @@ def test_replay_model_injected_via_resource_registry_and_stable_state_hash(
     class State(TypedDict, total=False):
         question: Question
         answer: Answer
-        __fast_assistant_provenance__: Annotated[
-            list[dict[str, Any]], provenance_reducer
-        ]
+        __langtyped_provenance__: Annotated[list[dict[str, Any]], provenance_reducer]
 
     def answer(question: Question, llm: BaseChatModel) -> Answer:
         return Answer(text=str(llm.invoke(question.text).content))

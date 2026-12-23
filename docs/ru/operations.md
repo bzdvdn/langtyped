@@ -6,9 +6,9 @@
 используйте `:memory:`, для долговременных локальных трасс — файл.
 
 ```python
-from fast_assistant import Tracer, TraceStore, trace_graph
+from langtyped import Tracer, TraceStore, trace_graph
 
-store = TraceStore("fast_assistant_traces.db")
+store = TraceStore("langtyped_traces.db")
 tracer = Tracer(store)                  # redaction включён по умолчанию
 traced = trace_graph(graph, tracer=tracer, name="qa")
 result = traced.invoke(
@@ -33,7 +33,7 @@ result = traced.invoke(
 - **Ручные спаны** для остального:
 
   ```python
-  from fast_assistant import span
+  from langtyped import span
 
   with span("my-step", kind="tool", input={"query": "q"}) as handle:
       value = do_work()
@@ -65,18 +65,18 @@ result = traced.invoke(
   `Pricing.default()` содержит небольшую иллюстративную таблицу цен.
 - `max_payload_chars` ограничивает сохраняемый JSON; слишком большие значения
   сохраняются как
-  `{"__fast_assistant_truncated__": true, "original_chars": ..., "preview": ...}`.
+  `{"__langtyped_truncated__": true, "original_chars": ..., "preview": ...}`.
 
 ## 2. Dashboard (FastAPI, опциональный extra `web`)
 
-Dashboard — FastAPI-приложение/роутер; установите `pip install 'fast_assistant[web]'`
+Dashboard — FastAPI-приложение/роутер; установите `pip install 'langtyped[web]'`
 (`fastapi`, `uvicorn`). Подключайте trace router в свой app:
 
 ```python
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
-from fast_assistant.web import create_chat_router, create_trace_router
+from langtyped.web import create_chat_router, create_trace_router
 
 app = FastAPI(title="Support")
 app.include_router(create_chat_router(assistant, request_factory=...))
@@ -87,16 +87,16 @@ app.mount("/", StaticFiles(directory="web", html=True), name="web")
 Отдельный dashboard:
 
 ```python
-from fast_assistant.web import create_dashboard_app, serve_dashboard
+from langtyped.web import create_dashboard_app, serve_dashboard
 
-app = create_dashboard_app("fast_assistant_traces.db", prune_days=30, keep_last=1000)
-serve_dashboard("fast_assistant_traces.db", host="127.0.0.1", port=8000)
+app = create_dashboard_app("langtyped_traces.db", prune_days=30, keep_last=1000)
+serve_dashboard("langtyped_traces.db", host="127.0.0.1", port=8000)
 ```
 
 CLI:
 
 ```bash
-fast_assistant-dashboard --db fast_assistant_traces.db --port 8000 \
+langtyped-dashboard --db langtyped_traces.db --port 8000 \
   --prune-days 30 --keep-last 1000 --username admin --password secret
 ```
 
@@ -125,12 +125,17 @@ fast_assistant-dashboard --db fast_assistant_traces.db --port 8000 \
   `GET /api/events` (SSE-поток изменений + периодические keepalive-комментарии),
   `/health` (отдельный app).
 
+`serve_dashboard(..., timeout_graceful_shutdown=3)` и CLI `langtyped-dashboard`
+(по умолчанию 3с, `--timeout-graceful-shutdown`) ограничивают graceful shutdown,
+если браузер держит открытым SSE `/api/events` или streaming-чат: Ctrl+C завершает
+процесс предсказуемо, а не ждёт соединение бесконечно.
+
 `create_trace_router(..., username=..., password=...)` включает HTTP Basic auth
 для всех эндпоинтов/UI-страниц/мутаций тегов. `prefix=` монтирует роутер под
 своим путём; ссылки UI также учитывают внешний `include_router(prefix=...)` и
 ASGI `root_path` для reverse proxy. Обращения к SQLite выполняются в
 threadpool, не блокируя event loop. `install_security_headers(app)` из
-`fast_assistant.web.common` добавляет `nosniff`, frame-deny, referrer и CSP.
+`langtyped.web.common` добавляет `nosniff`, frame-deny, referrer и CSP.
 UI использует dark/light дизайн-систему в стиле reactifact: sidebar
 Traces/Sessions/Knowledge, toolbar с pills и filter chips, сортируемую таблицу трейсов
 с выбором строк/массовыми тегами, отдельную страницу трейса с review-
@@ -154,8 +159,8 @@ artifacts`), результат (`Produced artifact`), metadata и вложен�
 reactifact:
 
 ```python
-from fast_assistant import TraceColumn
-from fast_assistant.web import create_trace_router
+from langtyped import TraceColumn
+from langtyped.web import create_trace_router
 
 app.include_router(
     create_trace_router(
@@ -200,7 +205,7 @@ app.include_router(
 роутером (те же опциональные HTTP Basic auth и prefix):
 
 ```python
-from fast_assistant.web import create_dashboard_app, create_knowledge_router
+from langtyped.web import create_dashboard_app, create_knowledge_router
 
 app.include_router(
     create_knowledge_router(
@@ -245,11 +250,11 @@ knowledge-роутеров нет аутентификации. В standalone CL
 ### PostgreSQL backend (extra `postgres`)
 
 ```bash
-pip install 'fast_assistant[postgres]'
+pip install 'langtyped[postgres]'
 ```
 
 ```python
-from fast_assistant import (
+from langtyped import (
     ChatAssistant,
     PostgresSessionStore,
     PostgresTraceStore,
@@ -258,11 +263,11 @@ from fast_assistant import (
 
 trace_store = PostgresTraceStore(
     "postgresql://user:pass@host:5432/db",
-    schema="fast_assistant", table_prefix="", setup=True,
+    schema="langtyped", table_prefix="", setup=True,
 )
 session_store = PostgresSessionStore(
     "postgresql://user:pass@host:5432/db",
-    schema="fast_assistant", table_prefix="", setup=True,
+    schema="langtyped", table_prefix="", setup=True,
 )
 
 async with apostgres_checkpointer(dsn) as checkpointer:
@@ -285,14 +290,14 @@ async with apostgres_checkpointer(dsn) as checkpointer:
   официальные LangGraph `PostgresSaver`/`AsyncPostgresSaver` (по умолчанию
   выполняют `setup()`). Для async-стримов `ChatAssistant` используйте
   `AsyncPostgresSaver`.
-- По умолчанию таблицы в public schema с префиксом `fast_assistant_`; для
-  выделенной схемы передайте `schema="fast_assistant", table_prefix=""`. DSN
+- По умолчанию таблицы в public schema с префиксом `langtyped_`; для
+  выделенной схемы передайте `schema="langtyped", table_prefix=""`. DSN
   храните в environment/secrets и ограничивайте права БД.
 
 ## 3. OTLP export
 
 ```python
-from fast_assistant import build_otlp_payload, export_otlp
+from langtyped import build_otlp_payload, export_otlp
 
 payload = build_otlp_payload(
     [store.get_trace(trace_id)],
@@ -318,7 +323,7 @@ export_otlp(
 ## 4. Evals и CI gates
 
 ```python
-from fast_assistant import (
+from langtyped import (
     EvalCase,
     Gate,
     check_gate,
@@ -380,14 +385,14 @@ result.assert_passed()
 ### Config-driven CLI
 
 ```bash
-fast_assistant-eval run config.json [more.json ...] --jobs 4 [--json]
-fast_assistant-eval gate report.json --min-pass-rate 1 --min-score exact_match=1 \
+langtyped-eval run config.json [more.json ...] --jobs 4 [--json]
+langtyped-eval gate report.json --min-pass-rate 1 --min-score exact_match=1 \
   --max-errors 0 --json
-fast_assistant-eval diff baseline.json current.json --max-regressions 0 \
+langtyped-eval diff baseline.json current.json --max-regressions 0 \
   --max-metric-drop exact_match=0.05
-fast_assistant-eval show report.json --html
+langtyped-eval show report.json --html
 # через модуль
-python -m fast_assistant.evals run examples/eval_config.json
+python -m langtyped.evals run examples/eval_config.json
 ```
 
 Ключи JSON/TOML конфига: `target` (`module:attr` граф/callable), `cases` (путь

@@ -10,13 +10,13 @@ from __future__ import annotations
 import argparse
 from typing import Any
 
-from fast_assistant import (
+from langtyped import (
     Tracer,
     TraceStore,
     format_context,
     init_embedder,
 )
-from fast_assistant.knowledge import (
+from langtyped.knowledge import (
     Document,
     HashEmbedder,
     KnowledgeBase,
@@ -128,7 +128,7 @@ def run_demo(embedder: Any | None = None) -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="fast_assistant knowledge RAG demo")
+    parser = argparse.ArgumentParser(description="langtyped knowledge RAG demo")
     parser.add_argument(
         "--embedder",
         default=None,

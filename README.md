@@ -1,11 +1,11 @@
-# fast_assistant
+# langtyped
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
 **Typed node contracts, dependency injection, provenance, replay, durable outbox, tracing, evals and a code-first RAG block — as a thin layer over your existing LangGraph `StateGraph`.**
 
-`fast_assistant` does not replace LangGraph. It wraps handlers into normal LangGraph nodes while keeping your state schema, reducers, checkpointer, `Command`/`Send`, `interrupt`, streaming and Studio/Server compatibility unchanged.
+`langtyped` does not replace LangGraph. It wraps handlers into normal LangGraph nodes while keeping your state schema, reducers, checkpointer, `Command`/`Send`, `interrupt`, streaming and Studio/Server compatibility unchanged. It is an independent project, not affiliated with or endorsed by LangChain/LangGraph.
 
 **Documentation:** [English](docs/en/README.md) · [Русский](docs/ru/README.md)  
 **Status:** pre-release `0.1.0` · **Python:** 3.11–3.13 · **Core deps:** `langgraph>=1.0,<2`, `pydantic>=2.10`
@@ -13,12 +13,12 @@
 ## Install
 
 ```bash
-pip install fast_assistant
+pip install langtyped
 # or with uv
-uv add fast_assistant
+uv add langtyped
 
 # optional integrations
-pip install 'fast_assistant[web,langchain,knowledge]'
+pip install 'langtyped[web,langchain,knowledge]'
 # development checkout
 uv sync --all-extras
 ```
@@ -49,7 +49,7 @@ from typing import TypedDict
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel
 
-from fast_assistant import ResourceRegistry, typed_node
+from langtyped import ResourceRegistry, typed_node
 
 
 class Question(BaseModel):
@@ -97,7 +97,7 @@ from typing import TypedDict
 
 from langgraph.checkpoint.memory import InMemorySaver
 
-from fast_assistant import START, Outbox, OutboxAction, TypedGraph, assistant_state
+from langtyped import START, Outbox, OutboxAction, TypedGraph, assistant_state
 
 
 @assistant_state(provenance_limit=40, outbox=True)
@@ -137,7 +137,7 @@ works. `tg.builder` exposes the underlying native `StateGraph`.
 ```python
 from typing import Literal
 
-from fast_assistant import typed_router
+from langtyped import typed_router
 
 
 @typed_router(state_schema=State)
@@ -162,9 +162,9 @@ and `builder.add_conditional_edges(...)` remain native escape hatches.
 ## Quick example: Knowledge / RAG
 
 ```python
-from fast_assistant import KnowledgeBase, SqliteIndex, format_context, init_embedder
+from langtyped import KnowledgeBase, SqliteIndex, format_context, init_embedder
 
-# fast_assistant[langchain] installs langchain + langchain-openai
+# langtyped[langchain] installs langchain + langchain-openai
 embedder = init_embedder("openai:text-embedding-3-small")
 kb = KnowledgeBase(SqliteIndex("knowledge.db"), embedder)
 kb.add_markdown(uri="docs/refund.md", text="# Refund Policy\n\nRefunds within 30 days.")
@@ -211,7 +211,7 @@ uv run ruff check src tests examples benchmarks
 uv run ruff format --check src tests examples benchmarks
 uv run mypy
 uv run pytest -q
-uv run pytest -q --cov=fast_assistant --cov-report=term-missing
+uv run pytest -q --cov=langtyped --cov-report=term-missing
 uv run python examples/refund.py
 uv run python -m examples.migration_demo.run_demo
 uv run python -m examples.knowledge_rag

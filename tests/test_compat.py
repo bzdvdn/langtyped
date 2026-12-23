@@ -8,7 +8,7 @@ import pytest
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel
 
-from fast_assistant import (
+from langtyped import (
     PROVENANCE_CHANNEL,
     Channel,
     ContractError,
@@ -41,7 +41,7 @@ class ExistingState(TypedDict, total=False):
     evidence: Annotated[list[Evidence], operator.add]
     answer: Answer
     count: int
-    __fast_assistant_provenance__: Annotated[list[dict[str, Any]], provenance_reducer]
+    __langtyped_provenance__: Annotated[list[dict[str, Any]], provenance_reducer]
 
 
 def test_typed_node_wraps_one_node_in_existing_state_graph() -> None:
@@ -207,9 +207,7 @@ def test_typed_node_provenance_including_command_update() -> None:
     class CommandState(TypedDict, total=False):
         question: Question
         answer: Answer
-        __fast_assistant_provenance__: Annotated[
-            list[dict[str, Any]], provenance_reducer
-        ]
+        __langtyped_provenance__: Annotated[list[dict[str, Any]], provenance_reducer]
 
     def route(question: Question) -> Command[Literal["reply"]]:
         return Command(

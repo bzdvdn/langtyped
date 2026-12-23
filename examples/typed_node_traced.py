@@ -14,7 +14,7 @@ from typing import TypedDict
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel
 
-from fast_assistant import (
+from langtyped import (
     Tracer,
     TraceStore,
     trace_graph,
@@ -74,11 +74,11 @@ if __name__ == "__main__":
     if "--dashboard" in sys.argv:
         import uvicorn
 
-        from fast_assistant.web import create_dashboard_app
+        from langtyped.web import create_dashboard_app
 
         app = create_dashboard_app(store)
         print("dashboard: http://127.0.0.1:8765/traces  (Ctrl+C to stop)")
         with contextlib.suppress(KeyboardInterrupt):
-            uvicorn.run(app, host="127.0.0.1", port=8765)
+            uvicorn.run(app, host="127.0.0.1", port=8765, timeout_graceful_shutdown=3)
     else:
-        print("hint: fast_assistant-dashboard --db traces.db  (or --dashboard)")
+        print("hint: langtyped-dashboard --db traces.db  (or --dashboard)")

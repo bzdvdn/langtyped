@@ -12,7 +12,7 @@ from langchain_core.language_models.fake_chat_models import FakeListChatModel
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel
 
-from fast_assistant import (
+from langtyped import (
     BaselineGate,
     EvalCase,
     MetricResult,
@@ -28,8 +28,8 @@ from fast_assistant import (
     run_eval_config,
     typed_node,
 )
-from fast_assistant.evals import parse_judge_output
-from fast_assistant.evals.cli import main as eval_cli
+from langtyped.evals import parse_judge_output
+from langtyped.evals.cli import main as eval_cli
 
 
 class EvalQuestion(BaseModel):

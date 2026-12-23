@@ -1,6 +1,6 @@
 # Guide
 
-This guide covers the authoring and runtime contracts of `fast_assistant`:
+This guide covers the authoring and runtime contracts of `langtyped`:
 `typed_node`, `TypedGraph`, dependency injection, typed channels, provenance,
 state hashing, record/replay and the durable outbox.
 
@@ -177,7 +177,7 @@ optional; otherwise `MissingResourceError`.
 `Relate("relation")` sets the provenance relation for an input parameter
 (default `derived_from`).
 
-Built-in reducers live in `fast_assistant.state`:
+Built-in reducers live in `langtyped.state`:
 
 - `append_reducer` appends values to a list channel;
 - `provenance_reducer` stores provenance records keyed by deterministic id;
@@ -195,7 +195,7 @@ Instead of remembering the reserved provenance/outbox fields, decorate a normal
 
 ```python
 from typing import TypedDict
-from fast_assistant import assistant_state
+from langtyped import assistant_state
 
 @assistant_state(provenance_limit=40, outbox=True)
 class SupportState(TypedDict, total=False):
@@ -204,8 +204,8 @@ class SupportState(TypedDict, total=False):
     reply: Reply
 ```
 
-- Adds optional `__fast_assistant_provenance__` (bounded reducer, default
-  limit 100) and `__fast_assistant_outbox__` (`outbox_reducer`) channels while
+- Adds optional `__langtyped_provenance__` (bounded reducer, default
+  limit 100) and `__langtyped_outbox__` (`outbox_reducer`) channels while
   preserving your fields, `total`, `Required`/`NotRequired` metadata, class name,
   module and docstring.
 - `provenance_limit=20`/`500` changes the bound; `provenance_limit=None` uses
@@ -224,7 +224,7 @@ Opt in with `@assistant_state(provenance_limit=40)` on your `TypedDict` (see
 §4), or declare the hidden channel manually when integrating an existing schema:
 
 ```python
-__fast_assistant_provenance__: Annotated[list[dict[str, Any]], provenance_reducer]
+__langtyped_provenance__: Annotated[list[dict[str, Any]], provenance_reducer]
 ```
 
 Then `typed_node` records content-addressed artifact hashes, inputs, outputs,
@@ -235,7 +235,7 @@ runs produce stable records and state fingerprints.
 Queries:
 
 ```python
-from fast_assistant import (
+from langtyped import (
     provenance_report,
     state_hash,
     state_provenance,
@@ -264,7 +264,7 @@ uses constant-time comparison.
 
 ## 6. Canonical hashing
 
-`fast_assistant.hashing` defines the one canonical JSON profile used everywhere:
+`langtyped.hashing` defines the one canonical JSON profile used everywhere:
 
 - sorted keys, compact separators, UTF-8, finite numbers only (`NaN`/`Infinity`
   raise `CanonicalizationError`);
@@ -284,7 +284,7 @@ Model wrappers are normal `BaseChatModel` instances and can be injected through
 `ResourceRegistry`:
 
 ```python
-from fast_assistant import RecordingChatModel, ReplayChatModel
+from langtyped import RecordingChatModel, ReplayChatModel
 
 recorder = RecordingChatModel(real_model, "llm.jsonl", model_label="model-a")
 replay = ReplayChatModel("llm.jsonl", model_label="model-a")
@@ -295,10 +295,10 @@ LLM calls are keyed by model label, messages, stop sequence and bound kwargs
 content, tool calls and usage metadata. A divergent prompt/key raises
 `ReplayMiss` and never calls a live model.
 
-Prefer fast_assistant's decorator over LangChain's `@tool` when defining tools:
+Prefer langtyped's decorator over LangChain's `@tool` when defining tools:
 
 ```python
-from fast_assistant import typed_tool
+from langtyped import typed_tool
 
 @typed_tool
 def lookup_order(order_id: str) -> str:
@@ -322,7 +322,7 @@ a normal LangChain `StructuredTool`.
 Manual wrappers remain available for existing LangChain `@tool` objects:
 
 ```python
-from fast_assistant import RecordingTool, ReplayTool
+from langtyped import RecordingTool, ReplayTool
 
 recorded_tool = RecordingTool(my_tool, "tools.jsonl")
 replayed_tool = ReplayTool(my_tool, "tools.jsonl")
@@ -392,17 +392,17 @@ def answer(question: Question, outbox: Outbox) -> Answer:
 
 Delivery is **at-least-once**: a crash between an external send and writing
 `dispatched` can re-send, so the external system must be idempotent on
-`action.key`. `fast_assistant` owns no background scheduler or broker; run drain on
+`action.key`. `langtyped` owns no background scheduler or broker; run drain on
 startup/timers and retry/backoff policy in your application.
 
 ## 9. ChatAssistant and FastAPI web routers
 
-`fast_assistant.chat.ChatAssistant` is a full transport-independent assistant for
+`langtyped.chat.ChatAssistant` is a full transport-independent assistant for
 any compiled graph with a checkpointer. For `TypedGraph` the classmethod
 `ChatAssistant.from_typed_graph(...)` removes compilation/state wiring boilerplate:
 
 ```python
-from fast_assistant.chat import ChatAssistant
+from langtyped.chat import ChatAssistant
 
 assistant = ChatAssistant.from_typed_graph(
     tg,
@@ -410,7 +410,7 @@ assistant = ChatAssistant.from_typed_graph(
     input_builder=lambda turn: {"question": Question(text=turn.message)},
     # or: input_model=Question, input_field="question",
     # context_builder=lambda turn: RequestContext(user=(turn.request or {}).get("user")),
-    trace_store="fast_assistant_traces.db",
+    trace_store="langtyped_traces.db",
     trace_name="support",
 )
 ```
@@ -425,7 +425,7 @@ assistant = ChatAssistant(
     input_builder=lambda turn: {"question": Question(text=turn.message)},
     typed_graph=tg,               # optional: drains typed outbox after a turn
     state_schema=State,           # optional: adds state_hash to reply events
-    trace_store="fast_assistant_traces.db",
+    trace_store="langtyped_traces.db",
     trace_name="support",
 )
 ```
@@ -452,19 +452,19 @@ FastAPI routes.
 `trace_store=` similarly accepts a SQLite path, a `postgresql://` DSN
 (`PostgresTraceStore`) or a store instance; `Tracer` and the dashboard routers
 accept the same DSN. For LangGraph checkpointing use
-`fast_assistant.postgres.postgres_checkpointer(dsn)` (sync) or
+`langtyped.postgres.postgres_checkpointer(dsn)` (sync) or
 `apostgres_checkpointer(dsn)` (async) with `from_typed_graph(...,
 checkpointer=...)`; `session_store` and `checkpointer` together let a new
 process resume pending HITL turns and session history from PostgreSQL.
 
 Install the optional `web` extra for FastAPI integration
-(`pip install 'fast_assistant[web]'` -> `fastapi`, `uvicorn`). FastAPI is imported
-lazily; core `fast_assistant` stays usable without it. For a standard app use
+(`pip install 'langtyped[web]'` -> `fastapi`, `uvicorn`). FastAPI is imported
+lazily; core `langtyped` stays usable without it. For a standard app use
 `create_chat_app` (chat + trace routers + optional `/knowledge` + security
 headers + lifespan):
 
 ```python
-from fast_assistant.web import create_chat_app
+from langtyped.web import create_chat_app
 
 app = create_chat_app(
     assistant,
@@ -483,7 +483,7 @@ Or compose only the routers you need:
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
-from fast_assistant.web import create_chat_router, create_trace_router
+from langtyped.web import create_chat_router, create_trace_router
 
 app = FastAPI(title="Northstar Support")
 app.include_router(create_chat_router(assistant))

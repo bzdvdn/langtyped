@@ -53,7 +53,7 @@ uv run python -m examples.devops
 uv run python -m examples.devops.demo --live
 ```
 
-The LLM path uses LangChain `ChatOpenAI` (install `fast_assistant[langchain]` /
+The LLM path uses LangChain `ChatOpenAI` (install `langtyped[langchain]` /
 `uv sync --all-extras`; OpenAI-compatible `base_url` for DeepSeek/OpenRouter).
 With `DEVOPS_LLM_PROVIDER=auto` (default), `DEEPSEEK_API_KEY` is preferred,
 then `OPENROUTER_API_KEY`. If no key is set, the app stays in deterministic
@@ -131,7 +131,7 @@ devops/
   same graph with an inert `LLMClient(None)`.
 - `ChatAssistant` handles pending interrupts generically; `request_factory` in
   `web.py` builds `{"user": ...}` for context and rejects unknown users with 401.
-- `fast_assistant.web.create_chat_router` and `create_trace_router` are composable
+- `langtyped.web.create_chat_router` and `create_trace_router` are composable
   routers: this app adds its own `/api/users`, `/api/notes`, `/api/config`
   routes and static frontend with `StaticFiles`.
 - Completed replies enqueue a `remember` outbox action; the `TypedGraph`

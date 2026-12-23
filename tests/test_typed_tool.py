@@ -8,7 +8,7 @@ import pytest
 from langchain_core.tools import BaseTool, StructuredTool
 from pydantic import BaseModel, Field
 
-from fast_assistant import (
+from langtyped import (
     RecordingTool,
     ReplayMiss,
     ReplayTool,

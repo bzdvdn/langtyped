@@ -11,7 +11,7 @@ These columns demonstrate the main ``TraceColumn`` features:
 
 from __future__ import annotations
 
-from fast_assistant import TraceColumn
+from langtyped import TraceColumn
 
 DEVOPS_TRACE_COLUMNS: tuple[TraceColumn, ...] = (
     TraceColumn(

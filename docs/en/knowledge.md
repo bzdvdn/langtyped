@@ -1,6 +1,6 @@
 # Knowledge / RAG block
 
-`fast_assistant.knowledge` is a code-first knowledge ingestion and retrieval
+`langtyped.knowledge` is a code-first knowledge ingestion and retrieval
 layer for building RAG assistants without turning the app into a framework
 inside a framework. It is linear, typed and explicit:
 
@@ -10,7 +10,7 @@ Document(sections) → Chunker → Chunk → LangChain Embeddings → Index/Sear
 
 The block is importable with only core dependencies (`HashEmbedder` works
 offline), while real embedding providers are **LangChain providers** —
-`fast_assistant` does not reimplement provider HTTP clients. Source connectors
+`langtyped` does not reimplement provider HTTP clients. Source connectors
 for files, HTTP, GitLab, Confluence, S3, GCS and Azure Blob are included with
 optional extras (see [Connectors](#connectors-and-incremental-sync)); PDF and
 Office extractors, a persistent SQLite embedding cache, a LangChain
@@ -34,10 +34,10 @@ LangChain vector-store integrations (`langchain-qdrant`, `langchain-chroma`,
 ## Quick start
 
 ```python
-from fast_assistant import KnowledgeBase, SqliteIndex, format_context, init_embedder
-from fast_assistant.knowledge import SectionsChunker
+from langtyped import KnowledgeBase, SqliteIndex, format_context, init_embedder
+from langtyped.knowledge import SectionsChunker
 
-# fast_assistant[langchain] installs langchain + langchain-openai.
+# langtyped[langchain] installs langchain + langchain-openai.
 embedder = init_embedder("openai:text-embedding-3-small")  # reads OPENAI_API_KEY
 
 kb = KnowledgeBase(
@@ -57,7 +57,7 @@ it with `LangChainEmbedder` when you want to pin an explicit `signature`):
 
 ```python
 from langchain_openai import OpenAIEmbeddings
-from fast_assistant import KnowledgeBase, MemoryIndex
+from langtyped import KnowledgeBase, MemoryIndex
 
 embeddings = OpenAIEmbeddings(
     model="text-embedding-3-small",
@@ -69,7 +69,7 @@ kb = KnowledgeBase(MemoryIndex(), embeddings)
 
 DeepSeek/OpenRouter are chat providers; for RAG use an embedding-capable
 LangChain provider (OpenAI embeddings, Ollama, HuggingFace, Mistral, ...).
-Install the provider package you need (`fast_assistant[langchain]` includes
+Install the provider package you need (`langtyped[langchain]` includes
 `langchain-openai`) or pass any object implementing LangChain's `Embeddings`
 (`embed_documents` / `embed_query`). `HashEmbedder(dimensions=...)` is a
 deterministic offline stand-in for tests and demos only.
@@ -117,10 +117,10 @@ Built-in connectors:
 | --- | --- |
 | `InMemoryConnector` | `{uri: text\|bytes}` mapping for tests/profiles; `put()` / `delete()` |
 | `FilesystemConnector(root, ...)` | Local `.md`/`.txt` files with content-hash listing, hidden-file filtering and fail-fast missing-root check (core) |
-| `HttpConnector(urls=..., sitemap=...)` | Explicit URLs or sitemap XML; `ETag`/`Last-Modified` listing, HEAD→GET fallback, bounded concurrency (`fast_assistant[knowledge]`) |
-| `GitLabConnector(project=... \| group=..., ...)` | Projects or group traversal via tree API; blob SHA listings, globs/exclusions, raw file fetch, optional last-commit timestamps (`fast_assistant[knowledge]`) |
-| `ConfluenceConnector(base_url, ...)` | Spaces and/or page ids; version fingerprints; `mode="card"` (Markdown summary) or `mode="full"` (storage HTML for `extract_document`); optional child pages (`fast_assistant[knowledge]`) |
-| `S3Connector(bucket, ...)` | Object listing with ETag fingerprints, prefix/extensions, client injection for MinIO/tests (`fast_assistant[knowledge-s3]`, boto3) |
+| `HttpConnector(urls=..., sitemap=...)` | Explicit URLs or sitemap XML; `ETag`/`Last-Modified` listing, HEAD→GET fallback, bounded concurrency (`langtyped[knowledge]`) |
+| `GitLabConnector(project=... \| group=..., ...)` | Projects or group traversal via tree API; blob SHA listings, globs/exclusions, raw file fetch, optional last-commit timestamps (`langtyped[knowledge]`) |
+| `ConfluenceConnector(base_url, ...)` | Spaces and/or page ids; version fingerprints; `mode="card"` (Markdown summary) or `mode="full"` (storage HTML for `extract_document`); optional child pages (`langtyped[knowledge]`) |
+| `S3Connector(bucket, ...)` | Object listing with ETag fingerprints, prefix/extensions, client injection for MinIO/tests (`langtyped[knowledge-s3]`, boto3) |
 | `GcsConnector(bucket, ...)` / `AzureBlobConnector(container, ...)` | Generation/ETag listings and client injection (`knowledge-gcs` / `knowledge-azure`) |
 
 All HTTP-based connectors accept `client=`/`transport=` (`httpx`) for tests and
@@ -147,9 +147,9 @@ bare ids, `pageId=...` URLs and `/spaces/.../pages/<id>/...` URLs.
 - `extractor=callable(raw) -> Document` overrides the built-in
   `extract_document(raw)`: Markdown → `Document.from_markdown`, text/CSV/XML →
   `Document.from_text`, HTML → heading-aware `html_to_document` (stdlib parser),
-  JSON → pretty-printed text, PDF → page sections (`fast_assistant[knowledge-pdf]`,
+  JSON → pretty-printed text, PDF → page sections (`langtyped[knowledge-pdf]`,
   pypdf), DOCX → heading sections + tables, XLSX → one section per worksheet,
-  PPTX → one section per slide (`fast_assistant[knowledge-office]`,
+  PPTX → one section per slide (`langtyped[knowledge-office]`,
   python-docx/openpyxl/python-pptx). Unsupported types raise `SourceError`.
 - `metadata=` adds metadata to extracted documents; `close=True` awaits
   `connector.aclose()` afterwards.
@@ -163,8 +163,8 @@ bare ids, `pageId=...` URLs and `/spaces/.../pages/<id>/...` URLs.
 ```python
 import os
 
-from fast_assistant import GitLabConnector, KnowledgeBase, SqliteIndex
-from fast_assistant.knowledge import init_embedder
+from langtyped import GitLabConnector, KnowledgeBase, SqliteIndex
+from langtyped.knowledge import init_embedder
 
 embedder = init_embedder("openai:text-embedding-3-small")
 kb = KnowledgeBase(SqliteIndex("knowledge.db"), embedder)
@@ -184,7 +184,7 @@ Inside an async app use `await kb.aingest_connector(gitlab)`; the sync method
 raises `ConfigError` if called from a running event loop.
 
 ```python
-from fast_assistant import ConfluenceConnector, S3Connector
+from langtyped import ConfluenceConnector, S3Connector
 
 confluence = ConfluenceConnector(
     "https://wiki.example",
@@ -230,7 +230,7 @@ Built-in indexes also expose `metadata`/`set_metadata`, listing fingerprints,
 
 ```python
 from langchain_qdrant import QdrantVectorStore  # or langchain_chroma / langchain_postgres
-from fast_assistant import HashEmbedder, KnowledgeBase, LangChainVectorStoreIndex
+from langtyped import HashEmbedder, KnowledgeBase, LangChainVectorStoreIndex
 
 store = QdrantVectorStore.from_existing_collection(
     embedding=HashEmbedder(), collection_name="handbook", url="http://localhost:6333"
@@ -284,7 +284,7 @@ supports querying a bare index with an explicit embedder.
 tools = [kb.as_tool(name="search_handbook", top_k=4, hybrid=True)]
 
 # Or inside a typed node:
-from fast_assistant import typed_node
+from langtyped import typed_node
 
 def retrieve(question: Question, kb: KnowledgeBase) -> Retrieved:
     hits = kb.search(question.text, top_k=4, hybrid=True)
@@ -335,7 +335,7 @@ retrieval + answer generation end-to-end and returns a standard `EvalReport`
 - `evaluate_rag_async` supports async answer callbacks and async judge models.
 
 ```python
-from fast_assistant import RagCase, evaluate_rag
+from langtyped import RagCase, evaluate_rag
 
 report = evaluate_rag(
     kb,
@@ -350,7 +350,7 @@ assert report.passed == report.total
 
 ## Web dashboard and RAG assistant
 
-`fast_assistant.web.create_knowledge_router(kb, connectors=..., sync=...)`
+`langtyped.web.create_knowledge_router(kb, connectors=..., sync=...)`
 mounts a FastAPI router and a `/knowledge` page in the same reactifact-style
 UI as `/traces` and `/sessions` (with optional HTTP Basic auth):
 
@@ -387,7 +387,7 @@ traces automatically.
 
 ## Mapping from reactifact.knowledge
 
-| reactifact | fast_assistant.knowledge |
+| reactifact | langtyped.knowledge |
 | --- | --- |
 | `Document`, `Section`, `Chunk`, `SearchHit` | same concept, sync Pydantic models |
 | `Connector` / extractors (`Filesystem`, S3, Confluence, GitLab, HTTP, memory) | `Connector`/`ListingConnector` protocols + `FilesystemConnector`, `GitLabConnector`, `ConfluenceConnector`, `S3Connector`, `HttpConnector`, `InMemoryConnector`, `GcsConnector`, `AzureBlobConnector`; sync `ingest_connector` / async `aingest_connector`; `extract_document`/`html_to_document` (Markdown/text/CSV/XML/HTML/JSON/PDF/DOCX/XLSX/PPTX) and custom `extractor=`; `RetryPolicy` |

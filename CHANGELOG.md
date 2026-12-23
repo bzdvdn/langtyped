@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to `fast_assistant` are documented here. The project follows
+All notable changes to `langtyped` are documented here. The project follows
 semantic versioning starting from `0.1.0`.
 
 ## [0.1.0] - Unreleased
@@ -34,7 +34,7 @@ Initial public release.
     `BaseStore`/`Outbox` injection and implicit traced-run scopes.
 
 - **Provenance, hashing and replay**
-  - Opt-in content-addressed provenance records (`__fast_assistant_provenance__`
+  - Opt-in content-addressed provenance records (`__langtyped_provenance__`
     or `@assistant_state`), `state_provenance`, `provenance_report`
     (JSON/Markdown), `verify_provenance`, `bounded_provenance_reducer` and
     deterministic `state_hash`/`verify_state_hash`.
@@ -70,9 +70,12 @@ Initial public release.
     resume, provenance/state hash, outbox draining, tracing, LangChain callback
     spans); pluggable `create_chat_router`, `create_trace_router`,
     `create_dashboard_app`, `ChatRoutes`, `request_factory`, `serve_dashboard`
-    CLI. FastAPI/uvicorn are lazy optional dependencies.
+    CLI. FastAPI/uvicorn are lazy optional dependencies. Uvicorn mains and the
+  dashboard CLI bound graceful shutdown (`timeout_graceful_shutdown`, default
+  3s / `--timeout-graceful-shutdown`) so Ctrl+C exits even with browser SSE
+  (`/api/events`) connections open.
 
-- **Knowledge / RAG block (`fast_assistant.knowledge`)**
+- **Knowledge / RAG block (`langtyped.knowledge`)**
   - Core models and pipeline: `Document`/`Section`/`DocumentMeta`/`RawDocument`/
     `Chunk`/`SearchHit`/`IngestReport`/`SyncJob`, `SectionsChunker`/
     `AutoChunker`/`SizeChunker`, markdown/text/file ingestion, deterministic
@@ -125,7 +128,7 @@ Initial public release.
     `contains`, `regex`, `numeric_tolerance`), `llm_judge` with `JudgeCache`/
     `JudgeBudget`, sync/async/parallel runners, JSON/HTML reports,
     `Gate`/`BaselineGate`/`compare_reports`, config-driven JSON/TOML runner and
-    `fast_assistant-eval` CLI.
+    `langtyped-eval` CLI.
 
 - **Interaction and streaming helpers**
   - `ask` typed `interrupt()` and `emit`/`parse_event` custom stream events.

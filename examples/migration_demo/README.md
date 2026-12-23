@@ -22,7 +22,7 @@ refund logic. The only difference is how nodes declare their work:
 # open http://127.0.0.1:8765
 
 # Gate the saved report in CI (exit code 0/1)
-.venv/bin/python -m fast_assistant.evals gate migration_report.json \
+.venv/bin/python -m langtyped.evals gate migration_report.json \
   --min-pass-rate 1 --min-score exact_match=1 --max-errors 0
 ```
 

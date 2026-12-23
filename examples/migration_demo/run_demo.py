@@ -13,7 +13,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from fast_assistant import (
+from langtyped import (
     EvalCase,
     EvalReport,
     Gate,
@@ -153,14 +153,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.dashboard:
         import uvicorn
 
-        from fast_assistant.web import create_dashboard_app
+        from langtyped.web import create_dashboard_app
 
         app = create_dashboard_app(store)
         print(f"dashboard: http://{args.host}:{args.port}/traces  (Ctrl+C to stop)")
         with contextlib.suppress(KeyboardInterrupt):
-            uvicorn.run(app, host=args.host, port=args.port)
+            uvicorn.run(
+                app, host=args.host, port=args.port, timeout_graceful_shutdown=3
+            )
     else:
-        print(f"hint: fast_assistant-dashboard --db {args.db} --port {args.port}")
+        print(f"hint: langtyped-dashboard --db {args.db} --port {args.port}")
     return 0
 
 

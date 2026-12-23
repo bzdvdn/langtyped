@@ -11,7 +11,7 @@ chat sessions and LangGraph checkpointers.
 
 ## 1. Product boundary
 
-**`fast_assistant` is a thin typed/operations layer for existing LangGraph graphs.**
+**`langtyped` is a thin typed/operations layer for existing LangGraph graphs.**
 The primary authoring unit is `typed_node`: it compiles a Python handler into a
 normal LangGraph node without changing the state schema, edges, checkpointer,
 `Command`/`Send`, `interrupt`, streaming or Studio/Server compatibility.
@@ -45,7 +45,7 @@ replacement graph engine.
   `drain_outbox[_sync]`, `retry_failed` delegate to outbox helpers.
 - **Provenance opt-in.** `@assistant_state(provenance_limit=n)` on a
   `TypedDict` (or manually declaring
-  `__fast_assistant_provenance__: Annotated[list[dict[str, Any]], provenance_reducer]`)
+  `__langtyped_provenance__: Annotated[list[dict[str, Any]], provenance_reducer]`)
   records deterministic content-addressed artifacts, edges (`derived_from` /
   `Relate("...")`), and `Command` updates. `state_provenance`,
   `provenance_report` (JSON/Markdown) and `verify_provenance` provide query,
@@ -53,7 +53,7 @@ replacement graph engine.
 
 ## 3. Hashing, replay and outbox
 
-- **Canonical hashing (`fast_assistant.hashing`).** Sorted compact UTF-8 JSON,
+- **Canonical hashing (`langtyped.hashing`).** Sorted compact UTF-8 JSON,
   finite numbers only (`CanonicalizationError` for NaN/Infinity), deterministic
   sets, recursive Pydantic/dataclass/enum/datetime/bytes handling, explicit
   `transient_fields` exclusion, mapping key collision rejection.
@@ -74,7 +74,7 @@ replacement graph engine.
   checkpoints without executing nodes.
 - **Outbox.** `OutboxAction` (`id`, `kind`, `key`, canonical `payload`,
   `status`, `attempts`, `error`) lives in an opt-in
-  `__fast_assistant_outbox__: Annotated[list[OutboxAction], outbox_reducer]`
+  `__langtyped_outbox__: Annotated[list[OutboxAction], outbox_reducer]`
   channel (added automatically by `@assistant_state(outbox=True)`). `id` is
   content-derived from `(kind, key)`. `Outbox.act/enqueue` collect
   intents inside `typed_node`; actions commit atomically with the node result
@@ -89,7 +89,7 @@ replacement graph engine.
 ## 4. Modules
 
 ```
-src/fast_assistant/
+src/langtyped/
   annotations.py       Inject/Injected/Depends/Channel/Relate/ResourceKey
   errors.py            ContractError, Missing*Error, GateFailure,
                        JudgeBudgetExceeded, MissingDispatcherError
@@ -157,7 +157,7 @@ src/fast_assistant/
     runner.py          evaluate/evaluate_async/evaluate_graph*
     baseline.py        compare_reports, ReportDiff, BaselineGate
     config.py          JSON/TOML config runner (`module:attr` refs)
-    cli.py             fast_assistant-eval run/gate/diff/show
+    cli.py             langtyped-eval run/gate/diff/show
 ```
 
 Dependency direction: `typed_node`/`TypedGraph` → state/injection/outbox →
@@ -179,7 +179,7 @@ No module in `state/`, `injection/` or `hashing.py` imports the graph wrappers.
   applied before persistence; pricing adds `cost_usd` for llm/embedding spans.
 - Web layer: `ChatAssistant` is transport-independent (sessions, structured
   `ChatEvent` streaming, HITL resume, traces, provenance, outbox draining).
-  `fast_assistant.web` imports FastAPI lazily and provides pluggable routers:
+  `langtyped.web` imports FastAPI lazily and provides pluggable routers:
   `create_chat_router` (SSE `/api/chat`, `/api/answer`, history, health) and
   `create_trace_router` (`/api/traces` paginated query/stats, export, review
   tags, sessions, `/api/prune`, SSE `/api/events`, `/traces` + `/sessions` UI,

@@ -10,9 +10,9 @@ from typing import Any
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
 
-from fast_assistant.chat import ChatAssistant, ChatTurn
-from fast_assistant.web import create_chat_router, create_trace_router
-from fast_assistant.web.common import install_security_headers
+from langtyped.chat import ChatAssistant, ChatTurn
+from langtyped.web import create_chat_router, create_trace_router
+from langtyped.web.common import install_security_headers
 
 from .columns import DEVOPS_TRACE_COLUMNS
 from .graph import build_ops_typed_graph
@@ -143,6 +143,12 @@ def main(argv: list[str] | None = None) -> None:
         action="store_true",
         help="Disable the LLM even if API keys are configured",
     )
+    parser.add_argument(
+        "--timeout-graceful-shutdown",
+        type=int,
+        default=3,
+        help="Seconds to wait for open SSE/HTTP connections on shutdown (default: 3)",
+    )
     args = parser.parse_args(argv)
     try:
         app = create_app(
@@ -152,7 +158,12 @@ def main(argv: list[str] | None = None) -> None:
         )
     except ValueError as exc:
         parser.error(str(exc))
-    uvicorn.run(app, host=args.host, port=args.port)
+    uvicorn.run(
+        app,
+        host=args.host,
+        port=args.port,
+        timeout_graceful_shutdown=args.timeout_graceful_shutdown,
+    )
 
 
 if __name__ == "__main__":

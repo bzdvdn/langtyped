@@ -8,9 +8,9 @@
 - Optional extras: `web` (`fastapi`, `uvicorn`) for FastAPI chat/dashboard; `langchain` (`langchain` + `langchain-openai` providers) for `create_agent` and knowledge/RAG embeddings; `knowledge` (`httpx`) for GitLab/Confluence/HTTP connectors; `knowledge-pdf`/`knowledge-office` for PDF/DOCX/XLSX/PPTX extraction, `knowledge-s3`/`knowledge-gcs`/`knowledge-azure` for cloud storage connectors; `postgres` (`psycopg`, `langgraph-checkpoint-postgres`) for PostgreSQL tracing, chat sessions and checkpointers
 
 ```bash
-pip install fast_assistant
+pip install langtyped
 # or
-uv add fast_assistant
+uv add langtyped
 # local development checkout
 uv sync --all-extras
 ```
@@ -26,7 +26,7 @@ from typing import TypedDict
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel
 
-from fast_assistant import ResourceRegistry, typed_node
+from langtyped import ResourceRegistry, typed_node
 
 
 class Question(BaseModel):
@@ -80,7 +80,7 @@ from typing import TypedDict
 from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import BaseModel
 
-from fast_assistant import (
+from langtyped import (
     END,
     START,
     Outbox,
@@ -134,7 +134,7 @@ topology. `tg.drain_outbox_sync(graph, config)` uses the registered dispatchers;
 `await tg.drain_outbox(graph, config)` is the async form. Note that draining
 requires a checkpointer on the compiled graph when you want `dispatched/failed`
 bookkeeping persisted. `@assistant_state` injects the outbox/provenance channels
-so you do not have to declare `__fast_assistant_*` fields manually; see
+so you do not have to declare `__langtyped_*` fields manually; see
 [Guide](guide.md#declarative-state-with-assistant_state).
 
 ## 3. Opt-in provenance and audit
@@ -145,7 +145,7 @@ manually) to record content-addressed inputs, outputs and relations:
 ```python
 from typing import TypedDict
 
-from fast_assistant import (
+from langtyped import (
     assistant_state,
     provenance_report,
     state_provenance,
@@ -172,7 +172,7 @@ assert verify_provenance(state, State, Answer)
 ## 4. Record/replay and reproducibility
 
 ```python
-from fast_assistant import (
+from langtyped import (
     RecordingChatModel,
     ReplayChatModel,
     checkpoint_history,
@@ -197,7 +197,7 @@ without executing nodes.
 ## 5. Tracing and evals
 
 ```python
-from fast_assistant import Tracer, evaluate_graph, exact_match, trace_graph
+from langtyped import Tracer, evaluate_graph, exact_match, trace_graph
 
 traced = trace_graph(graph, tracer=Tracer("traces.db"), name="quickstart")
 report = evaluate_graph(
@@ -215,20 +215,20 @@ and CI gate examples.
 ## 6. FastAPI web chat (`web` extra)
 
 ```bash
-uv sync --all-extras   # or: pip install 'fast_assistant[web]'
+uv sync --all-extras   # or: pip install 'langtyped[web]'
 uv run python -m examples.support_chat   # http://127.0.0.1:8000
 uv run python -m examples.devops         # http://127.0.0.1:8000
 ```
 
-The reusable pieces are `fast_assistant.chat.ChatAssistant` and pluggable
-`fast_assistant.web` routers:
+The reusable pieces are `langtyped.chat.ChatAssistant` and pluggable
+`langtyped.web` routers:
 
 ```python
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
-from fast_assistant.chat import ChatAssistant
-from fast_assistant.web import create_chat_router, create_trace_router
+from langtyped.chat import ChatAssistant
+from langtyped.web import create_chat_router, create_trace_router
 
 assistant = ChatAssistant(graph, input_builder=lambda turn: {"question": Question(text=turn.message)})
 app = FastAPI(title="Support")
@@ -250,7 +250,7 @@ See [Guide](guide.md) §9, [Operations](operations.md), and the
 ## 7. Knowledge / RAG (`knowledge` + `langchain` extras)
 
 ```python
-from fast_assistant import KnowledgeBase, SqliteIndex, format_context, init_embedder
+from langtyped import KnowledgeBase, SqliteIndex, format_context, init_embedder
 
 embedder = init_embedder("openai:text-embedding-3-small")  # reads OPENAI_API_KEY
 kb = KnowledgeBase(SqliteIndex("knowledge.db"), embedder)

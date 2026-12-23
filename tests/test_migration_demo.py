@@ -14,7 +14,7 @@ from examples.migration_demo.run_demo import (
     main,
 )
 
-from fast_assistant import Gate, GateFailure, TraceStore, check_gate, load_cases
+from langtyped import Gate, GateFailure, TraceStore, check_gate, load_cases
 
 
 def materialize(case_input: dict[str, Any]) -> dict[str, Any]:
@@ -88,7 +88,7 @@ def test_migration_demo_main_writes_trace_db_and_report(tmp_path, capsys) -> Non
     assert report["name"] == "support-after"
 
     # The saved report is accepted by the standalone CI gate CLI.
-    from fast_assistant.evals.cli import main as eval_cli
+    from langtyped.evals.cli import main as eval_cli
 
     assert (
         eval_cli(
@@ -108,7 +108,7 @@ def test_migration_demo_main_writes_trace_db_and_report(tmp_path, capsys) -> Non
 
 
 def test_traced_demo_graph_traces_evaluation_runs(tmp_path) -> None:
-    from fast_assistant import Tracer
+    from langtyped import Tracer
 
     store = TraceStore(str(tmp_path / "eval_traces.db"))
     report = evaluate_after(tracer=Tracer(store))

@@ -149,6 +149,6 @@ def test_support_chat_fastapi_scenarios_approval_and_audit() -> None:
         assert missing.status_code == 404
         trace_page = client.get("/traces")
         assert trace_page.status_code == 200
-        assert "fast_assistant traces" in trace_page.text
+        assert "langtyped traces" in trace_page.text
         traces = client.get("/api/traces?limit=50").json()
         assert len(traces) >= 5

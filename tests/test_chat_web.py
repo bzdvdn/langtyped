@@ -11,10 +11,10 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START
 from pydantic import BaseModel
 
-from fast_assistant import TypedGraph, ask, bounded_provenance_reducer, emit
-from fast_assistant.chat import ChatAssistant, ChatEvent
-from fast_assistant.tracing import Tracer, TraceStore
-from fast_assistant.web import (
+from langtyped import TypedGraph, ask, bounded_provenance_reducer, emit
+from langtyped.chat import ChatAssistant, ChatEvent
+from langtyped.tracing import Tracer, TraceStore
+from langtyped.web import (
     ChatRoutes,
     create_chat_router,
     create_dashboard_app,
@@ -50,7 +50,7 @@ class Final(BaseModel):
 class State(TypedDict, total=False):
     question: Question
     reply: Final
-    __fast_assistant_provenance__: Annotated[
+    __langtyped_provenance__: Annotated[
         list[dict[str, Any]], bounded_provenance_reducer(20)
     ]
 

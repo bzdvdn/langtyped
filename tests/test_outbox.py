@@ -10,7 +10,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 from pydantic import BaseModel
 
-from fast_assistant import (
+from langtyped import (
     OUTBOX_CHANNEL,
     ContractError,
     Outbox,
@@ -43,7 +43,7 @@ class OutboxState(TypedDict, total=False):
     order_id: str
     receipt: Receipt
     decision: Decision
-    __fast_assistant_outbox__: Annotated[list[OutboxAction], outbox_reducer]
+    __langtyped_outbox__: Annotated[list[OutboxAction], outbox_reducer]
 
 
 def _config(thread_id: str = "outbox-thread") -> dict[str, Any]:
@@ -423,7 +423,7 @@ def test_async_failure_can_be_retried_with_aretry_failed() -> None:
     _invoke_with_warnings(graph, {"order_id": "6"}, config)
 
     async def scenario() -> None:
-        from fast_assistant import aretry_failed
+        from langtyped import aretry_failed
 
         async def broken(item: OutboxAction) -> None:
             raise ValueError("nope")
@@ -517,13 +517,13 @@ def test_outbox_requires_list_channel_and_send_cannot_commit_actions() -> None:
         order_id: str
         receipt: Receipt
 
-    with pytest.raises(ContractError, match="__fast_assistant_outbox__"):
+    with pytest.raises(ContractError, match="__langtyped_outbox__"):
         typed_node(process, state_schema=NoOutboxState)
 
     class BadOutboxState(TypedDict, total=False):
         order_id: str
         receipt: Receipt
-        __fast_assistant_outbox__: OutboxAction
+        __langtyped_outbox__: OutboxAction
 
     with pytest.raises(ContractError, match="must be a list"):
         typed_node(process, state_schema=BadOutboxState)
@@ -531,7 +531,7 @@ def test_outbox_requires_list_channel_and_send_cannot_commit_actions() -> None:
     class NoReducerOutboxState(TypedDict, total=False):
         order_id: str
         receipt: Receipt
-        __fast_assistant_outbox__: list[OutboxAction]
+        __langtyped_outbox__: list[OutboxAction]
 
     with pytest.raises(ContractError, match="reducer"):
         typed_node(process, state_schema=NoReducerOutboxState)

@@ -2,8 +2,8 @@
 
 Run:
     .venv/bin/python examples/eval_gate.py
-    .venv/bin/python -m fast_assistant.evals run examples/eval_config.json
-    .venv/bin/python -m fast_assistant.evals gate eval_report.json --min-pass-rate 1
+    .venv/bin/python -m langtyped.evals run examples/eval_config.json
+    .venv/bin/python -m langtyped.evals gate eval_report.json --min-pass-rate 1
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from typing import TypedDict
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel
 
-from fast_assistant import (
+from langtyped import (
     Gate,
     check_gate,
     evaluate_graph,

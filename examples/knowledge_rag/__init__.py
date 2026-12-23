@@ -1,1 +1,1 @@
-"""Offline/online RAG example built on fast_assistant.knowledge."""
+"""Offline/online RAG example built on langtyped.knowledge."""

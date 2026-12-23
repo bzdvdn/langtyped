@@ -10,7 +10,7 @@ from langchain_core.tools import tool
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel
 
-from fast_assistant import (
+from langtyped import (
     Redactor,
     Tracer,
     TraceStore,
@@ -162,7 +162,7 @@ def test_token_usage_is_recorded_and_not_redacted() -> None:
         "total_tokens": 8,
     }
     # Prompt usage metadata keys are not treated as secret "token" keys.
-    assert "__fast_assistant_truncated__" not in str(detail)
+    assert "__langtyped_truncated__" not in str(detail)
 
 
 def test_llm_and_tool_errors_are_recorded_and_redacted() -> None:

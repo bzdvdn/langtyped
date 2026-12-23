@@ -1,6 +1,6 @@
 # Блок Knowledge / RAG
 
-`fast_assistant.knowledge` — code-first слой ингестии знаний и retrieval для
+`langtyped.knowledge` — code-first слой ингестии знаний и retrieval для
 RAG-ассистентов. Он линейный, типизированный и явный:
 
 ```text
@@ -8,7 +8,7 @@ Document(sections) → Chunker → Chunk → LangChain Embeddings → Index/Sear
 ```
 
 Блок импортируется с core-зависимостями (`HashEmbedder` работает офлайн), а
-реальные embedding-провайдеры — это **провайдеры LangChain**; fast_assistant
+реальные embedding-провайдеры — это **провайдеры LangChain**; langtyped
 не переписывает HTTP-клиенты провайдеров. Коннекторы источников для файлов,
 HTTP, GitLab, Confluence, S3, GCS и Azure Blob включены через опциональные
 extras (см. [Коннекторы](#коннекторы-и-инкрементальная-синхронизация));
@@ -32,10 +32,10 @@ LangChain vector-store интеграции (`langchain-qdrant`, `langchain-chro
 ## Быстрый старт
 
 ```python
-from fast_assistant import KnowledgeBase, SqliteIndex, format_context, init_embedder
-from fast_assistant.knowledge import SectionsChunker
+from langtyped import KnowledgeBase, SqliteIndex, format_context, init_embedder
+from langtyped.knowledge import SectionsChunker
 
-# fast_assistant[langchain] ставит langchain + langchain-openai.
+# langtyped[langchain] ставит langchain + langchain-openai.
 embedder = init_embedder("openai:text-embedding-3-small")  # читает OPENAI_API_KEY
 
 kb = KnowledgeBase(
@@ -55,7 +55,7 @@ prompt_block = format_context(hits)   # [1] Refund Policy · ... — docs/refund
 
 ```python
 from langchain_openai import OpenAIEmbeddings
-from fast_assistant import KnowledgeBase, MemoryIndex
+from langtyped import KnowledgeBase, MemoryIndex
 
 embeddings = OpenAIEmbeddings(
     model="text-embedding-3-small",
@@ -67,7 +67,7 @@ kb = KnowledgeBase(MemoryIndex(), embeddings)
 
 DeepSeek/OpenRouter — chat-провайдеры; для RAG берите провайдера с поддержкой
 эмбеддингов (OpenAI embeddings, Ollama, HuggingFace, Mistral, ...). Ставьте
-пакет нужного провайдера (`fast_assistant[langchain]` включает
+пакет нужного провайдера (`langtyped[langchain]` включает
 `langchain-openai`) или передайте объект, реализующий LangChain `Embeddings`
 (`embed_documents` / `embed_query`). `HashEmbedder(dimensions=...)` —
 детерминированная офлайн-заглушка только для тестов и демо.
@@ -114,10 +114,10 @@ DeepSeek/OpenRouter — chat-провайдеры; для RAG берите пр�
 | --- | --- |
 | `InMemoryConnector` | Отображение `{uri: text\|bytes}` для тестов/профилей; `put()` / `delete()` |
 | `FilesystemConnector(root, ...)` | Локальные `.md`/`.txt` с listing по хэшу содержимого, фильтром скрытых и fail-fast проверкой root (core) |
-| `HttpConnector(urls=..., sitemap=...)` | Явные URL или XML sitemap; листинг по `ETag`/`Last-Modified`, fallback HEAD→GET, ограниченная конкурентность (`fast_assistant[knowledge]`) |
-| `GitLabConnector(project=... \| group=..., ...)` | Проект или обход группы через tree API; blob SHA в листинге, globs/исключения, raw-файлы, опционально даты последних коммитов (`fast_assistant[knowledge]`) |
-| `ConfluenceConnector(base_url, ...)` | Пространства и/или page ids; fingerprint — версия страницы; `mode="card"` (Markdown-карточка) или `mode="full"` (storage HTML для `extract_document`); опционально дочерние страницы (`fast_assistant[knowledge]`) |
-| `S3Connector(bucket, ...)` | Листинг объектов с ETag, prefix/extensions, инъекция `client=` для MinIO/тестов (`fast_assistant[knowledge-s3]`, boto3) |
+| `HttpConnector(urls=..., sitemap=...)` | Явные URL или XML sitemap; листинг по `ETag`/`Last-Modified`, fallback HEAD→GET, ограниченная конкурентность (`langtyped[knowledge]`) |
+| `GitLabConnector(project=... \| group=..., ...)` | Проект или обход группы через tree API; blob SHA в листинге, globs/исключения, raw-файлы, опционально даты последних коммитов (`langtyped[knowledge]`) |
+| `ConfluenceConnector(base_url, ...)` | Пространства и/или page ids; fingerprint — версия страницы; `mode="card"` (Markdown-карточка) или `mode="full"` (storage HTML для `extract_document`); опционально дочерние страницы (`langtyped[knowledge]`) |
+| `S3Connector(bucket, ...)` | Листинг объектов с ETag, prefix/extensions, инъекция `client=` для MinIO/тестов (`langtyped[knowledge-s3]`, boto3) |
 | `GcsConnector(bucket, ...)` / `AzureBlobConnector(container, ...)` | Листинг по generation/ETag и инъекция клиента (`knowledge-gcs` / `knowledge-azure`) |
 
 Все HTTP-коннекторы принимают `client=`/`transport=` (`httpx`) для тестов;
@@ -147,9 +147,9 @@ max_delay=8.0, ...)` включён по умолчанию для транзи�
   `extract_document(raw)`: Markdown → `Document.from_markdown`, text/CSV/XML →
   `Document.from_text`, HTML → `html_to_document` с секциями по заголовкам
   (stdlib-парсер), JSON → pretty-printed текст, PDF → секции по страницам
-  (`fast_assistant[knowledge-pdf]`, pypdf), DOCX → секции по заголовкам +
+  (`langtyped[knowledge-pdf]`, pypdf), DOCX → секции по заголовкам +
   таблицы, XLSX → секция на лист, PPTX → секция на слайд
-  (`fast_assistant[knowledge-office]`, python-docx/openpyxl/python-pptx).
+  (`langtyped[knowledge-office]`, python-docx/openpyxl/python-pptx).
   Неподдерживаемые типы дают `SourceError`.
 - `metadata=` добавляет metadata извлечённым документам; `close=True` вызывает
   `await connector.aclose()` после синхронизации.
@@ -164,8 +164,8 @@ max_delay=8.0, ...)` включён по умолчанию для транзи�
 ```python
 import os
 
-from fast_assistant import GitLabConnector, KnowledgeBase, SqliteIndex
-from fast_assistant.knowledge import init_embedder
+from langtyped import GitLabConnector, KnowledgeBase, SqliteIndex
+from langtyped.knowledge import init_embedder
 
 embedder = init_embedder("openai:text-embedding-3-small")
 kb = KnowledgeBase(SqliteIndex("knowledge.db"), embedder)
@@ -185,7 +185,7 @@ print(report)  # documents / chunks / changed / skipped / deleted
 бросает `ConfigError` при вызове из работающего event loop.
 
 ```python
-from fast_assistant import ConfluenceConnector, S3Connector
+from langtyped import ConfluenceConnector, S3Connector
 
 confluence = ConfluenceConnector(
     "https://wiki.example",
@@ -231,7 +231,7 @@ kb.ingest_connector(s3, source_id="handbook-s3")
 
 ```python
 from langchain_qdrant import QdrantVectorStore  # или langchain_chroma / langchain_postgres
-from fast_assistant import HashEmbedder, KnowledgeBase, LangChainVectorStoreIndex
+from langtyped import HashEmbedder, KnowledgeBase, LangChainVectorStoreIndex
 
 store = QdrantVectorStore.from_existing_collection(
     embedding=HashEmbedder(), collection_name="handbook", url="http://localhost:6333"
@@ -285,7 +285,7 @@ title/heading/URI и аккуратно обрезает до бюджета (`"
 tools = [kb.as_tool(name="search_handbook", top_k=4, hybrid=True)]
 
 # Или внутри typed_node:
-from fast_assistant import typed_node
+from langtyped import typed_node
 
 def retrieve(question: Question, kb: KnowledgeBase) -> Retrieved:
     hits = kb.search(question.text, top_k=4, hybrid=True)
@@ -336,7 +336,7 @@ retrieval + генерацию ответа end-to-end и возвращает �
 - `evaluate_rag_async` поддерживает async-ответ и async-модель судьи.
 
 ```python
-from fast_assistant import RagCase, evaluate_rag
+from langtyped import RagCase, evaluate_rag
 
 report = evaluate_rag(
     kb,
@@ -351,7 +351,7 @@ assert report.passed == report.total
 
 ## Web dashboard и RAG-ассистент
 
-`fast_assistant.web.create_knowledge_router(kb, connectors=..., sync=...)`
+`langtyped.web.create_knowledge_router(kb, connectors=..., sync=...)`
 подключает FastAPI-роутер и страницу `/knowledge` в том же reactifact-стиле,
 что `/traces` и `/sessions` (с опциональным HTTP Basic auth):
 
@@ -388,7 +388,7 @@ uv run python -m examples.knowledge_rag.assistant  # вывод CLI-демо
 
 ## Соответствие reactifact.knowledge
 
-| reactifact | fast_assistant.knowledge |
+| reactifact | langtyped.knowledge |
 | --- | --- |
 | `Document`, `Section`, `Chunk`, `SearchHit` | те же сущности, sync Pydantic-модели |
 | `Connector` / extractors (`Filesystem`, S3, Confluence, GitLab, HTTP, memory) | протоколы `Connector`/`ListingConnector` + `FilesystemConnector`, `GitLabConnector`, `ConfluenceConnector`, `S3Connector`, `HttpConnector`, `InMemoryConnector`, `GcsConnector`, `AzureBlobConnector`; sync `ingest_connector` / async `aingest_connector`; `extract_document`/`html_to_document` (Markdown/text/CSV/XML/HTML/JSON/PDF/DOCX/XLSX/PPTX) и свой `extractor=`; `RetryPolicy` |

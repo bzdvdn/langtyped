@@ -1,6 +1,6 @@
 # Миграция с LangGraph
 
-`fast_assistant` внедряется инкрементально: переписывать `StateGraph`, схему
+`langtyped` внедряется инкрементально: переписывать `StateGraph`, схему
 состояния, рёбра, checkpointer и существующие raw-узлы не нужно. Основная
 точка входа — обёртка отдельных обработчиков через `typed_node`.
 
@@ -38,7 +38,7 @@ builder.add_edge("answer", END)
 ## 2. После
 
 ```python
-from fast_assistant import ResourceRegistry, typed_node
+from langtyped import ResourceRegistry, typed_node
 
 
 class LLM:
@@ -72,7 +72,7 @@ outbox-диспетчеры, `TypedGraph` убирает дублировани�
 обычный `StateGraph`:
 
 ```python
-from fast_assistant import END, START, TypedGraph
+from langtyped import END, START, TypedGraph
 
 tg = TypedGraph(State, registry=registry)
 tg.factory(DB, make_db, scope="run")
@@ -114,7 +114,7 @@ graph = tg.compile(checkpointer=checkpointer)
 
 ```python
 from typing import Annotated
-from fast_assistant import Inject, Injected, ResourceKey
+from langtyped import Inject, Injected, ResourceKey
 
 PRIMARY = ResourceKey[LLM]("primary")
 
@@ -140,11 +140,11 @@ provenance-записи:
 
 ```python
 from typing import Annotated, Any
-from fast_assistant import provenance_reducer
+from langtyped import provenance_reducer
 
 class SupportState(TypedDict, total=False):
     ...
-    __fast_assistant_provenance__: Annotated[
+    __langtyped_provenance__: Annotated[
         list[dict[str, Any]], provenance_reducer
     ]
 ```
@@ -152,7 +152,7 @@ class SupportState(TypedDict, total=False):
 Запрос/аудит результата без изменения исполнения графа:
 
 ```python
-from fast_assistant import provenance_report, state_provenance, verify_provenance
+from langtyped import provenance_report, state_provenance, verify_provenance
 
 view = state_provenance(state, SupportState, Answer)
 print(view.to_mermaid())
@@ -173,7 +173,7 @@ assert verify_provenance(state, SupportState, Answer)
 ```python
 class SupportState(TypedDict, total=False):
     ...
-    __fast_assistant_outbox__: Annotated[list[OutboxAction], outbox_reducer]
+    __langtyped_outbox__: Annotated[list[OutboxAction], outbox_reducer]
 ```
 
 Инжектируйте `outbox: Outbox` и вызывайте
@@ -187,7 +187,7 @@ class SupportState(TypedDict, total=False):
 ## 7. Наблюдаемость и evals
 
 ```python
-from fast_assistant import Tracer, trace_graph
+from langtyped import Tracer, trace_graph
 
 graph = trace_graph(graph, tracer=Tracer("traces.db"), name="support")
 ```

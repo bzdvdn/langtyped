@@ -230,7 +230,7 @@ def test_llm_client_openai_compatible_request_and_errors() -> None:
     assert openai_client._model.model_name == "test/model"
     assert openai_client._model.openai_api_base == "https://router.test/api/v1"
     assert openai_client._model.request_timeout == 5.0
-    assert openai_client._model.default_headers["X-Title"] == "fast_assistant devops"
+    assert openai_client._model.default_headers["X-Title"] == "langtyped devops"
     assert openai_client._model.openai_api_key.get_secret_value() == "secret-key"
     assert "secret-key" not in repr(openai_client.status())
 

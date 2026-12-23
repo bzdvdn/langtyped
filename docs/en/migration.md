@@ -1,6 +1,6 @@
 # Migrating from LangGraph
 
-`fast_assistant` is incremental: you do not need to rewrite your `StateGraph`,
+`langtyped` is incremental: you do not need to rewrite your `StateGraph`,
 state schema, edges, checkpointer or existing raw nodes. The main entry point
 is wrapping individual handlers with `typed_node`.
 
@@ -38,7 +38,7 @@ builder.add_edge("answer", END)
 ## 2. After
 
 ```python
-from fast_assistant import ResourceRegistry, typed_node
+from langtyped import ResourceRegistry, typed_node
 
 
 class LLM:
@@ -72,7 +72,7 @@ dispatchers, `TypedGraph` removes repetition while still building a normal
 `StateGraph`:
 
 ```python
-from fast_assistant import END, START, TypedGraph
+from langtyped import END, START, TypedGraph
 
 tg = TypedGraph(State, registry=registry)
 tg.factory(DB, make_db, scope="run")
@@ -113,7 +113,7 @@ by the facade.
 
 ```python
 from typing import Annotated
-from fast_assistant import Inject, Injected, ResourceKey
+from langtyped import Inject, Injected, ResourceKey
 
 PRIMARY = ResourceKey[LLM]("primary")
 
@@ -139,11 +139,11 @@ records:
 
 ```python
 from typing import Annotated, Any
-from fast_assistant import provenance_reducer
+from langtyped import provenance_reducer
 
 class SupportState(TypedDict, total=False):
     ...
-    __fast_assistant_provenance__: Annotated[
+    __langtyped_provenance__: Annotated[
         list[dict[str, Any]], provenance_reducer
     ]
 ```
@@ -151,7 +151,7 @@ class SupportState(TypedDict, total=False):
 Query/audit results without changing graph execution:
 
 ```python
-from fast_assistant import provenance_report, state_provenance, verify_provenance
+from langtyped import provenance_report, state_provenance, verify_provenance
 
 view = state_provenance(state, SupportState, Answer)
 print(view.to_mermaid())
@@ -171,7 +171,7 @@ I/O in the handler. Add the channel manually or use
 ```python
 class SupportState(TypedDict, total=False):
     ...
-    __fast_assistant_outbox__: Annotated[list[OutboxAction], outbox_reducer]
+    __langtyped_outbox__: Annotated[list[OutboxAction], outbox_reducer]
 ```
 
 Inject `outbox: Outbox` and call `outbox.act(kind, key=..., payload=...)`.
@@ -184,7 +184,7 @@ deterministically and make the external receiver idempotent.
 ## 7. Observability and evals
 
 ```python
-from fast_assistant import Tracer, trace_graph
+from langtyped import Tracer, trace_graph
 
 graph = trace_graph(graph, tracer=Tracer("traces.db"), name="support")
 ```

@@ -4,7 +4,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from fast_assistant import (
+from langtyped import (
     HashEmbedder,
     InMemoryConnector,
     KnowledgeBase,
@@ -13,7 +13,7 @@ from fast_assistant import (
     SourceError,
     TraceStore,
 )
-from fast_assistant.web import create_dashboard_app, create_knowledge_router
+from langtyped.web import create_dashboard_app, create_knowledge_router
 
 
 def _kb() -> KnowledgeBase:
@@ -100,7 +100,7 @@ def test_knowledge_router_status_search_sync_and_delete() -> None:
 
         page = client.get("/knowledge")
         assert page.status_code == 200
-        assert "fast_assistant knowledge" in page.text
+        assert "langtyped knowledge" in page.text
         assert "Retrieval playground" in page.text
         assert "Sources" in page.text
         assert "Sync jobs" in page.text

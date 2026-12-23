@@ -1,4 +1,4 @@
-"""Runnable fast_assistant example: typed fan-in, DI and provenance with typed_node.
+"""Runnable langtyped example: typed fan-in, DI and provenance with typed_node.
 
 Run:  .venv/bin/python examples/refund.py
 """
@@ -11,7 +11,7 @@ from typing import Annotated, Any, TypedDict
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel
 
-from fast_assistant import (
+from langtyped import (
     PROVENANCE_CHANNEL,
     Relate,
     ResourceRegistry,
@@ -60,7 +60,7 @@ class State(TypedDict, total=False):
     order: Order
     evidence: Annotated[list[Evidence], operator.add]
     answer: Answer
-    __fast_assistant_provenance__: Annotated[list[dict[str, Any]], provenance_reducer]
+    __langtyped_provenance__: Annotated[list[dict[str, Any]], provenance_reducer]
 
 
 registry = ResourceRegistry()

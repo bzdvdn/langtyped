@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from fast_assistant import typed_tool
+from langtyped import typed_tool
 
 ORDERS: dict[str, dict[str, object]] = {
     "ORD-1042": {

@@ -11,7 +11,7 @@ from langchain_core.retrievers import BaseRetriever
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, Field
 
-from fast_assistant import (
+from langtyped import (
     ModelPrice,
     Pricing,
     ResourceRegistry,
@@ -23,7 +23,7 @@ from fast_assistant import (
     traced,
     typed_node,
 )
-from fast_assistant.web import create_dashboard_app
+from langtyped.web import create_dashboard_app
 
 
 class Question(BaseModel):

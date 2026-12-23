@@ -8,7 +8,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 
-from fast_assistant.chat import ChatEvent
+from langtyped.chat import ChatEvent
 
 from .columns import DEVOPS_TRACE_COLUMNS
 from .web import build_components

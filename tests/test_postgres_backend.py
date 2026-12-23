@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from langgraph.graph import END, START
 from pydantic import BaseModel
 
-from fast_assistant import (
+from langtyped import (
     ChatAssistant,
     PostgresSessionStore,
     PostgresTraceStore,
@@ -23,12 +23,12 @@ from fast_assistant import (
     open_trace_store,
     postgres_checkpointer,
 )
-from fast_assistant.web import create_trace_router
+from langtyped.web import create_trace_router
 
-DSN = os.environ.get("FAST_ASSISTANT_POSTGRES_DSN", "")
+DSN = os.environ.get("LANGTYPED_POSTGRES_DSN", "")
 pytestmark = pytest.mark.skipif(
     not DSN,
-    reason="set FAST_ASSISTANT_POSTGRES_DSN to run PostgreSQL backend tests",
+    reason="set LANGTYPED_POSTGRES_DSN to run PostgreSQL backend tests",
 )
 
 

@@ -34,7 +34,7 @@ TypedGraph(AgentWorkflowState)
   tool spans are recorded as children of the typed-node span.
 - **Provenance**: typed nodes record the question → intent → agent reply →
   final answer chain; `provenance_report` and `verify_provenance` work on it.
-- **Tool decorator**: `lookup_order` and `refund_policy` use fast_assistant's
+- **Tool decorator**: `lookup_order` and `refund_policy` use langtyped's
   `@typed_tool` instead of LangChain's `@tool`. It returns a LangChain
   `TypedTool` (`StructuredTool` subclass) with signature-inferred Pydantic
   schema, docstring description, sync/async support and read/write `.recording(path)`

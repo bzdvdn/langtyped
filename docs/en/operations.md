@@ -6,9 +6,9 @@
 `:memory:` for tests or a file for durable local traces.
 
 ```python
-from fast_assistant import Tracer, TraceStore, trace_graph
+from langtyped import Tracer, TraceStore, trace_graph
 
-store = TraceStore("fast_assistant_traces.db")
+store = TraceStore("langtyped_traces.db")
 tracer = Tracer(store)                  # redaction on by default
 traced = trace_graph(graph, tracer=tracer, name="qa")
 result = traced.invoke(
@@ -32,7 +32,7 @@ scope. It preserves existing callbacks passed in `config`.
 - **Manual spans** for anything else:
 
   ```python
-  from fast_assistant import span
+  from langtyped import span
 
   with span("my-step", kind="tool", input={"query": "q"}) as handle:
       value = do_work()
@@ -62,18 +62,18 @@ scope. It preserves existing callbacks passed in `config`.
   adds `metadata.cost_usd` to `llm` and `embedding` spans from token usage.
   `Pricing.default()` contains a small illustrative price table.
 - `max_payload_chars` bounds stored JSON payloads; oversized values are stored
-  as `{"__fast_assistant_truncated__": true, "original_chars": ..., "preview": ...}`.
+  as `{"__langtyped_truncated__": true, "original_chars": ..., "preview": ...}`.
 
 ## 2. Dashboard (FastAPI, optional `web` extra)
 
-The dashboard is a FastAPI app/router; install `pip install 'fast_assistant[web]'`
+The dashboard is a FastAPI app/router; install `pip install 'langtyped[web]'`
 (`fastapi`, `uvicorn`). Mount the trace router into your own app:
 
 ```python
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
-from fast_assistant.web import create_chat_router, create_trace_router
+from langtyped.web import create_chat_router, create_trace_router
 
 app = FastAPI(title="Support")
 app.include_router(create_chat_router(assistant, request_factory=...))
@@ -84,16 +84,16 @@ app.mount("/", StaticFiles(directory="web", html=True), name="web")
 Standalone dashboard:
 
 ```python
-from fast_assistant.web import create_dashboard_app, serve_dashboard
+from langtyped.web import create_dashboard_app, serve_dashboard
 
-app = create_dashboard_app("fast_assistant_traces.db", prune_days=30, keep_last=1000)
-serve_dashboard("fast_assistant_traces.db", host="127.0.0.1", port=8000)
+app = create_dashboard_app("langtyped_traces.db", prune_days=30, keep_last=1000)
+serve_dashboard("langtyped_traces.db", host="127.0.0.1", port=8000)
 ```
 
 CLI:
 
 ```bash
-fast_assistant-dashboard --db fast_assistant_traces.db --port 8000 \
+langtyped-dashboard --db langtyped_traces.db --port 8000 \
   --prune-days 30 --keep-last 1000 --username admin --password secret
 ```
 
@@ -121,12 +121,17 @@ Routes:
   `GET /api/events` (SSE change feed with periodic keepalive comments),
   `/health` (standalone app).
 
+`serve_dashboard(..., timeout_graceful_shutdown=3)` and the
+`langtyped-dashboard` CLI (default 3s, `--timeout-graceful-shutdown`) bound
+shutdown when a browser keeps an SSE `/api/events` or streaming chat connection
+open, so Ctrl+C exits promptly instead of waiting forever.
+
 `create_trace_router(..., username=..., password=...)` enables HTTP Basic auth
 for every endpoint/UI page/annotation mutation. `prefix=` mounts the router
 under your own path; UI links also follow an outer `include_router(prefix=...)`
 or ASGI `root_path` for reverse proxies. Store calls run in the threadpool so
 SQLite I/O does not block the async event loop. `install_security_headers(app)`
-in `fast_assistant.web.common` adds `nosniff`, frame-deny, referrer and CSP headers.
+in `langtyped.web.common` adds `nosniff`, frame-deny, referrer and CSP headers.
 The dashboard UI uses the reactifact-style dark/light design system: sidebar
 shell with Traces/Sessions/Knowledge, toolbar pills and filter chips, sortable trace
 table with row selection/bulk tagging, dedicated trace detail page with
@@ -150,8 +155,8 @@ Add project-specific table/detail columns, similar to reactifact's
 `TraceColumn`:
 
 ```python
-from fast_assistant import TraceColumn
-from fast_assistant.web import create_trace_router
+from langtyped import TraceColumn
+from langtyped.web import create_trace_router
 
 app.include_router(
     create_trace_router(
@@ -197,7 +202,7 @@ When using the `knowledge` block, mount the knowledge router next to the trace
 router (same optional HTTP Basic auth and prefix support):
 
 ```python
-from fast_assistant.web import create_dashboard_app, create_knowledge_router
+from langtyped.web import create_dashboard_app, create_knowledge_router
 
 app.include_router(
     create_knowledge_router(
@@ -242,11 +247,11 @@ traces/metadata; still keep them in environment/secrets, not source files.
 ### PostgreSQL backend (`postgres` extra)
 
 ```bash
-pip install 'fast_assistant[postgres]'
+pip install 'langtyped[postgres]'
 ```
 
 ```python
-from fast_assistant import (
+from langtyped import (
     ChatAssistant,
     PostgresSessionStore,
     PostgresTraceStore,
@@ -255,11 +260,11 @@ from fast_assistant import (
 
 trace_store = PostgresTraceStore(
     "postgresql://user:pass@host:5432/db",
-    schema="fast_assistant", table_prefix="", setup=True,
+    schema="langtyped", table_prefix="", setup=True,
 )
 session_store = PostgresSessionStore(
     "postgresql://user:pass@host:5432/db",
-    schema="fast_assistant", table_prefix="", setup=True,
+    schema="langtyped", table_prefix="", setup=True,
 )
 
 async with apostgres_checkpointer(dsn) as checkpointer:
@@ -281,14 +286,14 @@ async with apostgres_checkpointer(dsn) as checkpointer:
 - `postgres_checkpointer(dsn)` / `apostgres_checkpointer(dsn)` wrap the
   official LangGraph `PostgresSaver`/`AsyncPostgresSaver` (running `setup()` by
   default). Use `AsyncPostgresSaver` for `ChatAssistant` async streams.
-- Tables default to public schema with `fast_assistant_` prefix; pass
-  `schema="fast_assistant", table_prefix=""` for a dedicated schema. Keep DSN
+- Tables default to public schema with `langtyped_` prefix; pass
+  `schema="langtyped", table_prefix=""` for a dedicated schema. Keep DSN
   credentials in environment/secrets and restrict DB permissions.
 
 ## 3. OTLP export
 
 ```python
-from fast_assistant import build_otlp_payload, export_otlp
+from langtyped import build_otlp_payload, export_otlp
 
 payload = build_otlp_payload(
     [store.get_trace(trace_id)],
@@ -313,7 +318,7 @@ its own `TraceStore`. Use TLS and a trusted endpoint.
 ## 4. Evals and CI gates
 
 ```python
-from fast_assistant import (
+from langtyped import (
     EvalCase,
     Gate,
     check_gate,
@@ -376,14 +381,14 @@ result.assert_passed()
 ### Config-driven CLI
 
 ```bash
-fast_assistant-eval run config.json [more.json ...] --jobs 4 [--json]
-fast_assistant-eval gate report.json --min-pass-rate 1 --min-score exact_match=1 \
+langtyped-eval run config.json [more.json ...] --jobs 4 [--json]
+langtyped-eval gate report.json --min-pass-rate 1 --min-score exact_match=1 \
   --max-errors 0 --json
-fast_assistant-eval diff baseline.json current.json --max-regressions 0 \
+langtyped-eval diff baseline.json current.json --max-regressions 0 \
   --max-metric-drop exact_match=0.05
-fast_assistant-eval show report.json --html
+langtyped-eval show report.json --html
 # module form
-python -m fast_assistant.evals run examples/eval_config.json
+python -m langtyped.evals run examples/eval_config.json
 ```
 
 JSON/TOML config keys: `target` (`module:attr` graph/callable), `cases` (path or

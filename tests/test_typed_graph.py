@@ -9,7 +9,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel
 
-from fast_assistant import (
+from langtyped import (
     ContractError,
     MissingDispatcherError,
     Outbox,
@@ -57,7 +57,7 @@ class RequestContext(BaseModel):
 class OutboxState(TypedDict, total=False):
     question: Question
     answer: Answer
-    __fast_assistant_outbox__: Annotated[list[OutboxAction], outbox_reducer]
+    __langtyped_outbox__: Annotated[list[OutboxAction], outbox_reducer]
 
 
 def test_typed_graph_reuses_schema_resources_and_node_decorator() -> None:

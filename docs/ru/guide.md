@@ -1,6 +1,6 @@
 # Руководство
 
-Руководство описывает контракты `fast_assistant`: `typed_node`, `TypedGraph`,
+Руководство описывает контракты `langtyped`: `typed_node`, `TypedGraph`,
 dependency injection, типизированные каналы, provenance, хэширование
 состояния, record/replay и durable outbox.
 
@@ -179,7 +179,7 @@ registry.factory(DB, make_db, scope="run")   # "run" или "call"
 `Relate("relation")` задаёт provenance-связь для входного параметра (по
 умолчанию `derived_from`).
 
-Встроенные reducer'ы в `fast_assistant.state`:
+Встроенные reducer'ы в `langtyped.state`:
 
 - `append_reducer` — добавляет значения в list-канал;
 - `provenance_reducer` — хранит provenance-записи с дедупликацией по
@@ -198,7 +198,7 @@ registry.factory(DB, make_db, scope="run")   # "run" или "call"
 
 ```python
 from typing import TypedDict
-from fast_assistant import assistant_state
+from langtyped import assistant_state
 
 @assistant_state(provenance_limit=40, outbox=True)
 class SupportState(TypedDict, total=False):
@@ -207,8 +207,8 @@ class SupportState(TypedDict, total=False):
     reply: Reply
 ```
 
-- Добавляет опциональные каналы `__fast_assistant_provenance__` (bounded
-  reducer, лимит по умолчанию 100) и `__fast_assistant_outbox__`
+- Добавляет опциональные каналы `__langtyped_provenance__` (bounded
+  reducer, лимит по умолчанию 100) и `__langtyped_outbox__`
   (`outbox_reducer`), сохраняя ваши поля, `total`, `Required`/`NotRequired`,
   имя класса, модуль и docstring.
 - `provenance_limit=20`/`500` меняет лимит; `provenance_limit=None` использует
@@ -227,7 +227,7 @@ class SupportState(TypedDict, total=False):
 или объявите скрытый канал вручную, если подключаете существующую схему:
 
 ```python
-__fast_assistant_provenance__: Annotated[list[dict[str, Any]], provenance_reducer]
+__langtyped_provenance__: Annotated[list[dict[str, Any]], provenance_reducer]
 ```
 
 После этого `typed_node` пишет контент-адресуемые хэши артефактов, входы,
@@ -238,7 +238,7 @@ __fast_assistant_provenance__: Annotated[list[dict[str, Any]], provenance_reduce
 Запросы:
 
 ```python
-from fast_assistant import (
+from langtyped import (
     provenance_report,
     state_hash,
     state_provenance,
@@ -267,7 +267,7 @@ assert verify_state_hash(state, State, state_hash(state, State))
 
 ## 6. Каноническое хэширование
 
-`fast_assistant.hashing` задаёт единый канонический JSON-профиль:
+`langtyped.hashing` задаёт единый канонический JSON-профиль:
 
 - сортировка ключей, компактные разделители, UTF-8, только конечные числа
   (`NaN`/`Infinity` → `CanonicalizationError`);
@@ -287,7 +287,7 @@ assert verify_state_hash(state, State, state_hash(state, State))
 `ResourceRegistry`:
 
 ```python
-from fast_assistant import RecordingChatModel, ReplayChatModel
+from langtyped import RecordingChatModel, ReplayChatModel
 
 recorder = RecordingChatModel(real_model, "llm.jsonl", model_label="model-a")
 replay = ReplayChatModel("llm.jsonl", model_label="model-a")
@@ -298,11 +298,11 @@ replay = ReplayChatModel("llm.jsonl", model_label="model-a")
 usage metadata. Расхождение промпта/ключа даёт `ReplayMiss`, живая модель не
 вызывается.
 
-Для своих инструментов используйте декоратор fast_assistant вместо `@tool` из
+Для своих инструментов используйте декоратор langtyped вместо `@tool` из
 LangChain:
 
 ```python
-from fast_assistant import typed_tool
+from langtyped import typed_tool
 
 @typed_tool
 def lookup_order(order_id: str) -> str:
@@ -326,7 +326,7 @@ replayed_tool = lookup_order.replaying("tools.jsonl")
 Ручные обёртки по-прежнему доступны для готовых LangChain `@tool`:
 
 ```python
-from fast_assistant import RecordingTool, ReplayTool
+from langtyped import RecordingTool, ReplayTool
 
 recorded_tool = RecordingTool(my_tool, "tools.jsonl")
 replayed_tool = ReplayTool(my_tool, "tools.jsonl")
@@ -398,18 +398,18 @@ def answer(question: Question, outbox: Outbox) -> Answer:
 
 Доставка **at-least-once**: падение между внешней отправкой и записью
 `dispatched` может повторить отправку, поэтому внешняя система должна быть
-идемпотентной по `action.key`. `fast_assistant` не владеет фоновым scheduler'ом или
+идемпотентной по `action.key`. `langtyped` не владеет фоновым scheduler'ом или
 брокером; drain по таймеру/на старте и retry/backoff-политика остаются в
 приложении.
 
 ## 9. ChatAssistant и FastAPI-роутеры
 
-`fast_assistant.chat.ChatAssistant` — полноценный транспортно-независимый ассистент
+`langtyped.chat.ChatAssistant` — полноценный транспортно-независимый ассистент
 для любого скомпилированного графа с checkpointer. Для `TypedGraph` classmethod
 `ChatAssistant.from_typed_graph(...)` убирает бойлерплейт компиляции и связывания:
 
 ```python
-from fast_assistant.chat import ChatAssistant
+from langtyped.chat import ChatAssistant
 
 assistant = ChatAssistant.from_typed_graph(
     tg,
@@ -417,7 +417,7 @@ assistant = ChatAssistant.from_typed_graph(
     input_builder=lambda turn: {"question": Question(text=turn.message)},
     # или: input_model=Question, input_field="question",
     # context_builder=lambda turn: RequestContext(user=(turn.request or {}).get("user")),
-    trace_store="fast_assistant_traces.db",
+    trace_store="langtyped_traces.db",
     trace_name="support",
 )
 ```
@@ -432,7 +432,7 @@ assistant = ChatAssistant(
     input_builder=lambda turn: {"question": Question(text=turn.message)},
     typed_graph=tg,               # опционально: drain outbox после хода
     state_schema=State,           # опционально: state_hash в reply-событии
-    trace_store="fast_assistant_traces.db",
+    trace_store="langtyped_traces.db",
     trace_name="support",
 )
 ```
@@ -459,19 +459,19 @@ auth, дополнительный контекст и метрики живут
 `trace_store=` так же принимает SQLite-путь, `postgresql://` DSN
 (`PostgresTraceStore`) или экземпляр store; `Tracer` и dashboard-роутеры
 поддерживают DSN. Для LangGraph checkpointing используйте
-`fast_assistant.postgres.postgres_checkpointer(dsn)` (sync) или
+`langtyped.postgres.postgres_checkpointer(dsn)` (sync) или
 `apostgres_checkpointer(dsn)` (async) с `from_typed_graph(...,
 checkpointer=...)`; `session_store` + `checkpointer` позволяют новому процессу
 продолжить pending HITL и историю сессии из PostgreSQL.
 
 Для FastAPI установите опциональный extra `web`
-(`pip install 'fast_assistant[web]'` -> `fastapi`, `uvicorn`). FastAPI импортируется
-лениво; core `fast_assistant` работает без него. Для стандартного приложения
+(`pip install 'langtyped[web]'` -> `fastapi`, `uvicorn`). FastAPI импортируется
+лениво; core `langtyped` работает без него. Для стандартного приложения
 используйте `create_chat_app` (chat + trace роутеры + опциональный `/knowledge` +
 security headers + lifespan):
 
 ```python
-from fast_assistant.web import create_chat_app
+from langtyped.web import create_chat_app
 
 app = create_chat_app(
     assistant,
@@ -490,7 +490,7 @@ app = create_chat_app(
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
-from fast_assistant.web import create_chat_router, create_trace_router
+from langtyped.web import create_chat_router, create_trace_router
 
 app = FastAPI(title="Northstar Support")
 app.include_router(create_chat_router(assistant))

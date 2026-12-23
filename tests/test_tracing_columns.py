@@ -4,9 +4,9 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from fast_assistant import TraceColumn, TraceStore
-from fast_assistant.tracing.columns import extract_columns
-from fast_assistant.web import create_trace_router
+from langtyped import TraceColumn, TraceStore
+from langtyped.tracing.columns import extract_columns
+from langtyped.web import create_trace_router
 
 
 def _seeded() -> tuple[TraceStore, str, str, str]:

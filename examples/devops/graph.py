@@ -7,7 +7,7 @@ from typing import Literal, TypedDict
 
 from langgraph.graph import END, START
 
-from fast_assistant import (
+from langtyped import (
     Outbox,
     OutboxAction,
     TypedGraph,

@@ -16,7 +16,7 @@ import pytest
 from langgraph.graph import END, START
 from pydantic import BaseModel
 
-from fast_assistant import (
+from langtyped import (
     OUTBOX_CHANNEL,
     Outbox,
     TypedGraph,
@@ -26,8 +26,8 @@ from fast_assistant import (
     state_hash,
     state_provenance,
 )
-from fast_assistant.graph.schema import schema_fields
-from fast_assistant.state import PROVENANCE_CHANNEL, provenance_reducer
+from langtyped.graph.schema import schema_fields
+from langtyped.state import PROVENANCE_CHANNEL, provenance_reducer
 
 
 class Question(BaseModel):
@@ -139,7 +139,7 @@ def test_assistant_state_decorator_total_true_required_not_required_and_custom_r
     assert len(default_reducer([], [{"id": str(i)} for i in range(105)])) == 100
 
     class ManualState(TypedDict, total=False):
-        __fast_assistant_provenance__: Annotated[
+        __langtyped_provenance__: Annotated[
             list[dict[str, Any]], bounded_provenance_reducer(1)
         ]
         question: Question

@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from fast_assistant import (
+from langtyped import (
     CachingEmbedder,
     ConfigError,
     Document,
@@ -23,7 +23,7 @@ from fast_assistant import (
     SyncJob,
     extract_document,
 )
-from fast_assistant.knowledge import cache_key
+from langtyped.knowledge import cache_key
 
 
 @pytest.mark.parametrize("backend", ["memory", "sqlite"])

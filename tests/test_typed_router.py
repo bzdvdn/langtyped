@@ -9,7 +9,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import StreamWriter
 from pydantic import BaseModel
 
-from fast_assistant import (
+from langtyped import (
     ContractError,
     MissingInputError,
     ResourceRegistry,

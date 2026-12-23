@@ -23,7 +23,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START
 from pydantic import BaseModel, ConfigDict, Field
 
-from fast_assistant import (
+from langtyped import (
     ChatAssistant,
     Document,
     HashEmbedder,
@@ -58,7 +58,7 @@ class RagReply(BaseModel):
 class RagState(TypedDict, total=False):
     question: RagQuestion
     reply: RagReply
-    __fast_assistant_provenance__: Annotated[
+    __langtyped_provenance__: Annotated[
         list[dict[str, Any]], bounded_provenance_reducer(20)
     ]
 
