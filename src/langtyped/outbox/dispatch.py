@@ -9,8 +9,15 @@ from dataclasses import dataclass
 from typing import Any
 
 from langgraph.errors import InvalidUpdateError
+from langgraph.types import Overwrite
 
-from .model import OUTBOX_CHANNEL, Dispatcher, DispatchErrorHandler, OutboxAction
+from .model import (
+    OUTBOX_CHANNEL,
+    Dispatcher,
+    DispatchErrorHandler,
+    OutboxAction,
+    compact_outbox_actions,
+)
 from .state import (
     _ambiguous_as_node,
     _aread_actions,
@@ -19,6 +26,19 @@ from .state import (
     _write_action_async,
     _write_action_sync,
 )
+
+
+@dataclass(frozen=True)
+class OutboxCompactionReport:
+    """Result of compacting dispatched outbox tombstones in graph state."""
+
+    before: int
+    after: int
+    updated: bool
+
+    @property
+    def removed(self) -> int:
+        return self.before - self.after
 
 
 @dataclass(frozen=True)
@@ -170,6 +190,113 @@ flush_pending_actions = drain_outbox
 flush_pending_actions_sync = drain_outbox_sync
 
 
+def _replace_outbox_sync(
+    graph: Any,
+    config: Mapping[str, Any],
+    actions: list[OutboxAction],
+    as_node: str | None,
+) -> None:
+    update = {OUTBOX_CHANNEL: Overwrite(actions)}
+    if as_node is not None:
+        graph.update_state(dict(config), update, as_node=as_node)
+        return
+    try:
+        graph.update_state(dict(config), update)
+    except InvalidUpdateError as exc:
+        if "Ambiguous update" not in str(exc):
+            raise
+        fallback = _ambiguous_as_node(graph, config)
+        if fallback is None:
+            raise
+        graph.update_state(dict(config), update, as_node=fallback)
+
+
+async def _replace_outbox_async(
+    graph: Any,
+    config: Mapping[str, Any],
+    actions: list[OutboxAction],
+    as_node: str | None,
+) -> None:
+    update = {OUTBOX_CHANNEL: Overwrite(actions)}
+    aupdate_state = getattr(graph, "aupdate_state", None)
+    if as_node is not None:
+        if callable(aupdate_state):
+            await _invoke_async_method(
+                aupdate_state, dict(config), update, as_node=as_node
+            )
+        else:
+            graph.update_state(dict(config), update, as_node=as_node)
+        return
+    try:
+        if callable(aupdate_state):
+            await _invoke_async_method(aupdate_state, dict(config), update)
+        else:
+            graph.update_state(dict(config), update)
+    except InvalidUpdateError as exc:
+        if "Ambiguous update" not in str(exc):
+            raise
+        fallback = _ambiguous_as_node(graph, config)
+        if fallback is None:
+            raise
+        if callable(aupdate_state):
+            await _invoke_async_method(
+                aupdate_state, dict(config), update, as_node=fallback
+            )
+        else:
+            graph.update_state(dict(config), update, as_node=fallback)
+
+
+def compact_outbox(
+    graph: Any,
+    config: Mapping[str, Any],
+    *,
+    keep_dispatched: int = 100,
+    strip_dispatched_payload: bool = True,
+    as_node: str | None = None,
+) -> OutboxCompactionReport:
+    """Compact dispatched outbox tombstones in committed graph state.
+
+    Pending/failed actions are always kept; dispatched actions beyond
+    ``keep_dispatched`` are removed and retained dispatched payloads are
+    cleared by default. Uses ``Overwrite`` so the outbox reducer is bypassed.
+    """
+    actions = _read_actions_sync(graph, config)
+    compacted = compact_outbox_actions(
+        actions,
+        keep_dispatched=keep_dispatched,
+        strip_dispatched_payload=strip_dispatched_payload,
+    )
+    changed = compacted != actions
+    if changed:
+        _replace_outbox_sync(graph, config, compacted, as_node)
+    return OutboxCompactionReport(
+        before=len(actions), after=len(compacted), updated=changed
+    )
+
+
+async def acompact_outbox(
+    graph: Any,
+    config: Mapping[str, Any],
+    *,
+    keep_dispatched: int = 100,
+    strip_dispatched_payload: bool = True,
+    as_node: str | None = None,
+) -> OutboxCompactionReport:
+    """Async form of :func:`compact_outbox`."""
+    actions = await _aread_actions(graph, config)
+    compacted = compact_outbox_actions(
+        actions,
+        keep_dispatched=keep_dispatched,
+        strip_dispatched_payload=strip_dispatched_payload,
+    )
+    changed = compacted != actions
+    if changed:
+        await _replace_outbox_async(graph, config, compacted, as_node)
+    return OutboxCompactionReport(
+        before=len(actions), after=len(compacted), updated=changed
+    )
+
+
 def retry_failed(
     graph: Any, config: Mapping[str, Any], *, as_node: str | None = None
 ) -> tuple[str, ...]:
@@ -239,9 +366,12 @@ async def aretry_failed(
 
 
 __all__ = [
+    "OutboxCompactionReport",
     "OutboxDrainReport",
+    "acompact_outbox",
     "adrain_outbox",
     "aretry_failed",
+    "compact_outbox",
     "drain_outbox",
     "drain_outbox_sync",
     "flush_pending_actions",

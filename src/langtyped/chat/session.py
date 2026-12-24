@@ -6,6 +6,7 @@ import json
 import re
 import threading
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
@@ -28,6 +29,8 @@ class ChatSessionStore(Protocol):
 
     def delete_pending(self, thread_id: str) -> None: ...
 
+    def list_pending(self, session_id: str | None = None) -> list[dict[str, Any]]: ...
+
     def close(self) -> None: ...
 
 
@@ -37,6 +40,7 @@ class InMemorySessionStore:
     def __init__(self) -> None:
         self._messages: dict[str, list[dict[str, Any]]] = {}
         self._pending: dict[str, dict[str, Any]] = {}
+        self._pending_created: dict[str, str] = {}
         self._lock = threading.RLock()
 
     def append(self, session_id: str, item: Mapping[str, Any]) -> None:
@@ -57,10 +61,12 @@ class InMemorySessionStore:
             ]
             for thread_id in stale:
                 self._pending.pop(thread_id, None)
+                self._pending_created.pop(thread_id, None)
 
     def save_pending(self, thread_id: str, pending: Mapping[str, Any]) -> None:
         with self._lock:
             self._pending[thread_id] = dict(pending)
+            self._pending_created[thread_id] = datetime.now(UTC).isoformat()
 
     def load_pending(self, thread_id: str) -> dict[str, Any] | None:
         with self._lock:
@@ -70,6 +76,29 @@ class InMemorySessionStore:
     def delete_pending(self, thread_id: str) -> None:
         with self._lock:
             self._pending.pop(thread_id, None)
+            self._pending_created.pop(thread_id, None)
+
+    def list_pending(self, session_id: str | None = None) -> list[dict[str, Any]]:
+        with self._lock:
+            items: list[dict[str, Any]] = []
+            for thread_id, pending in self._pending.items():
+                record = dict(pending)
+                if session_id is not None and record.get("session_id") != session_id:
+                    continue
+                item = {
+                    "thread_id": thread_id,
+                    **record,
+                    "created_at": self._pending_created.get(thread_id, ""),
+                }
+                items.append(item)
+            items.sort(
+                key=lambda item: (
+                    str(item.get("created_at", "")),
+                    str(item["thread_id"]),
+                ),
+                reverse=True,
+            )
+            return items
 
     def close(self) -> None:
         """No-op (kept for symmetric lifecycle with persistent stores)."""
@@ -251,6 +280,39 @@ class PostgresSessionStore:
             self._conn.execute(
                 f"DELETE FROM {self._pending} WHERE thread_id = %s", (thread_id,)
             )
+
+    def list_pending(self, session_id: str | None = None) -> list[dict[str, Any]]:
+        with self._lock:
+            if session_id is None:
+                rows = self._conn.execute(
+                    f"SELECT thread_id, pending_json, created_at "
+                    f"FROM {self._pending} ORDER BY created_at DESC, thread_id DESC"
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    f"SELECT thread_id, pending_json, created_at "
+                    f"FROM {self._pending} WHERE session_id = %s "
+                    f"ORDER BY created_at DESC, thread_id DESC",
+                    (session_id,),
+                ).fetchall()
+        items: list[dict[str, Any]] = []
+        for row in rows:
+            value = row["pending_json"]
+            if isinstance(value, str):
+                try:
+                    value = json.loads(value)
+                except ValueError:
+                    value = {}
+            if not isinstance(value, dict):
+                continue
+            items.append(
+                {
+                    "thread_id": str(row["thread_id"]),
+                    **dict(value),
+                    "created_at": str(row["created_at"]),
+                }
+            )
+        return items
 
     def close(self) -> None:
         with self._lock:

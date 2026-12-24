@@ -72,12 +72,14 @@ LangGraph-графов.** Основная единица авторского A
   datetime/bytes, явное исключение `transient_fields`, отказ при коллизиях
   ключей mapping после строкового преобразования. `content_hash(value,
   domain=...)`, `domain_hash`, constant-time `verify_domain_hash`.
-- **Отпечатки состояния.** `state_hash`/`verify_state_hash` хэшируют
-  объявленные поля + нормализованные и отсортированные provenance/outbox
-  записи (для sidecar — компактный ledger heads), игнорируя волатильные
-  task/checkpoint/trace id и таймстемпы. Есть `exclude_fields` и
-  `include_provenance=False`. `CheckpointView.state_hash` ленивый и кэшируется,
-  поэтому листинг истории чекпоинтов не хэширует каждый снапшот сразу.
+- **Отпечатки состояния.** `state_hash`/`verify_state_hash` по умолчанию
+  хэшируют только бизнес-поля (`include_provenance=False`,
+  `include_outbox=False`), сохраняя стабильность replay/чата при изменении
+  аудита, drain и компактизации. `audit_hash` (или явные флаги) включает
+  нормализованные provenance/outbox-записи (для sidecar — компактный ledger
+  heads), игнорируя волатильные task/checkpoint/trace id и таймстемпы.
+  `CheckpointView.state_hash` ленивый и кэшируется, поэтому листинг истории
+  чекпоинтов не хэширует каждый снапшот сразу.
 - **Record/replay.** `RecordingChatModel`/`ReplayChatModel` — обёртки
   `BaseChatModel`, инжектируемые через `ResourceRegistry`; ключ вызова включает
   model label, сообщения, stop и bound kwargs (`bind_tools`, temperature,
@@ -133,6 +135,8 @@ src/langtyped/
                        (create_chat_router), chat_app.py (create_chat_app), trace.py (create_trace_router,
                        create_dashboard_app), knowledge.py (create_knowledge_router),
                        templates/ (traces.html, sessions.html, knowledge.html, traces.css)
+  budgets.py           RunBudget, BudgetGuard (cost/tokens/calls/time)
+  testing/             Scenario runner + faulty model/tool helpers
   postgres.py          postgres_checkpointer/apostgres_checkpointer + re-exports
   _extras.py           guard опциональных зависимостей с подсказкой установки
   interaction.py       ask(...) — типизированный interrupt
@@ -172,6 +176,7 @@ src/langtyped/
     gate.py            Gate, GateResult, check_gate
     runner.py          evaluate/evaluate_async/evaluate_graph*
     baseline.py        compare_reports, ReportDiff, BaselineGate
+    trace_cases.py     trace_to_case / load_trace_case trace->eval conversion
     config.py          JSON/TOML config runner (`module:attr` refs)
     cli.py             langtyped-eval run/gate/diff/show
 ```

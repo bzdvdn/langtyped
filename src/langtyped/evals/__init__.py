@@ -40,6 +40,7 @@ from .runner import (
     extract_value,
     load_report,
 )
+from .trace_cases import load_trace_case, trace_to_case
 
 __all__ = [
     "BaselineGate",
@@ -71,6 +72,7 @@ __all__ = [
     "load_cases",
     "load_eval_config",
     "load_report",
+    "load_trace_case",
     "normalize_metric_result",
     "numeric_tolerance",
     "parse_judge_output",
@@ -78,4 +80,5 @@ __all__ = [
     "run_eval_config",
     "run_eval_config_dict",
     "save_cases",
+    "trace_to_case",
 ]

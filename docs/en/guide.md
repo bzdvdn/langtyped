@@ -297,10 +297,16 @@ assert verify_provenance(state, State, Answer)
 assert verify_state_hash(state, State, state_hash(state, State))
 ```
 
-`state_hash(state, State, include_provenance=True, exclude_fields=())`
-hashes declared schema fields plus normalized/sorted provenance and outbox
-records (for sidecar, the tiny heads ledger) while ignoring volatile runtime
-ids and timestamps. `verify_state_hash` uses constant-time comparison.
+`state_hash(state, State, include_provenance=False, include_outbox=False,
+exclude_fields=())` hashes declared business fields only by default, so replay
+verification and chat fingerprints stay stable when provenance is enabled,
+trimmed or when outbox actions are drained/compacted. Pass
+`include_provenance=True`/`include_outbox=True`, or use
+`audit_hash(state, State)`, to include normalized/sorted provenance and outbox
+state (sidecar contributes its compact committed-heads ledger).
+`verify_state_hash` accepts the same flags and uses constant-time comparison.
+`provenance_report(...).audit_hash` records the audit fingerprint separately
+from business `state_hash`.
 
 ## 6. Canonical hashing
 
@@ -428,14 +434,113 @@ def answer(question: Question, outbox: Outbox) -> Answer:
   have a checkpointer.
 - Helper APIs: `outbox_actions(state)`, `pending_outbox(state)`,
   `OutboxDrainReport(dispatched, failed, remaining)`,
-  `flush_pending_actions[_sync]` aliases.
+  `compact_outbox(graph, config, keep_dispatched=100)` /
+  `await acompact_outbox(...)` rewrite committed state with `Overwrite` (bypassing
+  the reducer), drop oldest dispatched tombstones and strip dispatched payloads,
+  while keeping all pending/failed actions;
+  `compact_outbox_actions(actions, ...)` is the pure helper.
+- Bound state growth at source with
+  `@assistant_state(outbox=True, outbox_limit=100)`: the reducer keeps
+  pending/failed actions plus only the newest `N` dispatched tombstones with
+  empty payloads. Dropped tombstones expire the replay-dedupe window for very
+  old producers; external idempotency on `action.key` remains mandatory.
 
 Delivery is **at-least-once**: a crash between an external send and writing
 `dispatched` can re-send, so the external system must be idempotent on
 `action.key`. `langtyped` owns no background scheduler or broker; run drain on
 startup/timers and retry/backoff policy in your application.
 
-## 9. ChatAssistant and FastAPI web routers
+## 9. Testing helpers
+
+`langtyped.testing` provides deterministic fault injection and a small scenario
+runner over any compiled graph or callable (no API keys):
+
+```python
+from langchain_core.messages import HumanMessage
+from langchain_core.tools import tool
+from langtyped.testing import (
+    Scenario,
+    faulty_chat_model,
+    faulty_tool,
+    run_scenarios,
+)
+
+faulty_model = faulty_chat_model(real_model, fail_times=1, error=TimeoutError("model down"))
+faulty_tool = faulty_tool(my_tool, fail_times=1, error=ValueError("tool down"))
+
+report = run_scenarios(
+    graph,
+    [
+        Scenario(
+            "refund path",
+            input={"question": {"text": "refund"}},
+            expect={"answer": Answer(text="approved")},
+        ),
+        Scenario(
+            "override DI for one case",
+            input={"question": {"text": "refund"}},
+            overrides={LLM: faulty_model},     # resource_scope override
+            expect=lambda state: state["answer"].text.startswith("fallback:"),
+        ),
+        Scenario("model outage", input={...}, expect_error=TimeoutError),
+    ],
+)
+report.assert_all_passed()
+assert report.results[0].passed and report.to_dict()["ok"] is True
+```
+
+- `Scenario(name, input, expect=..., expect_error=..., overrides=..., config=...,
+  assertions=..., metadata=...)`: `expect` is a partial top-level mapping,
+  predicate callable or value; `assertions` are callables that may return
+  `False` or raise; `expect_error` asserts a matching exception.
+- `run_scenario` / `run_scenarios` sync; `arun_scenario` / `arun_scenarios`
+  support async graphs/assertions. `ScenarioReport.assert_all_passed()` raises
+  `ScenarioFailure`; results serialize via `to_dict()`.
+- `faulty_chat_model(inner, fail_times=..., always_fail=..., error=...)` wraps
+  any chat model; `scripted_chat_model([...])` returns LangChain's
+  `GenericFakeChatModel`; `faulty_tool(tool, ...)` wraps any LangChain tool
+  with deterministic sync/async failures. Faults count calls and inject errors
+  once (`fail_times`) or always.
+
+## 10. Run budgets
+
+`RunBudget` sets optional limits for one logical run/turn:
+
+```python
+from langtyped import BudgetExceeded, BudgetGuard, RunBudget
+
+guard = BudgetGuard(
+    RunBudget(
+        max_cost_usd=0.05,
+        max_tokens=20_000,
+        max_seconds=30,
+        max_llm_calls=8,
+        max_tool_calls=4,
+    ),
+    pricing=Pricing.default(),       # optional custom Pricing for cost limits
+)
+config = guard.with_callbacks({"configurable": {"thread_id": "t1"}})
+graph.invoke({"question": Quarter(...)}, config)
+guard.usage                            # BudgetUsage snapshot
+with BudgetGuard(RunBudget(max_seconds=5)) as timed:
+    ...                                # check() runs on exit even without callbacks
+```
+
+- A guard is a LangChain callback handler (`guard.handler`) attached via
+  `guard.with_callbacks(config)` (composes with `Tracer` callbacks).
+- LLM start/end callbacks count calls and token usage (cost via `Pricing`),
+  tool starts count tool calls; exceeding a limit raises `BudgetExceeded`
+  (`limit`, `used`, `maximum`, `usage`, `budget`). `max_seconds` is checked on
+  callbacks, `check()` and context exit, so it is enforced at call/step
+  boundaries plus end-of-turn.
+- `BudgetGuard.reset()` starts a new measurement window; `usage` returns frozen
+  `BudgetUsage(llm_calls, tool_calls, tokens, cost_usd, elapsed_seconds)`.
+- `ChatAssistant(..., budget=RunBudget(...), pricing=...)` and
+  `ChatAssistant.from_typed_graph(..., budget=...)` attach a fresh guard per
+  turn; a budget breach becomes a `ChatEvent(kind="error")` and marks the trace
+  error.
+
+## 11. ChatAssistant and FastAPI web routers
 
 `langtyped.chat.ChatAssistant` is a full transport-independent assistant for
 any compiled graph with a checkpointer. For `TypedGraph` the classmethod
@@ -538,15 +643,37 @@ Override them via `ChatRoutes` or `prefix`; supply `request_factory` to build
 per-request mapping (for `X-User` or verified auth). `create_trace_router`
 provides the paginated `/api/traces` API (filters, sorting, aggregate
 stats), configurable `TraceColumn` fields (`columns=[...]`), `/api/traces/export`,
-review tags, sessions, `/api/prune`, SSE `/api/events` and the `/traces` +
-`/sessions` UI, with optional HTTP Basic auth (`username`/`password`) and
-mount-prefix/reverse-proxy aware links.
+review tags, sessions, `/api/prune`, SSE `/api/events`, `/api/hitl` and the
+`/traces` + `/sessions` + `/hitl` UI, with optional HTTP Basic auth
+(`username`/`password`) and mount-prefix/reverse-proxy aware links. Pass
+`assistant=assistant` to `create_trace_router` (or use `create_chat_app`, which
+wires it automatically) to populate the HITL inbox: `ChatAssistant.pending_questions(
+session_id=None)` lists unresolved questions from `ChatSessionStore.list_pending`
+with thread/session/kind/request/message/created_at.
 
 Frontends live in each example (`StaticFiles(...)`); the framework does not
 impose a UI. See `examples/support_chat` and `examples/devops` for complete
 FastAPI apps.
 
-## 10. Interaction and streaming helpers
+### Turning a trace into an eval case
+
+`langtyped.evals.trace_to_case(trace, ...)` builds an `EvalCase` from a saved
+trace (input/output payloads by default; optional `input_selector` /
+`expected_selector` use `extract_value` rules; trace review tags are carried
+over and trace id/name/status/session are stored in metadata).
+`load_trace_case(store_or_dsn, trace_id, ...)` loads it directly. The CLI appends
+or updates a JSON/JSONL dataset:
+
+```bash
+langtyped-eval case-from-trace --db langtyped_traces.db --trace-id "$ID" \
+  --out evals/cases.json --case-id refund-golden --tag regression \
+  --input-selector question --expected-selector answer
+```
+
+Then feed the dataset to `evaluate_graph` / `evaluate_async` and gate it with
+`BaselineGate` for regression runs.
+
+## 12. Interaction and streaming helpers
 
 - `ask(request, response_model=..., kind=...)` wraps `interrupt()` with a typed
   request payload and validates the resumed value with Pydantic; resume with

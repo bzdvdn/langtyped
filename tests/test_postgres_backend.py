@@ -293,6 +293,12 @@ def test_postgres_session_store_and_pending_roundtrip(schema: str) -> None:
             {"kind": "approval", "request": {"title": "ok?"}, "session_id": "s1"},
         )
         assert store.load_pending("thread-1")["kind"] == "approval"
+        listed = store.list_pending()
+        assert len(listed) == 1
+        assert listed[0]["thread_id"] == "thread-1"
+        assert listed[0]["kind"] == "approval"
+        assert store.list_pending("s1")[0]["thread_id"] == "thread-1"
+        assert store.list_pending("other") == []
         store.save_pending(
             "thread-1",
             {"kind": "clarify", "request": {"question": "q?"}, "session_id": "s1"},
@@ -304,9 +310,11 @@ def test_postgres_session_store_and_pending_roundtrip(schema: str) -> None:
             "thread-2",
             {"kind": "approval", "request": {}, "session_id": "s1"},
         )
+        assert store.list_pending("s1")[0]["thread_id"] == "thread-2"
         store.clear("s1")
         assert store.history("s1") == []
         assert store.load_pending("thread-2") is None
+        assert store.list_pending() == []
     finally:
         store.close()
 

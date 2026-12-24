@@ -300,10 +300,15 @@ assert verify_provenance(state, State, Answer)
 assert verify_state_hash(state, State, state_hash(state, State))
 ```
 
-`state_hash(state, State, include_provenance=True, exclude_fields=())` хэширует
-объявленные поля схемы + нормализованные и отсортированные provenance/outbox-
-записи (для sidecar — маленький ledger heads), игнорируя волатильные runtime-id
-и таймстемпы. `verify_state_hash` сравнивает за постоянное время.
+`state_hash(state, State, include_provenance=False, include_outbox=False,
+exclude_fields=())` по умолчанию хэширует только бизнес-поля, поэтому
+replay-проверка и отпечатки чата стабильны при включении/усечении provenance и
+после drain/компактизации outbox. Передайте `include_provenance=True`/
+`include_outbox=True` или используйте `audit_hash(state, State)`, чтобы
+включить нормализованные provenance/outbox-записи (sidecar даёт компактный
+ledger закоммиченных heads). `verify_state_hash` принимает те же флаги и
+сравнивает за постоянное время. `provenance_report(...).audit_hash` хранит
+аудиторский отпечаток отдельно от бизнес-`state_hash`.
 
 ## 6. Каноническое хэширование
 
@@ -442,7 +447,94 @@ def answer(question: Question, outbox: Outbox) -> Answer:
 брокером; drain по таймеру/на старте и retry/backoff-политика остаются в
 приложении.
 
-## 9. ChatAssistant и FastAPI-роутеры
+## 9. Testing helpers
+
+`langtyped.testing` даёт детерминированную инъекцию ошибок и небольшой runner
+сценариев поверх любого скомпилированного графа или callable (без API-ключей):
+
+```python
+from langtyped.testing import (
+    Scenario,
+    faulty_chat_model,
+    faulty_tool,
+    run_scenarios,
+)
+
+faulty_model = faulty_chat_model(real_model, fail_times=1, error=TimeoutError("model down"))
+faulty_tool = faulty_tool(my_tool, fail_times=1, error=ValueError("tool down"))
+
+report = run_scenarios(
+    graph,
+    [
+        Scenario(
+            "refund path",
+            input={"question": {"text": "refund"}},
+            expect={"answer": Answer(text="approved")},
+        ),
+        Scenario(
+            "override DI for one case",
+            input={"question": {"text": "refund"}},
+            overrides={LLM: faulty_model},     # override в resource_scope
+            expect=lambda state: state["answer"].text.startswith("fallback:"),
+        ),
+        Scenario("model outage", input={...}, expect_error=TimeoutError),
+    ],
+)
+report.assert_all_passed()
+```
+
+- `Scenario(name, input, expect=..., expect_error=..., overrides=..., config=...,
+  assertions=..., metadata=...)`: `expect` — частичный mapping по top-level
+  полям, predicate или значение; `assertions` возвращают `False` или бросают
+  исключение; `expect_error` проверяет тип исключения.
+- `run_scenario`/`run_scenarios` — sync; `arun_scenario`/`arun_scenarios`
+  поддерживают async-графы/проверки. `ScenarioReport.assert_all_passed()`
+  бросает `ScenarioFailure`; отчёт сериализуется через `to_dict()`.
+- `faulty_chat_model(inner, fail_times=..., always_fail=..., error=...)`
+  оборачивает любую chat-модель; `scripted_chat_model([...])` возвращает
+  `GenericFakeChatModel` LangChain; `faulty_tool(tool, ...)` оборачивает любой
+  инструмент LangChain с предсказуемыми sync/async ошибками.
+
+## 10. Бюджеты запуска
+
+`RunBudget` задаёт опциональные лимиты на один логический запуск/ход:
+
+```python
+from langtyped import BudgetExceeded, BudgetGuard, RunBudget
+
+guard = BudgetGuard(
+    RunBudget(
+        max_cost_usd=0.05,
+        max_tokens=20_000,
+        max_seconds=30,
+        max_llm_calls=8,
+        max_tool_calls=4,
+    ),
+    pricing=Pricing.default(),
+)
+config = guard.with_callbacks({"configurable": {"thread_id": "t1"}})
+graph.invoke({"question": Quarter(...)}, config)
+guard.usage
+
+with BudgetGuard(RunBudget(max_seconds=5)) as timed:
+    ...
+```
+
+- Guard — это LangChain callback handler (`guard.handler`), подключаемый через
+  `guard.with_callbacks(config)` (комбинируется с callback'ами `Tracer`).
+- Callback'и LLM считают вызовы и токены (стоимость через `Pricing`), callback'и
+  tool — вызовы инструментов; превышение лимита бросает `BudgetExceeded`
+  (`limit`, `used`, `maximum`, `usage`, `budget`). `max_seconds` проверяется на
+  callback'ах, `check()` и выходе из контекста (границы вызовов/шагов и конец
+  хода).
+- `BudgetGuard.reset()` начинает новое окно измерения; `usage` возвращает
+  frozen `BudgetUsage(llm_calls, tool_calls, tokens, cost_usd, elapsed_seconds)`.
+- `ChatAssistant(..., budget=RunBudget(...), pricing=...)` и
+  `ChatAssistant.from_typed_graph(..., budget=...)` создают свежий guard на ход;
+  превышение бюджета превращается в `ChatEvent(kind="error")` и помечает trace
+  как error.
+
+## 11. ChatAssistant и FastAPI-роутеры
 
 `langtyped.chat.ChatAssistant` — полноценный транспортно-независимый ассистент
 для любого скомпилированного графа с checkpointer. Для `TypedGraph` classmethod
@@ -545,15 +637,38 @@ resume), `GET /api/history`, `DELETE /api/session`, `GET /api/health`.
 per-request mapping (например, `X-User` или проверенную авторизацию).
 `create_trace_router` даёт пагинированный `/api/traces` (фильтры, сортировка,
 агрегированные stats), настраиваемые поля `TraceColumn` (`columns=[...]`),
-`/api/traces/export`, review-теги, сессии, `/api/prune`, SSE `/api/events` и UI
-`/traces` + `/sessions`, с опциональным HTTP Basic auth и ссылками,
-учитывающими mount-prefix/reverse proxy.
+`/api/traces/export`, review-теги, сессии, `/api/prune`, SSE `/api/events`,
+`/api/hitl` и UI `/traces` + `/sessions` + `/hitl`, с опциональным HTTP Basic
+auth и ссылками, учитывающими mount-prefix/reverse proxy. Передайте
+`assistant=assistant` в `create_trace_router` (или используйте
+`create_chat_app`, который подключает его автоматически), чтобы наполнить
+HITL-инбокс: `ChatAssistant.pending_questions(session_id=None)` отдаёт
+неотвеченные вопросы из `ChatSessionStore.list_pending` с thread/session/kind/
+request/message/created_at.
 
 Фронтенд находится в каждом примере (`StaticFiles(...)`); фреймворк не
 навязывает UI. Полные FastAPI-приложения — в `examples/support_chat` и
 `examples/devops`.
 
-## 10. Interaction и streaming
+### Превращение трейса в eval-кейс
+
+`langtyped.evals.trace_to_case(trace, ...)` собирает `EvalCase` из сохранённого
+трейса (по умолчанию input/output; опциональные `input_selector` /
+`expected_selector` используют правила `extract_value`; теги ревью трейса
+переносятся, id/имя/статус/сессия трейса попадают в metadata).
+`load_trace_case(store_or_dsn, trace_id, ...)` загружает кейс напрямую. CLI
+дописывает или обновляет JSON/JSONL-датасет:
+
+```bash
+langtyped-eval case-from-trace --db langtyped_traces.db --trace-id "$ID" \
+  --out evals/cases.json --case-id refund-golden --tag regression \
+  --input-selector question --expected-selector answer
+```
+
+Датасет затем передаётся в `evaluate_graph` / `evaluate_async` и закрывается
+`BaselineGate` для регрессионных прогонов.
+
+## 12. Interaction и streaming
 
 - `ask(request, response_model=..., kind=...)` оборачивает `interrupt()` в
   типизированный запрос и валидирует ответ через Pydantic; resume —

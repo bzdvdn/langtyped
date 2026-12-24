@@ -28,18 +28,22 @@ def state_hash(
     state: Mapping[str, Any] | Any,
     state_schema: type[Any],
     *,
-    include_provenance: bool = True,
+    include_provenance: bool = False,
+    include_outbox: bool = False,
     exclude_fields: tuple[str, ...] = (),
 ) -> str:
-    """Stable sha256 fingerprint of a state against its declared schema.
+    """Stable sha256 fingerprint of the business state against its schema.
 
-    Includes canonical values of declared non-provenance fields plus sorted,
-    normalized provenance records (volatile runtime ids/timestamps are
-    excluded) when ``include_provenance`` is true. Timestamps and LangGraph
-    task/checkpoint ids never affect the result.
+    By default only declared user fields are hashed. Set
+    ``include_provenance``/``include_outbox`` (or use :func:`audit_hash`) to
+    fold the normalized/sorted audit channels into the fingerprint; sidecar
+    provenance contributes its compact committed-heads ledger. Timestamps and
+    LangGraph task/checkpoint ids never affect the result.
     """
     fields = schema_fields(state_schema)
     excluded = set(exclude_fields) | {PROVENANCE_CHANNEL}
+    if not include_outbox:
+        excluded.add(OUTBOX_CHANNEL)
     definitions: list[dict[str, Any]] = []
     values: list[dict[str, Any]] = []
     for name, field in sorted(fields.items()):
@@ -81,12 +85,29 @@ def state_hash(
     return content_hash(payload, domain=STATE_DOMAIN)
 
 
+def audit_hash(
+    state: Mapping[str, Any] | Any,
+    state_schema: type[Any],
+    *,
+    exclude_fields: tuple[str, ...] = (),
+) -> str:
+    """Fingerprint including business fields plus provenance/outbox audit state."""
+    return state_hash(
+        state,
+        state_schema,
+        include_provenance=True,
+        include_outbox=True,
+        exclude_fields=exclude_fields,
+    )
+
+
 def verify_state_hash(
     state: Mapping[str, Any] | Any,
     state_schema: type[Any],
     expected: str,
     *,
-    include_provenance: bool = True,
+    include_provenance: bool = False,
+    include_outbox: bool = False,
     exclude_fields: tuple[str, ...] = (),
 ) -> bool:
     """Constant-time check that ``state`` matches its expected fingerprint."""
@@ -95,6 +116,7 @@ def verify_state_hash(
             state,
             state_schema,
             include_provenance=include_provenance,
+            include_outbox=include_outbox,
             exclude_fields=exclude_fields,
         )
     except CanonicalizationError:
@@ -102,4 +124,4 @@ def verify_state_hash(
     return hmac.compare_digest(actual, expected)
 
 
-__all__ = ["state_hash", "verify_state_hash"]
+__all__ = ["audit_hash", "state_hash", "verify_state_hash"]

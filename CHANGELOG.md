@@ -34,6 +34,12 @@ Initial public release.
     `BaseStore`/`Outbox` injection and implicit traced-run scopes.
 
 - **Provenance, hashing and replay**
+  - `state_hash`/`verify_state_hash` now fingerprint user business fields only
+    by default (`include_provenance=False`, `include_outbox=False`);
+    `audit_hash` and explicit flags include provenance/outbox (sidecar ledger
+    included). `ProvenanceReport.audit_hash` is reported separately from
+    business `state_hash`. `state_hash` is unaffected by provenance settings,
+    outbox drain or outbox compaction.
   - Sidecar provenance: `@assistant_state(provenance="sidecar",
     provenance_store=...)` with `ProvenanceStore` protocol,
     `SqliteProvenanceStore` (stdlib core) and `PostgresProvenanceStore`
@@ -63,6 +69,12 @@ Initial public release.
     `state_at_checkpoint`.
 
 - **Durable outbox**
+  - Compaction: `@assistant_state(outbox=True, outbox_limit=N)` uses
+    `bounded_outbox_reducer(N)` (keeps all pending/failed plus newest N
+    dispatched tombstones with stripped payloads);
+    `compact_outbox_actions` pure helper; `compact_outbox` /
+    `acompact_outbox` rewrite committed state via LangGraph `Overwrite`
+    (bypassing the reducer) with `OutboxCompactionReport`.
   - `OutboxAction`/`outbox_reducer`/`Outbox` collector, atomic commit with
     `typed_node`/`Command`, deterministic dedupe, sync/async
     `drain_outbox[_sync]`, explicit `retry_failed`/`aretry_failed`, fail-loud
@@ -150,6 +162,34 @@ Initial public release.
     `JudgeBudget`, sync/async/parallel runners, JSON/HTML reports,
     `Gate`/`BaselineGate`/`compare_reports`, config-driven JSON/TOML runner and
     `langtyped-eval` CLI.
+
+- **Testing helpers (`langtyped.testing`)**
+  - `Scenario`/`ScenarioResult`/`ScenarioReport`/`ScenarioFailure` with
+    sync/async runners (`run_scenario[s]`, `arun_scenario[s]`), partial mapping
+    / predicate / callable expectations, custom assertions, `expect_error`,
+    `resource_scope` DI `overrides`, config, metadata and JSON-safe `to_dict()`.
+  - Deterministic fault injection: `faulty_chat_model`/`FaultyChatModel`
+    (scheduled/always errors, sync+async, `bind_tools` passthrough),
+    `faulty_tool`/`FaultyTool` (sync+async LangChain tool wrapper), and
+    `scripted_chat_model` over LangChain `GenericFakeChatModel`.
+
+- **Run budgets**
+  - `RunBudget` (cost/tokens/seconds/LLM calls/tool calls), `BudgetUsage`,
+    `BudgetExceeded` and `BudgetGuard` callback tracker with `with_callbacks`,
+    `check`, `usage`, `reset` and context-manager exit check; cost via
+    `Pricing`, token usage from LangChain LLM results.
+  - `ChatAssistant` / `ChatAssistant.from_typed_graph` accept `budget=` and
+    `pricing=` (fresh guard per turn; breach becomes an error `ChatEvent`).
+
+- **HITL inbox and trace→eval**
+  - `ChatSessionStore.list_pending(session_id=None)` on in-memory and
+    PostgreSQL stores; `ChatAssistant.pending_questions(session_id=None)`.
+  - Trace router: `assistant=` connection, `GET /api/hitl`, `/hitl` dashboard
+    page and sidebar link; `create_chat_app` wires the assistant automatically.
+  - `trace_to_case` / `load_trace_case` and
+    `langtyped-eval case-from-trace --db ... --trace-id ... --out ...` convert
+    saved traces into `EvalCase` JSON/JSONL datasets (selectors, tags,
+    metadata, update-or-append).
 
 - **Interaction and streaming helpers**
   - `ask` typed `interrupt()` and `emit`/`parse_event` custom stream events.

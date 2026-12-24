@@ -91,12 +91,14 @@ class ProvenanceReport:
     provenance: tuple[ProvenanceEntry, ...] = ()
     relations: tuple[ReportEdge, ...] = ()
     sources: tuple[str, ...] = ()
+    audit_hash: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "schema_version": self.schema_version,
             "state_hash": self.state_hash,
             "target": self.target.to_dict(),
+            "audit_hash": self.audit_hash,
             "provenance": [entry.to_dict() for entry in self.provenance],
             "relations": [edge.to_dict() for edge in self.relations],
             "sources": list(self.sources),
@@ -111,6 +113,7 @@ class ProvenanceReport:
             "",
             f"- schema version: {self.schema_version}",
             f"- state sha256: `{self.state_hash}`",
+            f"- audit sha256: `{self.audit_hash}`",
             "",
             "## Target",
             "",

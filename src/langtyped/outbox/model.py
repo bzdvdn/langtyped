@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -131,6 +131,63 @@ def outbox_reducer(left: Any, right: Any) -> list[OutboxAction]:
     return [merged[action_id] for action_id in order]
 
 
+def compact_outbox_actions(
+    actions: Iterable[OutboxAction],
+    *,
+    keep_dispatched: int = 100,
+    strip_dispatched_payload: bool = True,
+) -> list[OutboxAction]:
+    """Drop oldest ``dispatched`` actions beyond ``keep_dispatched`` and trim payloads.
+
+    Pending and failed actions are always kept. Dispatched actions are
+    tombstones for dedupe/replay: by default their payload is cleared while
+    id/kind/key/status/attempts stay. Once a dispatched tombstone is dropped,
+    re-running the old producer can emit that intent again; external
+    idempotency on ``action.key`` remains the at-least-once contract.
+    """
+    if isinstance(keep_dispatched, bool) or not isinstance(keep_dispatched, int):
+        raise TypeError("keep_dispatched must be an integer")
+    if keep_dispatched < 0:
+        raise ValueError("keep_dispatched must be >= 0")
+    ordered = list(actions)
+    dispatched = [
+        index for index, action in enumerate(ordered) if action.status == "dispatched"
+    ]
+    keep = set(dispatched[-keep_dispatched:]) if keep_dispatched > 0 else set()
+    compacted: list[OutboxAction] = []
+    for index, action in enumerate(ordered):
+        if action.status == "dispatched":
+            if index not in keep:
+                continue
+            if strip_dispatched_payload and action.payload != {}:
+                action = action.model_copy(update={"payload": {}})
+        compacted.append(action)
+    return compacted
+
+
+def bounded_outbox_reducer(
+    keep_dispatched: int = 100,
+    *,
+    strip_dispatched_payload: bool = True,
+) -> Callable[[Any, Any], list[OutboxAction]]:
+    """Build an outbox reducer keeping all pending/failed and recent dispatched."""
+    if isinstance(keep_dispatched, bool) or not isinstance(keep_dispatched, int):
+        raise TypeError("keep_dispatched must be an integer")
+    if keep_dispatched < 0:
+        raise ValueError("keep_dispatched must be >= 0")
+
+    def bounded_outbox(left: Any, right: Any) -> list[OutboxAction]:
+        merged = outbox_reducer(left, right)
+        return compact_outbox_actions(
+            merged,
+            keep_dispatched=keep_dispatched,
+            strip_dispatched_payload=strip_dispatched_payload,
+        )
+
+    bounded_outbox.__name__ = "bounded_outbox_reducer"
+    return bounded_outbox
+
+
 class Outbox:
     """Per-invocation collector injected into ``typed_node`` by annotation.
 
@@ -205,6 +262,8 @@ __all__ = [
     "Outbox",
     "OutboxAction",
     "OutboxStatus",
+    "bounded_outbox_reducer",
+    "compact_outbox_actions",
     "outbox_actions",
     "outbox_reducer",
     "pending_outbox",

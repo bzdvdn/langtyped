@@ -198,7 +198,11 @@ def test_assistant_state_integrates_with_typed_graph_provenance_outbox_and_hash(
     assert state_provenance(state, TrackedState, Final).target.channel == "final"
     first_hash = state_hash(state, TrackedState)
     assert first_hash == state_hash(state, TrackedState)
-    assert state_hash(state, TrackedState, include_provenance=False) != first_hash
+    assert state_hash(state, TrackedState, include_provenance=True) != first_hash
+    assert (
+        state_hash(state, TrackedState, include_provenance=True, include_outbox=True)
+        != first_hash
+    )
 
 
 def test_assistant_state_decorator_validation_errors() -> None:

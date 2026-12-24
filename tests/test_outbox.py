@@ -15,8 +15,14 @@ from langtyped import (
     ContractError,
     Outbox,
     OutboxAction,
+    OutboxCompactionReport,
     OutboxDrainReport,
+    acompact_outbox,
+    audit_hash,
+    bounded_outbox_reducer,
     checkpoint_history,
+    compact_outbox,
+    compact_outbox_actions,
     drain_outbox,
     drain_outbox_sync,
     outbox_actions,
@@ -500,12 +506,17 @@ def test_outbox_state_hash_normalizes_action_order() -> None:
     b = OutboxAction.create("notify", "k:2", payload={"x": 2})
     state_a: OutboxState = {"order_id": "1", OUTBOX_CHANNEL: [a, b]}
     state_b: OutboxState = {"order_id": "1", OUTBOX_CHANNEL: [b, a]}
-    assert state_hash(state_a, OutboxState) == state_hash(state_b, OutboxState)
+    assert audit_hash(state_a, OutboxState) == audit_hash(state_b, OutboxState)
     changed: OutboxState = {
         "order_id": "1",
         OUTBOX_CHANNEL: [a, b.model_copy(update={"status": "dispatched"})],
     }
-    assert state_hash(changed, OutboxState) != state_hash(state_a, OutboxState)
+    assert audit_hash(changed, OutboxState) != audit_hash(state_a, OutboxState)
+    # Business state hash ignores outbox bookkeeping by default.
+    assert state_hash(changed, OutboxState) == state_hash(state_a, OutboxState)
+    assert state_hash(changed, OutboxState, include_outbox=True) != state_hash(
+        state_a, OutboxState, include_outbox=True
+    )
 
 
 def test_outbox_requires_list_channel_and_send_cannot_commit_actions() -> None:
@@ -550,3 +561,127 @@ def test_outbox_requires_list_channel_and_send_cannot_commit_actions() -> None:
     graph = builder.compile()
     with pytest.raises(RuntimeError, match="Send"):
         graph.invoke({"order_id": "8"})
+
+
+def test_bounded_outbox_reducer_keeps_pending_and_recent_dispatched() -> None:
+    pending = OutboxAction.create("notify", "pending")
+    failed = OutboxAction.create("notify", "failed").model_copy(
+        update={"status": "failed", "attempts": 1, "error": "RuntimeError: x"}
+    )
+    dispatched = [
+        OutboxAction.create("notify", f"sent:{i}", payload={"i": i}).model_copy(
+            update={"status": "dispatched", "attempts": 1}
+        )
+        for i in range(4)
+    ]
+    actions = [
+        dispatched[0],
+        pending,
+        dispatched[1],
+        failed,
+        dispatched[2],
+        dispatched[3],
+    ]
+    compacted = compact_outbox_actions(actions, keep_dispatched=2)
+    assert [action.key for action in compacted] == [
+        "pending",
+        "failed",
+        "sent:2",
+        "sent:3",
+    ]
+    assert compacted[1].status == "failed"
+    assert compacted[1].payload == {}
+    assert compacted[2].payload == {}
+    assert compacted[3].payload == {}
+    # keep_dispatched=0 drops all dispatched tombstones but keeps pending/failed.
+    assert [a.key for a in compact_outbox_actions(actions, keep_dispatched=0)] == [
+        "pending",
+        "failed",
+    ]
+    with pytest.raises(ValueError, match="keep_dispatched"):
+        compact_outbox_actions(actions, keep_dispatched=-1)
+    with pytest.raises(TypeError, match="keep_dispatched"):
+        compact_outbox_actions(actions, keep_dispatched=True)  # type: ignore[arg-type]
+
+    reducer = bounded_outbox_reducer(1)
+    merged = reducer(actions, [pending])
+    dispatched_left = [a for a in merged if a.status == "dispatched"]
+    assert len(dispatched_left) == 1
+    assert dispatched_left[0].key == "sent:3"
+    assert dispatched_left[0].payload == {}
+    assert [a.key for a in merged if a.status != "dispatched"] == [
+        "pending",
+        "failed",
+    ]
+
+
+def test_compact_outbox_graph_rewrites_state_and_payloads() -> None:
+    def process(order_id: str, outbox: Outbox) -> Receipt:
+        outbox.act("notify", key=f"a:{order_id}", payload={"big": "x" * 100})
+        outbox.act("notify", key=f"b:{order_id}", payload={"big": "y" * 100})
+        return Receipt(order_id=order_id)
+
+    builder = StateGraph(OutboxState)
+    builder.add_node("process", typed_node(process, state_schema=OutboxState))
+    builder.add_edge(START, "process")
+    builder.add_edge("process", END)
+    graph = builder.compile(checkpointer=InMemorySaver())
+    config = _config("compact")
+    _invoke_with_warnings(graph, {"order_id": "1"}, config)
+    drain_outbox_sync(graph, config, lambda action: None)
+    before = outbox_actions(_get_state_with_warnings(graph, config).values)
+    assert len(before) == 2
+    assert all(action.status == "dispatched" for action in before)
+    assert all(action.payload for action in before)
+
+    report = compact_outbox(graph, config, keep_dispatched=1)
+    assert isinstance(report, OutboxCompactionReport)
+    assert report.before == 2 and report.after == 1 and report.updated is True
+    after = outbox_actions(_get_state_with_warnings(graph, config).values)
+    assert len(after) == 1
+    assert after[0].key == "b:1"
+    assert after[0].payload == {}
+    second = compact_outbox(graph, config, keep_dispatched=1)
+    assert second.updated is False
+
+
+def test_assistant_state_outbox_limit_and_async_compaction() -> None:
+    from langtyped import assistant_state
+
+    @assistant_state(provenance=False, outbox=True, outbox_limit=1)
+    class AutoBoundedState(TypedDict, total=False):
+        n: int
+        receipt: Receipt
+
+    def first(n: int, outbox: Outbox) -> Receipt:
+        outbox.act("notify", key="first", payload={"x": 1})
+        return Receipt(order_id="1")
+
+    def second(receipt: Receipt, outbox: Outbox) -> Receipt:
+        outbox.act("notify", key="second", payload={"x": 2})
+        return Receipt(order_id="2")
+
+    builder = StateGraph(AutoBoundedState)
+    builder.add_node("first", typed_node(first, state_schema=AutoBoundedState))
+    builder.add_node("second", typed_node(second, state_schema=AutoBoundedState))
+    builder.add_edge(START, "first").add_edge("first", "second").add_edge("second", END)
+    graph = builder.compile(checkpointer=InMemorySaver())
+    config = _config("auto-bounded")
+    _invoke_with_warnings(graph, {"n": 1}, config)
+    before = outbox_actions(_get_state_with_warnings(graph, config).values)
+    assert len(before) == 2
+    assert all(action.status == "pending" for action in before)
+
+    drain_outbox_sync(graph, config, lambda action: None)
+    after = outbox_actions(_get_state_with_warnings(graph, config).values)
+    assert len(after) == 1
+    assert after[0].key == "second"
+    assert after[0].status == "dispatched"
+    assert after[0].payload == {}
+
+    async def scenario() -> None:
+        report = await acompact_outbox(graph, config, keep_dispatched=0)
+        assert report.before == 1 and report.after == 0 and report.updated is True
+        assert outbox_actions(_get_state_with_warnings(graph, config).values) == []
+
+    asyncio.run(scenario())

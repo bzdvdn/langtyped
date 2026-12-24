@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>langtyped HITL inbox</title>
+<style>__STYLES__</style>
+<script>(function(){try{var s=localStorage.getItem('langtyped-theme');var d=s?s==='dark':true;document.documentElement.classList.toggle('dark',d);}catch(e){document.documentElement.classList.add('dark');}})();</script>
+</head>
+<body>
+<div class="app" id="app">
+  <aside class="sidebar">
+    <a class="brand" href="__BASE__/traces">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="5" cy="12" r="2.4" fill="currentColor"/><circle cx="19" cy="5" r="2.4" fill="currentColor"/><circle cx="19" cy="19" r="2.4" fill="currentColor"/><path d="M7 11l9.6-5M7 13l9.6 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      <span class="name">langtyped <em>traces</em></span>
+    </a>
+    <nav class="nav">
+      <a class="nav-item" href="__BASE__/traces">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="5" cy="12" r="2.2"/><circle cx="19" cy="5" r="2.2"/><circle cx="19" cy="19" r="2.2"/><path d="M7.2 11 16.8 6M7.2 13l9.6 5"/></svg>
+        <span class="nav-label">Traces</span>
+      </a>
+      <a class="nav-item" href="__BASE__/sessions">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v11H8l-4 4z"/></svg>
+        <span class="nav-label">Sessions</span>
+      </a>
+      <a class="nav-item active" href="__BASE__/hitl">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M9.5 9a2.5 2.5 0 1 1 4 2c-.9.6-1.5 1.1-1.5 2.1"/><circle cx="12" cy="15" r=".7" fill="currentColor"/></svg>
+        <span class="nav-label">HITL inbox</span>
+      </a>
+      <a class="nav-item" href="__BASE__/knowledge">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 5.5v16M8 7h8M8 11h6"/></svg>
+        <span class="nav-label">Knowledge</span>
+      </a>
+    </nav>
+    <div class="side-spacer"></div>
+    <div class="side-foot">
+      <button class="side-btn" id="theme" title="toggle theme" aria-label="toggle theme">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>
+        <span class="nav-label" id="theme-label">Theme</span>
+      </button>
+      <button class="side-btn" id="collapse" title="collapse sidebar" aria-label="collapse sidebar">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>
+        <span class="nav-label">Collapse</span>
+      </button>
+    </div>
+  </aside>
+  <div class="scrim" id="scrim"></div>
+  <div class="content">
+    <header class="topbar">
+      <button class="icon-btn" id="menu-btn" aria-label="open navigation">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+      </button>
+      <h1>HITL inbox</h1>
+      <span class="count" id="summary">loading…</span>
+      <div class="spacer"></div>
+      <button class="icon-btn" id="refresh" title="refresh" aria-label="refresh inbox">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 4v5h-5"/></svg>
+      </button>
+    </header>
+    <main>
+      <div class="card">
+        <div class="toolbar">
+          <div class="field" style="flex:1;min-width:220px">
+            <label>session filter</label>
+            <input class="input" id="f-session" type="search" placeholder="exact session id…" aria-label="Filter by session"/>
+          </div>
+          <button class="btn sm" id="reset" type="button">clear</button>
+        </div>
+        <div class="card-body" id="items"><div class="empty">Loading pending questions…</div></div>
+      </div>
+    </main>
+  </div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+<script>const BASE = __BASE_JSON__;</script>
+<script>
+const state = { session: "", items: [], available: true };
+const $ = id => document.getElementById(id);
+function esc(s) { return String(s ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch])); }
+function fmtAbs(t) { try { return t ? new Date(t).toLocaleString() : "—"; } catch (e) { return "—"; } }
+function toast(msg, isError) {
+  const t = $("toast"); if (!t) return;
+  t.textContent = msg; t.className = "toast show" + (isError ? " error" : "");
+  clearTimeout(toast._timer); toast._timer = setTimeout(() => { t.className = "toast"; }, 2200);
+}
+function applyTheme(dark) {
+  document.documentElement.classList.toggle("dark", dark);
+  const lbl = $("theme-label"); if (lbl) lbl.textContent = dark ? "Light mode" : "Dark mode";
+  try { localStorage.setItem("langtyped-theme", dark ? "dark" : "light"); } catch (e) {}
+}
+function initShell() {
+  let s = null; try { s = localStorage.getItem("langtyped-theme"); } catch (e) {} applyTheme(s ? s === "dark" : true);
+  const app = $("app"); let collapsed = false;
+  try { collapsed = localStorage.getItem("langtyped-sidebar") === "collapsed"; } catch (e) {}
+  app.classList.toggle("collapsed", collapsed);
+  $("theme").addEventListener("click", () => applyTheme(!document.documentElement.classList.contains("dark")));
+  $("collapse").addEventListener("click", () => { collapsed = !collapsed; app.classList.toggle("collapsed", collapsed); try { localStorage.setItem("langtyped-sidebar", collapsed ? "collapsed" : "expanded"); } catch (e) {} });
+  $("menu-btn").addEventListener("click", () => app.classList.toggle("nav-open"));
+  $("scrim").addEventListener("click", () => app.classList.remove("nav-open"));
+}
+function render() {
+  const el = $("items");
+  $("summary").textContent = String(state.items.length) + " pending";
+  if (!state.available) {
+    el.innerHTML = '<div class="empty">No ChatAssistant is connected to this dashboard; start the app with <code>create_chat_app(assistant, ...)</code> to see pending questions.</div>';
+    return;
+  }
+  if (!state.items.length) {
+    el.innerHTML = '<div class="empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><div>No pending questions — the inbox is empty.</div></div>';
+    return;
+  }
+  el.innerHTML = state.items.map(item => {
+    const kind = String(item.kind || "question");
+    const request = JSON.stringify(item.request ?? {}, null, 2);
+    return '<div class="card" style="margin-bottom:12px">' +
+      '<div class="card-head"><h2>' + esc(kind) + '</h2>' +
+      '<span class="badge amber"><span class="dot"></span>waiting</span>' +
+      '<span class="count">session <code>' + esc(item.session_id || "—") + '</code></span>' +
+      '<div class="spacer"></div><span class="count">' + esc(fmtAbs(item.created_at)) + '</span></div>' +
+      '<div class="card-body">' +
+      (item.message ? '<p><b>Message:</b> ' + esc(item.message) + '</p>' : "") +
+      (item.request ? '<pre class="json-pre">' + esc(request) + '</pre>' : "") +
+      '<p class="hint">thread_id: <code>' + esc(item.thread_id) + '</code></p>' +
+      '</div></div>';
+  }).join("");
+}
+async function load() {
+  const params = new URLSearchParams();
+  if (state.session) params.set("session_id", state.session);
+  try {
+    const res = await fetch(BASE + "/api/hitl" + (params.toString() ? "?" + params.toString() : ""));
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const data = await res.json();
+    state.items = data.items || [];
+    state.available = data.available !== false;
+    render();
+  } catch (err) {
+    $("items").innerHTML = '<div class="empty">Could not load HITL inbox — ' + esc(err && err.message ? err.message : err) + '</div>';
+  }
+}
+let timer = null;
+initShell();
+load();
+$("refresh").addEventListener("click", load);
+$("f-session").addEventListener("input", e => { clearTimeout(timer); timer = setTimeout(() => { state.session = e.target.value.trim(); load(); }, 200); });
+$("reset").addEventListener("click", () => { $("f-session").value = ""; state.session = ""; load(); });
+setInterval(load, 10000);
+</script>
+</body>
+</html>

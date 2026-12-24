@@ -83,6 +83,7 @@ def create_chat_app(
             password=password,
             prefix=trace_prefix,
             columns=trace_columns,
+            assistant=assistant,
         )
     )
     if knowledge is not None:

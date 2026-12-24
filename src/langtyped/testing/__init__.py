@@ -1,0 +1,37 @@
+"""Scenario runner and deterministic fault-injection helpers."""
+
+from __future__ import annotations
+
+from .faults import (
+    FaultyChatModel,
+    FaultyTool,
+    faulty_chat_model,
+    faulty_tool,
+    scripted_chat_model,
+)
+from .scenarios import (
+    Scenario,
+    ScenarioFailure,
+    ScenarioReport,
+    ScenarioResult,
+    arun_scenario,
+    arun_scenarios,
+    run_scenario,
+    run_scenarios,
+)
+
+__all__ = [
+    "FaultyChatModel",
+    "FaultyTool",
+    "Scenario",
+    "ScenarioFailure",
+    "ScenarioReport",
+    "ScenarioResult",
+    "arun_scenario",
+    "arun_scenarios",
+    "faulty_chat_model",
+    "faulty_tool",
+    "run_scenario",
+    "run_scenarios",
+    "scripted_chat_model",
+]

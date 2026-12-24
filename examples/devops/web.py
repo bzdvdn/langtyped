@@ -120,6 +120,7 @@ def create_app(
         create_trace_router(
             assistant.store,
             columns=DEVOPS_TRACE_COLUMNS,
+            assistant=assistant,
         )
     )
     app.mount("/", StaticFiles(directory=str(WEB_DIR), html=True), name="web")

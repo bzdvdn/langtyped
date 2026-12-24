@@ -7,10 +7,13 @@ import json
 import sys
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 from .baseline import BaselineGate, compare_reports
+from .cases import load_cases, save_cases
 from .config import EvalRunResult, run_eval_config
 from .runner import Gate, check_gate, load_report
+from .trace_cases import load_trace_case
 
 
 def _parse_float_pairs(items: Sequence[str], option: str) -> dict[str, float]:
@@ -72,6 +75,20 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--report", help="Override report output path (single config)")
     run.add_argument("--jobs", type=int, default=1, help="Parallel configs (1..N)")
     run.add_argument("--json", action="store_true", dest="as_json")
+
+    from_trace = sub.add_parser(
+        "case-from-trace", help="Convert a saved trace into an eval case"
+    )
+    from_trace.add_argument(
+        "--db", required=True, help="Trace store path or PostgreSQL DSN"
+    )
+    from_trace.add_argument("--trace-id", required=True)
+    from_trace.add_argument("--out", help="Append/update dataset JSON or JSONL")
+    from_trace.add_argument("--case-id")
+    from_trace.add_argument("--input-selector")
+    from_trace.add_argument("--expected-selector")
+    from_trace.add_argument("--tag", action="append", default=[])
+    from_trace.add_argument("--json", action="store_true", dest="as_json")
     return parser
 
 
@@ -83,6 +100,37 @@ def _print_failures(failures: Sequence[str]) -> None:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    if args.command == "case-from-trace":
+        try:
+            case = load_trace_case(
+                args.db,
+                args.trace_id,
+                case_id=args.case_id,
+                input_selector=args.input_selector,
+                expected_selector=args.expected_selector,
+                tags=args.tag,
+            )
+        except (KeyError, OSError, ValueError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        if args.out:
+            out_path = Path(args.out)
+            existing = load_cases(out_path) if out_path.exists() else []
+            merged = [item for item in existing if item.id != case.id]
+            merged.append(case)
+            save_cases(merged, out_path)
+            if args.as_json:
+                print(json.dumps(case.to_dict(), ensure_ascii=False, indent=2))
+            else:
+                print(f"wrote case {case.id!r} to {out_path} ({len(merged)} total)")
+            return 0
+        if args.as_json:
+            print(json.dumps(case.to_dict(), ensure_ascii=False, indent=2))
+        else:
+            print(f"case {case.id}: tags={list(case.tags)}")
+            print(json.dumps(case.to_dict(), ensure_ascii=False, indent=2))
+        return 0
 
     if args.command in ("gate", "show"):
         try:

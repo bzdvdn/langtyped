@@ -36,6 +36,7 @@ from ..state.provenance_store import (
 )
 from .provenance_normalize import clean_provenance
 from .schema import StateField, schema_fields, types_match
+from .state_hash import audit_hash as _audit_hash
 from .state_hash import state_hash
 
 
@@ -248,6 +249,7 @@ def provenance_report(
         provenance=entries,
         relations=relations,
         sources=tuple(sorted(sources)),
+        audit_hash=_audit_hash(state, state_schema),
     )
 
 

@@ -27,6 +27,7 @@ from langtyped import (
     ReplayMiss,
     ReplayTool,
     ResourceRegistry,
+    audit_hash,
     bounded_provenance_reducer,
     canonical_hash,
     canonical_json,
@@ -165,6 +166,15 @@ def test_provenance_records_are_deterministic_and_state_hash_is_stable() -> None
     assert len(h1) == 64
     assert verify_state_hash(first_state, ProvenanceState, h1) is True
     assert verify_state_hash(first_state, ProvenanceState, "bad") is False
+    assert (
+        verify_state_hash(
+            first_state,
+            ProvenanceState,
+            audit_hash(first_state, ProvenanceState),
+            include_provenance=True,
+        )
+        is True
+    )
 
     # Volatile fields and record ordering don't affect the fingerprint.
     noisy = dict(first_state)
@@ -173,11 +183,16 @@ def test_provenance_records_are_deterministic_and_state_hash_is_stable() -> None
         for index, record in enumerate(reversed(first_records))
     ]
     assert state_hash(noisy, ProvenanceState) == h1
+    assert audit_hash(noisy, ProvenanceState) == audit_hash(
+        first_state, ProvenanceState
+    )
+    assert audit_hash(first_state, ProvenanceState) != h1
 
     changed = graph.invoke({"question": {"text": "different"}})
     assert state_hash(changed, ProvenanceState) != h1
-    assert state_hash(first_state, ProvenanceState, include_provenance=False) == (
-        state_hash(second_state, ProvenanceState, include_provenance=False)
+    assert state_hash(first_state, ProvenanceState, include_provenance=True) != h1
+    assert state_hash(first_state, ProvenanceState) == state_hash(
+        second_state, ProvenanceState
     )
 
 
@@ -212,9 +227,13 @@ def test_provenance_report_and_verification() -> None:
     assert len(report.relations) == 2
     assert report.sources == ("doc.md",)
 
+    assert report.audit_hash == audit_hash(state, ProvenanceState)
+    assert report.audit_hash != report.state_hash
+
     data = json.loads(report.to_json())
     assert data["target"]["sha256"] == report.target.sha256
     assert data["state_hash"] == report.state_hash
+    assert data["audit_hash"] == report.audit_hash
     assert len(data["relations"]) == len(report.relations)
     markdown = report.to_markdown()
     assert markdown.startswith("# Provenance report")
@@ -244,7 +263,8 @@ def test_provenance_report_and_verification() -> None:
     ]
     tampered[PROVENANCE_CHANNEL] = tampered_records
     assert verify_provenance(tampered, ProvenanceState, Answer) is False
-    assert state_hash(tampered, ProvenanceState) != report.state_hash
+    assert state_hash(tampered, ProvenanceState) == report.state_hash
+    assert audit_hash(tampered, ProvenanceState) != report.audit_hash
 
 
 def test_multi_input_provenance_report_is_verifiable() -> None:

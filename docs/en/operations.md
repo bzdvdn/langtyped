@@ -97,6 +97,15 @@ langtyped-dashboard --db langtyped_traces.db --port 8000 \
   --prune-days 30 --keep-last 1000 --username admin --password secret
 ```
 
+Trace-to-eval CLI:
+
+```bash
+langtyped-eval case-from-trace --db langtyped_traces.db --trace-id "$ID" \
+  --out evals/cases.json --case-id refund-golden --tag regression
+```
+
+It converts a saved trace into an `EvalCase` (or updates an existing dataset).
+
 Routes:
 
 - UI: `/traces` (list/filter/sort), `/traces/{id}` (shareable deep link),
@@ -123,6 +132,11 @@ Routes:
   the vocabulary.
 - Sessions: `GET /api/sessions` (search + pagination) and
   `DELETE /api/sessions/{session_id}` (deletes all session traces).
+- HITL inbox: `GET /api/hitl?session_id=` returns pending questions
+  (`{items, total, available}`) from the connected `ChatAssistant`; the `/hitl`
+  page lists kind/session/thread/request/message and is linked in the sidebar.
+  Pass `assistant=assistant` to `create_trace_router` (or use
+  `create_chat_app`, which wires it automatically).
 - Mutations/live: `DELETE /api/traces/{id}`, `POST /api/prune` (age/keep-last),
   `GET /api/events` (SSE change feed with periodic keepalive comments),
   `/health` (standalone app).

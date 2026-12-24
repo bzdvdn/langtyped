@@ -11,9 +11,10 @@ from typing import Any
 from langgraph.types import Command
 from pydantic import BaseModel, Field
 
+from ..budgets import BudgetGuard, RunBudget
 from ..graph.provenance_query import provenance_record_count
 from ..graph.state_hash import state_hash
-from ..tracing import PostgresTraceStore, Tracer, TraceStore
+from ..tracing import PostgresTraceStore, Pricing, Tracer, TraceStore
 from ..tracing.serialize import to_jsonable
 from ..tracing.store import open_trace_store
 from .session import ChatSessionStore, open_session_store
@@ -104,6 +105,8 @@ class ChatAssistant:
         trace_store: TraceStore | PostgresTraceStore | str = ":memory:",
         trace_name: str = "chat",
         session_store: ChatSessionStore | str | None = None,
+        budget: RunBudget | None = None,
+        pricing: Pricing | None = None,
     ) -> None:
         if state_schema is None and typed_graph is not None:
             derived = getattr(typed_graph, "state_schema", None)
@@ -119,6 +122,8 @@ class ChatAssistant:
         self.store = open_trace_store(trace_store)
         self.tracer = Tracer(self.store)
         self.session_store = open_session_store(session_store)
+        self.budget = budget
+        self.pricing = pricing
         self._lock = threading.RLock()
         self._pending: dict[str, _PendingAnswer] = {}
         self._closed = False
@@ -140,6 +145,8 @@ class ChatAssistant:
         trace_name: str = "chat",
         state_schema: type[Any] | None = None,
         session_store: ChatSessionStore | str | None = None,
+        budget: RunBudget | None = None,
+        pricing: Pricing | None = None,
     ) -> ChatAssistant:
         """Build a ChatAssistant from a ``TypedGraph`` without manual boilerplate.
 
@@ -205,6 +212,8 @@ class ChatAssistant:
             trace_store=trace_store,
             trace_name=trace_name,
             session_store=session_store,
+            budget=budget,
+            pricing=pricing,
         )
 
     # ------------------------------------------------------------ lifecycle
@@ -304,6 +313,20 @@ class ChatAssistant:
     def pending_kind(self, thread_id: str) -> str | None:
         pending = self._get_pending(thread_id)
         return pending.kind if pending is not None else None
+
+    def pending_questions(self, session_id: str | None = None) -> list[dict[str, Any]]:
+        """List unresolved HITL questions (optionally scoped to one session)."""
+        lister = getattr(self.session_store, "list_pending", None)
+        if callable(lister):
+            with self._lock:
+                return [dict(item) for item in lister(session_id)]
+        items: list[dict[str, Any]] = []
+        with self._lock:
+            for thread_id, pending in self._pending.items():
+                if session_id is not None and pending.session_id != session_id:
+                    continue
+                items.append({"thread_id": thread_id, **self._pending_record(pending)})
+        return items
 
     # --------------------------------------------------------------- public
     @staticmethod
@@ -495,6 +518,13 @@ class ChatAssistant:
             if context is not None:
                 stream_kwargs["context"] = context
             run_config = self.tracer.with_callbacks(dict(config))
+            budget_guard = (
+                BudgetGuard(self.budget, pricing=self.pricing)
+                if self.budget is not None
+                else None
+            )
+            if budget_guard is not None:
+                run_config = budget_guard.with_callbacks(run_config)
             try:
                 async for chunk in self.graph.astream(
                     graph_input,
@@ -511,6 +541,8 @@ class ChatAssistant:
                         stage = "event"
                         label = str(chunk)
                     yield ChatEvent(kind="stage", message=label, data={"stage": stage})
+                if budget_guard is not None:
+                    budget_guard.check()
             except Exception as exc:  # pragma: no cover - defensive path
                 active.set_error(str(exc))
                 yield ChatEvent(

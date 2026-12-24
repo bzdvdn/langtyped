@@ -100,6 +100,15 @@ langtyped-dashboard --db langtyped_traces.db --port 8000 \
   --prune-days 30 --keep-last 1000 --username admin --password secret
 ```
 
+CLI trace→eval:
+
+```bash
+langtyped-eval case-from-trace --db langtyped_traces.db --trace-id "$ID" \
+  --out evals/cases.json --case-id refund-golden --tag regression
+```
+
+Преобразует сохранённый трейс в `EvalCase` (или обновляет существующий датасет).
+
 Маршруты:
 
 - UI: `/traces` (список/фильтры/сортировка), `/traces/{id}` (shareable
@@ -127,6 +136,11 @@ langtyped-dashboard --db langtyped_traces.db --port 8000 \
   словарь тегов.
 - Сессии: `GET /api/sessions` (поиск + пагинация) и
   `DELETE /api/sessions/{session_id}` (удаляет все трейсы сессии).
+- HITL-инбокс: `GET /api/hitl?session_id=` возвращает неотвеченные вопросы
+  (`{items, total, available}`) подключённого `ChatAssistant`; страница `/hitl`
+  показывает kind/session/thread/request/message и доступна из sidebar.
+  Передайте `assistant=assistant` в `create_trace_router` (или используйте
+  `create_chat_app`, который подключает это автоматически).
 - Мутации/live: `DELETE /api/traces/{id}`, `POST /api/prune` (возраст/keep-last),
   `GET /api/events` (SSE-поток изменений + периодические keepalive-комментарии),
   `/health` (отдельный app).

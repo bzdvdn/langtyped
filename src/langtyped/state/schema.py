@@ -22,7 +22,12 @@ from typing import (
 
 from pydantic.json_schema import SkipJsonSchema
 
-from ..outbox.model import OUTBOX_CHANNEL, OutboxAction, outbox_reducer
+from ..outbox.model import (
+    OUTBOX_CHANNEL,
+    OutboxAction,
+    bounded_outbox_reducer,
+    outbox_reducer,
+)
 from .channels import (
     PROVENANCE_CHANNEL,
     bounded_provenance_reducer,
@@ -59,6 +64,7 @@ def assistant_state(
     provenance_reducer: ProvenanceReducer | None = None,
     provenance_store: ProvenanceStore | str | Path | None = None,
     outbox: bool = True,
+    outbox_limit: int | None = None,
 ) -> type[T]: ...
 
 
@@ -71,6 +77,7 @@ def assistant_state(
     provenance_reducer: ProvenanceReducer | None = None,
     provenance_store: ProvenanceStore | str | Path | None = None,
     outbox: bool = True,
+    outbox_limit: int | None = None,
 ) -> Callable[[type[T]], type[T]]: ...
 
 
@@ -82,6 +89,7 @@ def assistant_state(
     provenance_reducer: ProvenanceReducer | None = None,
     provenance_store: ProvenanceStore | str | Path | None = None,
     outbox: bool = True,
+    outbox_limit: int | None = None,
 ) -> Any:
     """Decorate a ``TypedDict`` with hidden provenance/outbox channels.
 
@@ -108,7 +116,9 @@ def assistant_state(
     ``provenance_limit=None`` uses the unbounded deduplicating
     ``provenance_reducer``; pass ``provenance_reducer=callable(left, right)``
     for a custom reducer. Sidecar mode does not use inline limits/reducers.
-    Outbox always uses the framework ``outbox_reducer``.
+    Outbox uses ``outbox_reducer``; pass ``outbox_limit=N`` to keep pending and
+    failed actions plus the newest ``N`` dispatched tombstones (auto-stripping
+    dispatched payloads) via ``bounded_outbox_reducer(N)``.
     """
     if isinstance(provenance, str) and provenance not in ("inline", "sidecar"):
         raise ValueError("provenance must be bool, 'inline' or 'sidecar'")
@@ -125,6 +135,12 @@ def assistant_state(
         raise ValueError("provenance_limit must be a positive integer or None")
     if provenance_reducer is not None and not callable(provenance_reducer):
         raise TypeError("provenance_reducer must be callable")
+    if outbox_limit is not None and (
+        isinstance(outbox_limit, bool)
+        or not isinstance(outbox_limit, int)
+        or outbox_limit < 0
+    ):
+        raise ValueError("outbox_limit must be a non-negative integer or None")
     if sidecar:
         if provenance_store is None:
             raise ValueError("provenance='sidecar' requires provenance_store=...")
@@ -194,10 +210,15 @@ def assistant_state(
                     else provenance_annotation
                 )
         if outbox:
+            outbox_reducer_fn = (
+                bounded_outbox_reducer(outbox_limit)
+                if outbox_limit is not None
+                else outbox_reducer
+            )
             outbox_annotation: Any = Annotated[
                 list[OutboxAction],
                 _SKIP_JSON_SCHEMA,
-                outbox_reducer,
+                outbox_reducer_fn,
             ]
             fields[OUTBOX_CHANNEL] = (
                 NotRequired[outbox_annotation] if total else outbox_annotation

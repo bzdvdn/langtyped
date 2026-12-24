@@ -77,6 +77,7 @@ def create_trace_router(
     sse_poll_interval: float = 0.5,
     sse_heartbeat_interval: float = 15.0,
     columns: Sequence[TraceColumn] | None = None,
+    assistant: Any | None = None,
 ) -> APIRouter:
     """Build a pluggable FastAPI trace dashboard router.
 
@@ -84,8 +85,10 @@ def create_trace_router(
     ``items/total/stats``), ``GET /api/traces/export``, ``GET/DELETE
     /api/traces/{id}``, tag endpoints (``/api/traces/{id}/tags``,
     ``/api/tags``), sessions (``/api/sessions``), ``POST /api/prune`` and SSE
-    ``GET /api/events``. UI pages: ``/traces``, ``/traces/{id}``, ``/sessions``.
-    Optional HTTP Basic auth protects every endpoint and page.
+    ``GET /api/events``, plus ``GET /api/hitl`` when ``assistant=`` is
+    provided (pending HITL questions). UI pages: ``/traces``,
+    ``/traces/{id}``, ``/sessions``, ``/hitl``. Optional HTTP Basic auth
+    protects every endpoint and page.
 
     ``prefix`` mounts API/pages under a router prefix (relative links in the UI
     follow it); UI links also respect an outer ``include_router(prefix=...)``
@@ -119,7 +122,12 @@ def create_trace_router(
     trace_store = open_trace_store(store)
     templates = {
         name: (_TEMPLATE_DIR / name).read_text(encoding="utf-8")
-        for name in ("traces.html", "trace_detail.html", "sessions.html")
+        for name in (
+            "traces.html",
+            "trace_detail.html",
+            "sessions.html",
+            "hitl.html",
+        )
     }
     styles = (_TEMPLATE_DIR / "traces.css").read_text(encoding="utf-8")
 
@@ -435,6 +443,19 @@ def create_trace_router(
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
+    @router.get("/api/hitl")
+    async def list_hitl(session_id: str | None = None) -> dict[str, Any]:
+        pending_questions = getattr(assistant, "pending_questions", None)
+        if not callable(pending_questions):
+            return {"items": [], "total": 0, "available": False}
+        items = await _call(pending_questions, session_id)
+        return {"items": items, "total": len(items), "available": True}
+
+    @router.get("/hitl", response_class=HTMLResponse)
+    async def hitl_page(request: Request) -> HTMLResponse:
+        base = _mount_base(request, "/hitl")
+        return HTMLResponse(_render_template(templates["hitl.html"], styles, base))
+
     @router.get("/sessions", response_class=HTMLResponse)
     async def sessions_page(request: Request) -> HTMLResponse:
         base = _mount_base(request, "/sessions")
@@ -467,6 +488,7 @@ def create_dashboard_app(
     knowledge: Any | None = None,
     knowledge_connectors: Mapping[str, Any] | None = None,
     knowledge_sync: Mapping[str, Callable[[], Any]] | None = None,
+    assistant: Any | None = None,
 ) -> Any:
     """Standalone FastAPI trace-dashboard app (used by the CLI)."""
     require_extra("web.create_dashboard_app", "fastapi", "web")
@@ -485,6 +507,7 @@ def create_dashboard_app(
             username=username,
             password=password,
             columns=columns,
+            assistant=assistant,
         )
     )
     if knowledge is not None:

@@ -71,10 +71,12 @@ replacement graph engine.
   `transient_fields` exclusion, mapping key collision rejection.
   `content_hash(value, domain=...)`, `domain_hash`, constant-time
   `verify_domain_hash`.
-- **State fingerprints.** `state_hash`/`verify_state_hash` hash declared fields
-  plus normalized, sorted provenance/outbox records (or the compact sidecar
-  heads ledger) while ignoring volatile task/checkpoint/trace ids and
-  timestamps. `exclude_fields` and `include_provenance=False` are available.
+- **State fingerprints.** `state_hash`/`verify_state_hash` hash declared
+  business fields only by default (`include_provenance=False`,
+  `include_outbox=False`), keeping replay/chat fingerprints stable across audit
+  settings, draining and compaction. `audit_hash` (or explicit flags) includes
+  normalized, sorted provenance/outbox records (or the compact sidecar heads
+  ledger) while ignoring volatile task/checkpoint/trace ids and timestamps.
   `CheckpointView.state_hash` is lazy and cached so listing checkpoint history
   does not hash every snapshot eagerly.
 - **Record/replay.** `RecordingChatModel`/`ReplayChatModel` are
@@ -98,7 +100,10 @@ replacement graph engine.
   persists status via `update_state`/`aupdate_state`, marks failures and
   re-raises fail-loud. `MissingDispatcherError` covers unregistered kinds.
   Delivery is at-least-once; external idempotency on `action.key`, retry/backoff
-  policy and periodic drain belong to the application.
+  policy and periodic drain belong to the application. `outbox_limit=N`
+  (`bounded_outbox_reducer`) keeps pending/failed plus the newest `N` dispatched
+  tombstones with stripped payloads; `compact_outbox`/`acompact_outbox` rewrite
+  committed state via LangGraph `Overwrite` to trim old dispatched entries.
 
 ## 4. Modules
 
@@ -132,6 +137,8 @@ src/langtyped/
                        (create_chat_router), chat_app.py (create_chat_app), trace.py (create_trace_router,
                        create_dashboard_app), knowledge.py (create_knowledge_router),
                        templates/ (traces.html, sessions.html, knowledge.html, traces.css)
+  budgets.py           RunBudget, BudgetGuard callback/cost/token/call limits
+  testing/             Scenario runner + faulty model/tool helpers
   postgres.py          postgres_checkpointer/apostgres_checkpointer + re-exports
   _extras.py           optional dependency guard with install hint
   interaction.py       ask(...) typed interrupt
@@ -171,6 +178,7 @@ src/langtyped/
     gate.py            Gate, GateResult, check_gate
     runner.py          evaluate/evaluate_async/evaluate_graph*
     baseline.py        compare_reports, ReportDiff, BaselineGate
+    trace_cases.py     trace_to_case / load_trace_case trace->eval conversion
     config.py          JSON/TOML config runner (`module:attr` refs)
     cli.py             langtyped-eval run/gate/diff/show
 ```
