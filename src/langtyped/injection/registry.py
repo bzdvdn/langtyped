@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextvars
 import inspect
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -12,6 +14,11 @@ from .context import _lookup_context
 from .scope import _ACTIVE_SCOPE
 
 _MISSING = object()
+
+
+_ACTIVE_REGISTRY: contextvars.ContextVar[ResourceRegistry | None] = (
+    contextvars.ContextVar("langtyped_active_registry", default=None)
+)
 
 
 @dataclass(frozen=True)
@@ -95,6 +102,28 @@ class ResourceRegistry:
         other._values = dict(self._values)
         other._factories = dict(self._factories)
         return other
+
+
+@contextmanager
+def use_resources(registry: ResourceRegistry) -> Generator[ResourceRegistry]:
+    """Bind a default ``ResourceRegistry`` for tools/helpers in this context.
+
+    ``resource_scope(overrides)`` still wins for per-run values resolved through
+    :func:`resolve_resource`; this only provides the base registry when a tool
+    has no explicit ``resources=`` binding.
+    """
+    if not isinstance(registry, ResourceRegistry):
+        raise TypeError("use_resources() requires a ResourceRegistry")
+    token = _ACTIVE_REGISTRY.set(registry)
+    try:
+        yield registry
+    finally:
+        _ACTIVE_REGISTRY.reset(token)
+
+
+def current_resource_registry() -> ResourceRegistry | None:
+    """Return the registry bound with :func:`use_resources`, if any."""
+    return _ACTIVE_REGISTRY.get()
 
 
 def resolve_resource(

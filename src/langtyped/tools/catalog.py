@@ -18,6 +18,7 @@ with ``create_agent``:
 
 from __future__ import annotations
 
+import contextlib
 import inspect
 import json
 import re
@@ -28,6 +29,7 @@ from typing import Any, cast
 from langchain_core.tools import BaseTool, StructuredTool
 from pydantic import BaseModel, Field
 
+from ..injection import ResourceRegistry, use_resources
 from ..tracing.serialize import to_jsonable
 
 ToolLoader = Callable[[], Sequence[BaseTool] | Awaitable[Sequence[BaseTool]]]
@@ -210,6 +212,7 @@ class ToolCatalog:
         search: bool = True,
         invoke: bool = True,
         formatter: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+        resources: ResourceRegistry | None = None,
     ) -> None:
         base = (
             dict(tools)
@@ -233,6 +236,7 @@ class ToolCatalog:
         self._ranker = ranker
         self._resolver = resolver
         self._formatter = formatter
+        self.resources = resources
         self._search_enabled = bool(search)
         self._invoke_enabled = bool(invoke)
         self._loaded: dict[str, dict[str, BaseTool]] = {}
@@ -319,6 +323,7 @@ class ToolCatalog:
             search=self._search_enabled,
             invoke=self._invoke_enabled,
             formatter=self._formatter,
+            resources=self.resources,
         )
 
     # ------------------------------------------------------------- inspection
@@ -817,9 +822,15 @@ class ToolCatalog:
         if tool is None:
             raise ToolCatalogError("UNKNOWN_TOOL", self._unknown_tool_message(name))
         args = dict(arguments or {})
-        result = tool.ainvoke(args)
-        if inspect.isawaitable(result):
-            result = await result
+        resource_ctx = (
+            use_resources(self.resources)
+            if self.resources is not None
+            else contextlib.nullcontext()
+        )
+        with resource_ctx:
+            result = tool.ainvoke(args)
+            if inspect.isawaitable(result):
+                result = await result
         return _result_payload(result)
 
     def invoke_tool_sync(
@@ -828,7 +839,13 @@ class ToolCatalog:
         tool = self.resolve_sync(name)
         if tool is None:
             raise ToolCatalogError("UNKNOWN_TOOL", self._unknown_tool_message(name))
-        result = tool.invoke(dict(arguments or {}))
+        resource_ctx = (
+            use_resources(self.resources)
+            if self.resources is not None
+            else contextlib.nullcontext()
+        )
+        with resource_ctx:
+            result = tool.invoke(dict(arguments or {}))
         return _result_payload(result)
 
     # -------------------------------------------------------- builtin tools
