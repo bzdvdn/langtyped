@@ -562,6 +562,8 @@ class TraceStore:
                    COALESCE(SUM(CASE WHEN t.status='error' THEN 1 ELSE 0 END), 0) AS errors,
                    COALESCE(SUM(CASE WHEN t.status='running' THEN 1 ELSE 0 END), 0) AS running,
                    COALESCE(SUM(CASE WHEN t.status='interrupted' THEN 1 ELSE 0 END), 0) AS interrupted,
+                   COALESCE(SUM(CASE WHEN t.status='cancelled' THEN 1 ELSE 0 END), 0) AS cancelled,
+                   COALESCE(SUM(CASE WHEN t.status='timeout' THEN 1 ELSE 0 END), 0) AS timeout,
                    COALESCE(SUM(t.duration_ms), 0) AS duration_ms,
                    COALESCE(AVG(t.duration_ms), 0) AS avg_duration_ms
             FROM traces t {where}
@@ -599,6 +601,8 @@ class TraceStore:
             "errors": int(row["errors"]),
             "running": int(row["running"]),
             "interrupted": int(row["interrupted"]),
+            "cancelled": int(row["cancelled"]),
+            "timeout": int(row["timeout"]),
             "duration_ms": round(float(row["duration_ms"] or 0.0), 1),
             "avg_duration_ms": round(float(row["avg_duration_ms"] or 0.0), 1),
             "spans": int(span_row["spans"] or 0),
