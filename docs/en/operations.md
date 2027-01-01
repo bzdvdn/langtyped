@@ -6,7 +6,8 @@
 `:memory:` for tests or a file for durable local traces.
 
 ```python
-from langtyped import Tracer, TraceStore, trace_graph
+from langtyped import Tracer, TraceStore
+from langtyped.tracing import trace_graph
 
 store = TraceStore("langtyped_traces.db")
 tracer = Tracer(store)                  # redaction on by default
@@ -54,7 +55,7 @@ scope. It preserves existing callbacks passed in `config`.
     `metadata` shape the span without changing the call:
 
     ```python
-    from langtyped import traced
+    from langtyped.tracing import traced
 
     @traced(
         name="orders.lookup",
@@ -341,12 +342,9 @@ pip install 'langtyped[postgres]'
 ```
 
 ```python
-from langtyped import (
-    ChatAssistant,
-    PostgresSessionStore,
-    PostgresTraceStore,
-    apostgres_checkpointer,
-)
+from langtyped import ChatAssistant
+from langtyped.chat import PostgresSessionStore
+from langtyped.postgres import apostgres_checkpointer, PostgresTraceStore
 
 trace_store = PostgresTraceStore(
     "postgresql://user:pass@host:5432/db",
@@ -383,7 +381,7 @@ async with apostgres_checkpointer(dsn) as checkpointer:
 ## 3. OTLP export
 
 ```python
-from langtyped import build_otlp_payload, export_otlp
+from langtyped.tracing import build_otlp_payload, export_otlp
 
 payload = build_otlp_payload(
     [store.get_trace(trace_id)],
@@ -408,12 +406,12 @@ its own `TraceStore`. Use TLS and a trusted endpoint.
 ## 4. Evals and CI gates
 
 ```python
-from langtyped import (
-    EvalCase,
-    Gate,
+from langtyped.evals import (
     check_gate,
+    EvalCase,
     evaluate_graph,
     exact_match,
+    Gate,
     llm_judge,
 )
 
@@ -537,8 +535,10 @@ See also `../../SECURITY.md` in the repository root.
   worker thread — always call `tracer.flush()` / `await tracer.aclose()` on
   shutdown (lifespans should flush tracers before closing the store). Trace
   query stats include `cancelled`/`timeout` counts and the dashboard has
-  matching status filters; `KnowledgeBase(..., metrics=metrics)` adds ingest/
-  search counters and latency histograms.
+  matching status filters and the summary line shows cancelled/timeout counts;
+  `KnowledgeBase(..., metrics=metrics)` adds ingest/search/retrieval counters,
+  `knowledge_connector_total`/`knowledge_connector_duration_seconds` by
+  connector and outcome, and latency histograms.
 - `Tracer(scope=...)` + `TraceStore(scope=...)`/`query_traces(scope=...)`
   separate deployment contours (for example `inner`/`outer` or `mcp:*`) in one
   shared store. `TraceStore(max_runs=..., max_session_runs=...,

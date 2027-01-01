@@ -12,14 +12,8 @@ pytest.importorskip("mcp.server.fastmcp")
 
 from mcp.server.fastmcp.exceptions import ToolError  # noqa: E402
 
-from langtyped import (  # noqa: E402
-    ChatAssistant,
-    TypedGraph,
-    ask,
-    assistant_state,
-    create_mcp_server,
-    tool,
-)
+from langtyped import ChatAssistant, TypedGraph, ask, assistant_state, tool
+from langtyped.mcp import create_mcp_server
 
 
 class Question(BaseModel):

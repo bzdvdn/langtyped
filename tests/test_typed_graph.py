@@ -9,17 +9,9 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel
 
-from langtyped import (
-    ContractError,
-    MissingDispatcherError,
-    Outbox,
-    OutboxAction,
-    ResourceRegistry,
-    TypedGraph,
-    outbox_actions,
-    outbox_reducer,
-    resource_scope,
-)
+from langtyped import ResourceRegistry, TypedGraph, resource_scope
+from langtyped.errors import ContractError, MissingDispatcherError
+from langtyped.outbox import Outbox, OutboxAction, outbox_actions, outbox_reducer
 
 
 class Question(BaseModel):

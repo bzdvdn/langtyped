@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from langtyped import emit
+from langtyped.streaming import emit
 
 from .models import StageEvent
 

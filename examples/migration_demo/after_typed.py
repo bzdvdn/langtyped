@@ -11,7 +11,8 @@ from typing import Any
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
-from langtyped import ResourceRegistry, Tracer, TraceStore, trace_graph, typed_node
+from langtyped import ResourceRegistry, Tracer, TraceStore, typed_node
+from langtyped.tracing import trace_graph
 
 from .before_langgraph import SupportState
 from .models import Decision, Order, PolicyEvidence, Question, Reply

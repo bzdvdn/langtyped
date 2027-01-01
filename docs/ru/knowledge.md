@@ -32,7 +32,12 @@ LangChain vector-store интеграции (`langchain-qdrant`, `langchain-chro
 ## Быстрый старт
 
 ```python
-from langtyped import KnowledgeBase, SqliteIndex, format_context, init_embedder
+from langtyped.knowledge import (
+    format_context,
+    init_embedder,
+    KnowledgeBase,
+    SqliteIndex,
+)
 from langtyped.knowledge import SectionsChunker
 
 # langtyped[langchain] ставит langchain + langchain-openai.
@@ -55,7 +60,7 @@ prompt_block = format_context(hits)   # [1] Refund Policy · ... — docs/refund
 
 ```python
 from langchain_openai import OpenAIEmbeddings
-from langtyped import KnowledgeBase, MemoryIndex
+from langtyped.knowledge import KnowledgeBase, MemoryIndex
 
 embeddings = OpenAIEmbeddings(
     model="text-embedding-3-small",
@@ -164,7 +169,7 @@ max_delay=8.0, ...)` включён по умолчанию для транзи�
 ```python
 import os
 
-from langtyped import GitLabConnector, KnowledgeBase, SqliteIndex
+from langtyped.knowledge import GitLabConnector, KnowledgeBase, SqliteIndex
 from langtyped.knowledge import init_embedder
 
 embedder = init_embedder("openai:text-embedding-3-small")
@@ -188,7 +193,7 @@ event loop и без fallback в sync `ingest`. Sync-метод бросает `
 вызове из работающего event loop.
 
 ```python
-from langtyped import ConfluenceConnector, S3Connector
+from langtyped.knowledge import ConfluenceConnector, S3Connector
 
 confluence = ConfluenceConnector(
     "https://wiki.example",
@@ -234,7 +239,7 @@ kb.ingest_connector(s3, source_id="handbook-s3")
 
 ```python
 from langchain_qdrant import QdrantVectorStore  # или langchain_chroma / langchain_postgres
-from langtyped import HashEmbedder, KnowledgeBase, LangChainVectorStoreIndex
+from langtyped.knowledge import HashEmbedder, KnowledgeBase, LangChainVectorStoreIndex
 
 store = QdrantVectorStore.from_existing_collection(
     embedding=HashEmbedder(), collection_name="handbook", url="http://localhost:6333"
@@ -339,7 +344,7 @@ retrieval + генерацию ответа end-to-end и возвращает �
 - `evaluate_rag_async` поддерживает async-ответ и async-модель судьи.
 
 ```python
-from langtyped import RagCase, evaluate_rag
+from langtyped.knowledge import evaluate_rag, RagCase
 
 report = evaluate_rag(
     kb,
@@ -438,11 +443,15 @@ uv run python -m examples.knowledge_rag.assistant  # вывод CLI-демо
   (`state_path=`/`state_index=`) переживает рестарт и хранит metadata,
   listing fingerprints и sync-задачи; для нескольких воркеров используйте
   `state_path="postgresql://..."` или `PostgresKnowledgeState(dsn)` как общее
-  боковое хранилище. `KnowledgeBase(..., acl_principals=..., acl_required=...,
-  acl_allow_public=...)` применяет ACL-политику по умолчанию, а
+  боковое хранилище. Мутации PostgreSQL-sidecar транзакционные.
+  `KnowledgeBase(..., acl_principals=..., acl_required=...,
+  acl_allow_public=..., acl_overfetch=...)` применяет ACL-политику по
+  умолчанию, может fail-closed'иться без идентичности и делает overfetch для
+  legacy-индексов без нативной поддержки `principals`.
   `KnowledgeBase(..., metrics=metrics)` экспортирует счётчики
   `knowledge_ingest_total`/`knowledge_search_total`/`knowledge_chunks_total`/
-  `knowledge_search_hits_total` и гистограммы длительности. Подключается как
+  `knowledge_search_hits_total`, длительность retrieval и метрики
+  запуска/длительности коннекторов. Подключается как
   `KnowledgeBase(index=QdrantIndex(...))`.
 - `KnowledgeRefresher(refresh_fn, interval_seconds=..., run_on_start=...)`
   запускает стартовое/периодическое обновление с single-flight lock'ом

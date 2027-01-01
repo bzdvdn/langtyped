@@ -10,17 +10,9 @@ from fastapi.testclient import TestClient
 from langgraph.graph import END, START
 from pydantic import BaseModel
 
-from langtyped import (
-    ChatAssistant,
-    InMemorySessionStore,
-    TraceStore,
-    TypedGraph,
-    ask,
-    assistant_state,
-    load_cases,
-    load_trace_case,
-    trace_to_case,
-)
+from langtyped import ChatAssistant, TraceStore, TypedGraph, ask, assistant_state
+from langtyped.chat import InMemorySessionStore
+from langtyped.evals import load_cases, load_trace_case, trace_to_case
 from langtyped.evals.cli import main as eval_main
 from langtyped.web import create_trace_router
 

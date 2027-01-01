@@ -83,14 +83,9 @@ from typing import TypedDict
 from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import BaseModel
 
-from langtyped import (
-    END,
-    START,
-    Outbox,
-    OutboxAction,
-    TypedGraph,
-    assistant_state,
-)
+from langtyped import assistant_state, TypedGraph
+from langgraph.graph import END, START
+from langtyped.outbox import Outbox, OutboxAction
 
 
 class Question(BaseModel):
@@ -148,12 +143,8 @@ report = tg.drain_outbox_sync(graph, config)
 ```python
 from typing import TypedDict
 
-from langtyped import (
-    assistant_state,
-    provenance_report,
-    state_provenance,
-    verify_provenance,
-)
+from langtyped import assistant_state
+from langtyped.graph import provenance_report, state_provenance, verify_provenance
 
 
 @assistant_state(provenance_limit=40, outbox=False)
@@ -175,10 +166,10 @@ assert verify_provenance(state, State, Answer)
 ## 4. Record/replay и воспроизводимость
 
 ```python
-from langtyped import (
+from langtyped.replay import (
+    checkpoint_history,
     RecordingChatModel,
     ReplayChatModel,
-    checkpoint_history,
     state_at_checkpoint,
     verify_run,
 )
@@ -200,7 +191,9 @@ report.assert_ok()
 ## 5. Tracing и evals
 
 ```python
-from langtyped import Tracer, evaluate_graph, exact_match, trace_graph
+from langtyped import Tracer
+from langtyped.evals import evaluate_graph, exact_match
+from langtyped.tracing import trace_graph
 
 traced = trace_graph(graph, tracer=Tracer("traces.db"), name="quickstart")
 report = evaluate_graph(
@@ -264,7 +257,12 @@ app.mount("/", StaticFiles(directory="web", html=True), name="web")
 ## 7. Knowledge / RAG (extras `knowledge` + `langchain`)
 
 ```python
-from langtyped import KnowledgeBase, SqliteIndex, format_context, init_embedder
+from langtyped.knowledge import (
+    format_context,
+    init_embedder,
+    KnowledgeBase,
+    SqliteIndex,
+)
 
 embedder = init_embedder("openai:text-embedding-3-small")  # читает OPENAI_API_KEY
 kb = KnowledgeBase(SqliteIndex("knowledge.db"), embedder)
@@ -284,7 +282,9 @@ Confluence, filesystem, HTTP), extractors, `LangChainVectorStoreIndex`,
 расширения, сохраняя нативный `TypedDict` LangGraph:
 
 ```python
-from langtyped import agent_state, compose_state, outbox, provenance
+from langtyped import agent_state, compose_state
+from langtyped.state import outbox
+from langtyped.state.extensions import provenance
 
 State = compose_state(ChatState, provenance(limit=20), outbox(), PluginState)
 AgentState = agent_state(provenance(limit=20), outbox(), response_format=Reply)

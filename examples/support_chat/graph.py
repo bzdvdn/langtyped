@@ -6,13 +6,8 @@ from typing import Literal, TypedDict
 
 from langgraph.graph import END, START
 
-from langtyped import (
-    TypedGraph,
-    ask,
-    assistant_state,
-    emit,
-    typed_router,
-)
+from langtyped import TypedGraph, ask, assistant_state, typed_router
+from langtyped.streaming import emit
 
 from .models import (
     ApprovalDecision,

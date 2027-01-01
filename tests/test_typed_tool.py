@@ -8,13 +8,9 @@ import pytest
 from langchain_core.tools import BaseTool, StructuredTool
 from pydantic import BaseModel, Field
 
-from langtyped import (
-    RecordingTool,
-    ReplayMiss,
-    ReplayTool,
-    TypedTool,
-    typed_tool,
-)
+from langtyped import typed_tool
+from langtyped.replay import RecordingTool, ReplayMiss, ReplayTool
+from langtyped.tools import TypedTool
 
 
 def test_typed_tool_decorator_sync_async_schema_and_options() -> None:

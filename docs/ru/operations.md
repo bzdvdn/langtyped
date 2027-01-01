@@ -6,7 +6,8 @@
 используйте `:memory:`, для долговременных локальных трасс — файл.
 
 ```python
-from langtyped import Tracer, TraceStore, trace_graph
+from langtyped import Tracer, TraceStore
+from langtyped.tracing import trace_graph
 
 store = TraceStore("langtyped_traces.db")
 tracer = Tracer(store)                  # redaction включён по умолчанию
@@ -55,7 +56,7 @@ result = traced.invoke(
     callable/статический `metadata` формируют спан, не меняя вызов:
 
     ```python
-    from langtyped import traced
+    from langtyped.tracing import traced
 
     @traced(
         name="orders.lookup",
@@ -344,12 +345,9 @@ pip install 'langtyped[postgres]'
 ```
 
 ```python
-from langtyped import (
-    ChatAssistant,
-    PostgresSessionStore,
-    PostgresTraceStore,
-    apostgres_checkpointer,
-)
+from langtyped import ChatAssistant
+from langtyped.chat import PostgresSessionStore
+from langtyped.postgres import apostgres_checkpointer, PostgresTraceStore
 
 trace_store = PostgresTraceStore(
     "postgresql://user:pass@host:5432/db",
@@ -387,7 +385,7 @@ async with apostgres_checkpointer(dsn) as checkpointer:
 ## 3. OTLP export
 
 ```python
-from langtyped import build_otlp_payload, export_otlp
+from langtyped.tracing import build_otlp_payload, export_otlp
 
 payload = build_otlp_payload(
     [store.get_trace(trace_id)],
@@ -413,12 +411,12 @@ export_otlp(
 ## 4. Evals и CI gates
 
 ```python
-from langtyped import (
-    EvalCase,
-    Gate,
+from langtyped.evals import (
     check_gate,
+    EvalCase,
     evaluate_graph,
     exact_match,
+    Gate,
     llm_judge,
 )
 
@@ -541,7 +539,11 @@ inline report), `baseline_gate`. Коды выхода: `0` успех, `1` пр
   `metadata.trace_truncated`); `Tracer(background=True)` буферизует записи в
   воркер-потоке — обязательно вызывайте `tracer.flush()` / `await
   tracer.aclose()` при остановке (lifespan должен сбросить tracer до закрытия
-  store). Статистика трасс включает `cancelled`/`timeout`, а в dashboard есть соответствующие фильтры; `KnowledgeBase(..., metrics=metrics)` добавляет счётчики и гистограммы ingest/search.
+  store). Статистика трасс включает `cancelled`/`timeout`, а в dashboard есть
+  соответствующие фильтры и summary-строка показывает число cancelled/timeout;
+  `KnowledgeBase(..., metrics=metrics)` добавляет счётчики и гистограммы
+  ingest/search/retrieval, а также `knowledge_connector_total`/
+  `knowledge_connector_duration_seconds` по коннектору и outcome.
 - `Tracer(scope=...)` + `TraceStore(...)`/`query_traces(scope=...)` разделяют
   контуры развёртывания (например `inner`/`outer` или `mcp:*`) в общем хранилище.
   `TraceStore(max_runs=..., max_session_runs=..., column_scan_limit=...)` задаёт

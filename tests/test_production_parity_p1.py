@@ -21,49 +21,53 @@ from langgraph.graph import END, START
 from pydantic import BaseModel
 
 from langtyped import (
-    CompositeTracer,
-    Dataset,
-    Document,
-    EmbeddingSpec,
-    Example,
-    Feedback,
-    FileEmbeddingCache,
-    HashEmbedder,
-    KnowledgeBase,
-    KnowledgeRefresher,
-    MCPTraceContext,
-    MemoryIndex,
-    Metrics,
-    MetricsTracer,
-    ProviderConfigError,
-    ProviderEmbedder,
-    QdrantIndex,
     ResourceRegistry,
     ScenarioLab,
-    Section,
-    SqliteDocumentArchive,
-    ToolLoopMiddleware,
     TraceColumn,
     TraceLimits,
     Tracer,
     TraceStore,
     TypedGraph,
-    aevaluate,
-    build_document_archive,
-    build_mcp_trace_config,
-    configure_app_logging,
-    create_mcp_server,
-    create_metrics_router,
-    current_mcp_claims,
-    current_mcp_token,
-    evaluate_dataset,
-    get_logger,
-    mcp_columns,
-    summary_pass_rate,
     tool,
 )
-from langtyped.mcp import McpAuthMiddleware, bind_mcp_principal
+from langtyped.evals import (
+    Dataset,
+    Example,
+    Feedback,
+    aevaluate,
+    evaluate_dataset,
+    summary_pass_rate,
+)
+from langtyped.knowledge import (
+    Document,
+    EmbeddingSpec,
+    FileEmbeddingCache,
+    HashEmbedder,
+    KnowledgeBase,
+    KnowledgeRefresher,
+    MemoryIndex,
+    ProviderConfigError,
+    ProviderEmbedder,
+    QdrantIndex,
+    Section,
+    SqliteDocumentArchive,
+    build_document_archive,
+)
+from langtyped.logging import configure_app_logging, get_logger
+from langtyped.mcp import (
+    McpAuthMiddleware,
+    MCPTraceContext,
+    bind_mcp_principal,
+    build_mcp_trace_config,
+    create_mcp_server,
+    current_mcp_claims,
+    current_mcp_token,
+    mcp_columns,
+)
 from langtyped.mcp.tracing import McpToolCall
+from langtyped.metrics import Metrics, MetricsTracer, create_metrics_router
+from langtyped.tools.middleware import ToolLoopMiddleware
+from langtyped.tracing import CompositeTracer
 from langtyped.web import RequestContextMiddleware
 
 
@@ -479,7 +483,7 @@ def test_document_archive_and_knowledge_base_integration(tmp_path: Any) -> None:
             ),
         )
     )
-    from langtyped import ArchiveDocumentStore
+    from langtyped.knowledge import ArchiveDocumentStore
 
     store = ArchiveDocumentStore(archive)
     document = asyncio.run(store.get_document("file://page.md"))
@@ -665,7 +669,7 @@ def test_qdrant_index_with_mock_transport() -> None:
         dimensions=2,
         transport=httpx.MockTransport(handler),
     )
-    from langtyped import Chunk
+    from langtyped.knowledge import Chunk
 
     chunk = Chunk(
         text="refund policy within 14 days",

@@ -67,10 +67,9 @@ Keep state a native `TypedDict` / `AgentState`; compose channels and plugin
 state schemas with `compose_state` / `agent_state`:
 
 ```python
-from langtyped import (
-    StateExtension, StateFieldSpec, agent_state, append_reducer,
-    compose_state, outbox, provenance,
-)
+from langtyped import agent_state, compose_state, StateExtension, StateFieldSpec
+from langtyped.state import append_reducer, outbox
+from langtyped.state.extensions import provenance
 
 class TodoExtension(StateExtension):
     namespace = "todo"

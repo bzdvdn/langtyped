@@ -16,7 +16,7 @@ The offline demo uses `HashEmbedder` and `MemoryIndex`; production code swaps in
 a LangChain provider and `SqliteIndex`:
 
 ```python
-from langtyped import KnowledgeBase, SqliteIndex, init_embedder
+from langtyped.knowledge import init_embedder, KnowledgeBase, SqliteIndex
 
 # langtyped[langchain] installs langchain + langchain-openai
 embedder = init_embedder("openai:text-embedding-3-small")  # uses OPENAI_API_KEY
@@ -53,7 +53,7 @@ hits = kb.search("How long do refunds take?", top_k=4, hybrid=True)
 
 ```python
 import os
-from langtyped import ConfluenceConnector, GitLabConnector, S3Connector
+from langtyped.knowledge import ConfluenceConnector, GitLabConnector, S3Connector
 
 gitlab = GitLabConnector(
     group="platform",

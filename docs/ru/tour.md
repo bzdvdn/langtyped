@@ -143,7 +143,9 @@ app = tg.fastapi(input_model=Question, output_field="answer", title="Typed app")
 или state-схемы плагинов вместо ручного редактирования или замены:
 
 ```python
-from langtyped import agent_state, compose_state, outbox, provenance
+from langtyped import agent_state, compose_state
+from langtyped.state import outbox
+from langtyped.state.extensions import provenance
 
 State = compose_state(
     State,

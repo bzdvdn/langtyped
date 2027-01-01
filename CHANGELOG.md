@@ -420,7 +420,15 @@ Initial public release.
     `PostgresKnowledgeState` as a shared Qdrant sidecar state backend;
     `MCPTraceConfig` also traces `chat`/`answer`; trace stats/dashboard include
     `cancelled`/`timeout` statuses; cancellation/stateless-MCP limitations are
-    documented explicitly.
+    documented explicitly. Additional hardening: async history compactors,
+    built-in `SummaryHistoryCompactor`/`TokenBudgetHistoryCompactor`/
+    `ModelSummaryCompactor` and token-budget triggers; transactional
+    `PostgresKnowledgeState` mutations; ACL overfetch for legacy indexes;
+    connector/retrieval metrics and dashboard summary counts; stateful MCP
+    client-info E2E coverage; architecture guard tests enforce minimal core
+    dependencies; the package root export surface is slimmed to core
+    graph/DI/chat/tracing/testing APIs (domain APIs import from subpackages,
+    middleware from `langtyped.tools.middleware`).
   - Docs EN/RU updated for all new public APIs.
 
 - **Examples**

@@ -6,12 +6,7 @@ from typing import Any
 
 import pytest
 
-from langtyped import (
-    Tracer,
-    TraceStore,
-    TypedTool,
-    format_context,
-)
+from langtyped import Tracer, TraceStore
 from langtyped.knowledge import (
     MMR,
     AutoChunker,
@@ -37,6 +32,7 @@ from langtyped.knowledge import (
     ensure_embedder,
     evaluate_kb,
     evaluate_retrieval,
+    format_context,
     init_embedder,
     max_per_document,
     mmr_select,
@@ -44,6 +40,7 @@ from langtyped.knowledge import (
     reciprocal_rank_fusion,
     retrieval_metrics,
 )
+from langtyped.tools import TypedTool
 
 
 def test_document_markdown_sections_fingerprint_and_chunkers() -> None:

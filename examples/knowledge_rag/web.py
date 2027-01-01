@@ -8,7 +8,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from langchain_core.language_models.chat_models import BaseChatModel
 
-from langtyped import KnowledgeBase
+from langtyped.knowledge import KnowledgeBase
 from langtyped.web import create_chat_app
 
 from .assistant import build_demo_kb, build_rag_assistant

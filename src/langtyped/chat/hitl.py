@@ -123,6 +123,7 @@ class HitlManager:
         )
 
     def get(self, thread_id: str) -> PendingAnswer | None:
+        pending: PendingAnswer | None = None
         with self._lock:
             if self._local_expired_locked(thread_id):
                 self._pending.pop(thread_id, None)
@@ -169,7 +170,8 @@ class HitlManager:
         lister = getattr(self.session_store, "list_pending", None)
         if callable(lister):
             with self._lock:
-                raw_items = [dict(item) for item in lister(session_id)]
+                listed: Any = lister(session_id)
+                raw_items = [dict(item) for item in listed]
             items: list[dict[str, Any]] = []
             for item in raw_items:
                 if self._record_expired(item):

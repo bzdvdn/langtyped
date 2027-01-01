@@ -110,7 +110,9 @@ Keep LangGraph state a native `TypedDict` while merging langtyped channels,
 plugin state schemas and reusable extensions:
 
 ```python
-from langtyped import agent_state, compose_state, outbox, provenance
+from langtyped import agent_state, compose_state
+from langtyped.state import outbox
+from langtyped.state.extensions import provenance
 
 State = compose_state(ChatState, provenance(limit=20), outbox(), PluginState)
 AgentState = agent_state(provenance(limit=20), outbox(), PluginState, response_format=Reply)
@@ -182,7 +184,9 @@ from typing import TypedDict
 
 from langgraph.checkpoint.memory import InMemorySaver
 
-from langtyped import START, Outbox, OutboxAction, TypedGraph, assistant_state
+from langtyped import assistant_state, TypedGraph
+from langgraph.graph import START
+from langtyped.outbox import Outbox, OutboxAction
 
 
 @assistant_state(provenance_limit=40, outbox=True)
@@ -247,7 +251,12 @@ and `builder.add_conditional_edges(...)` remain native escape hatches.
 ## Quick example: Knowledge / RAG
 
 ```python
-from langtyped import KnowledgeBase, SqliteIndex, format_context, init_embedder
+from langtyped.knowledge import (
+    format_context,
+    init_embedder,
+    KnowledgeBase,
+    SqliteIndex,
+)
 
 # langtyped[langchain] installs langchain + langchain-openai
 embedder = init_embedder("openai:text-embedding-3-small")

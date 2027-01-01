@@ -5,10 +5,10 @@ from pathlib import Path
 
 import pytest
 
-from langtyped import (
+from langtyped.errors import JudgeBudgetExceeded
+from langtyped.evals import (
     EvalCase,
     JudgeBudget,
-    JudgeBudgetExceeded,
     JudgeCache,
     MetricResult,
     evaluate,

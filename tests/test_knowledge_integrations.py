@@ -8,11 +8,11 @@ from typing import Any
 import pytest
 from langchain_core.documents import Document as LangChainDocument
 
-from langtyped import (
+from langtyped.evals import JudgeCache
+from langtyped.knowledge import (
     ConfigError,
     HashEmbedder,
     InMemoryConnector,
-    JudgeCache,
     KnowledgeBase,
     LangChainReranker,
     LangChainVectorStoreIndex,
@@ -20,10 +20,10 @@ from langtyped import (
     RagAnswer,
     RagCase,
     SectionsChunker,
+    cosine_similarity,
     evaluate_rag,
     evaluate_rag_async,
 )
-from langtyped.knowledge import cosine_similarity
 
 
 class FakeVectorStore:

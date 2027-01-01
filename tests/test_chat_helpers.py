@@ -11,17 +11,15 @@ from fastapi.testclient import TestClient
 from langgraph.graph import END, START
 from pydantic import BaseModel
 
-from langtyped import (
+from langtyped import TraceColumn, TypedGraph, assistant_state
+from langtyped.chat import ChatAssistant
+from langtyped.knowledge import (
     HashEmbedder,
     KnowledgeBase,
     MemoryIndex,
-    Outbox,
     SectionsChunker,
-    TraceColumn,
-    TypedGraph,
-    assistant_state,
 )
-from langtyped.chat import ChatAssistant
+from langtyped.outbox import Outbox
 from langtyped.web import create_chat_app
 
 

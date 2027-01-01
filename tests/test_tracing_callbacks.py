@@ -10,14 +10,8 @@ from langchain_core.tools import tool
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel
 
-from langtyped import (
-    Redactor,
-    Tracer,
-    TraceStore,
-    span,
-    trace_graph,
-    typed_node,
-)
+from langtyped import Tracer, TraceStore, span, typed_node
+from langtyped.tracing import Redactor, trace_graph
 
 
 class Question(BaseModel):

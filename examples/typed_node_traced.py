@@ -14,12 +14,8 @@ from typing import TypedDict
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel
 
-from langtyped import (
-    Tracer,
-    TraceStore,
-    trace_graph,
-    typed_node,
-)
+from langtyped import Tracer, TraceStore, typed_node
+from langtyped.tracing import trace_graph
 
 
 class Question(BaseModel):

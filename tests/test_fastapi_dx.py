@@ -15,7 +15,6 @@ from pydantic import BaseModel
 from langtyped import (
     Depends,
     TypedGraph,
-    aresource_scope,
     ask,
     assistant_state,
     resource_scope,
@@ -23,6 +22,7 @@ from langtyped import (
 )
 from langtyped.cli import _dev_app_factory
 from langtyped.cli import main as cli_main
+from langtyped.injection import aresource_scope
 from langtyped.testing import GraphTestClient
 from langtyped.web import create_trace_router
 

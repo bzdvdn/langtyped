@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from langtyped import traced
+from langtyped.tracing import traced
 
 from .models import Order
 from .services import OrderRepository

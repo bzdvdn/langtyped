@@ -15,11 +15,11 @@ from typing import Annotated, Any, TypedDict
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel
 
-from langtyped import (
+from langtyped import typed_node
+from langtyped.state import (
     PROVENANCE_CHANNEL,
     bounded_provenance_reducer,
     provenance_reducer,
-    typed_node,
 )
 
 

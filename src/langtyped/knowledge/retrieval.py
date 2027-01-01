@@ -244,25 +244,27 @@ class LangChainReranker:
         compress = getattr(self.reranker, "compress_documents", None)
         if callable(compress):
             documents = [self._to_langchain(hit) for hit in items]
-            compressed = compress(documents, query)
+            compressed: Any = compress(documents, query)
             if inspect.isawaitable(compressed):
                 raise ConfigError(
                     "async rerankers are not supported by sync search(); "
                     "pass a sync callable or wrap it"
                 )
+            compressed_items: Any = compressed
             by_id = {hit.chunk_id: hit for hit in items}
             results = [
                 self._from_result(item, by_id=by_id, original=items)
-                for item in list(compressed)
+                for item in list(compressed_items)
             ]
         else:
-            reranked = self.reranker(query, items)
+            reranked: Any = self.reranker(query, items)
             if inspect.isawaitable(reranked):
                 raise ConfigError(
                     "async rerankers are not supported by sync search(); "
                     "pass a sync callable or wrap it"
                 )
-            results = list(reranked)
+            reranked_items: Any = reranked
+            results = list(reranked_items)
         if self.top_k is not None:
             results = results[: self.top_k]
         return results

@@ -13,16 +13,8 @@ from langchain_core.language_models.fake_chat_models import FakeListChatModel
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel
 
-from langtyped import (
-    ModelPrice,
-    Pricing,
-    ResourceRegistry,
-    Tracer,
-    TraceStore,
-    span,
-    typed_node,
-)
-from langtyped.tracing import build_otlp_payload, export_otlp
+from langtyped import ResourceRegistry, Tracer, TraceStore, span, typed_node
+from langtyped.tracing import ModelPrice, Pricing, build_otlp_payload, export_otlp
 from langtyped.tracing.pricing import attach_cost
 from langtyped.web import create_dashboard_app
 

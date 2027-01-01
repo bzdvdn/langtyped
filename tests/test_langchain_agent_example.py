@@ -12,12 +12,8 @@ from langchain.agents import create_agent
 from langchain_core.messages import HumanMessage
 from langchain_core.tools import tool
 
-from langtyped import (
-    RecordingTool,
-    ReplayMiss,
-    ReplayTool,
-    TypedTool,
-)
+from langtyped.replay import RecordingTool, ReplayMiss, ReplayTool
+from langtyped.tools import TypedTool
 
 
 def test_langchain_agent_example_runs_inside_typed_graph_with_traces_and_replay() -> (

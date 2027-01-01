@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from langtyped import ChatAssistant, TraceStore, trace_to_case
+from langtyped import ChatAssistant, TraceStore
+from langtyped.evals import trace_to_case
 from langtyped.testing import Scenario, run_scenarios
 
 from .common import Answer, Question, build_typed_graph

@@ -143,7 +143,9 @@ Keep the state a native `TypedDict`; merge reusable extensions or plugin state
 schemas instead of hand-editing or replacing it:
 
 ```python
-from langtyped import agent_state, compose_state, outbox, provenance
+from langtyped import agent_state, compose_state
+from langtyped.state import outbox
+from langtyped.state.extensions import provenance
 
 State = compose_state(
     State,

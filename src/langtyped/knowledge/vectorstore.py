@@ -112,7 +112,7 @@ class LangChainVectorStoreIndex:
             self.vectorstore, "similarity_search_with_score_by_vector", None
         )
         if callable(by_vector):
-            raw = by_vector(values, k=k)
+            raw: Any = by_vector(values, k=k)
             return [(item[0], float(item[1])) for item in raw]
         search = getattr(self.vectorstore, "similarity_search_by_vector", None)
         if not callable(search):
@@ -120,7 +120,8 @@ class LangChainVectorStoreIndex:
                 "vectorstore must implement similarity_search_with_score_by_vector "
                 "or similarity_search_by_vector"
             )
-        documents = list(search(values, k=k))
+        documents_raw: Any = search(values, k=k)
+        documents = list(documents_raw)
         return [
             (document, 1.0 / float(rank))
             for rank, document in enumerate(documents, start=1)
@@ -156,7 +157,8 @@ class LangChainVectorStoreIndex:
     def reconcile(self, source_id: str, current: Mapping[str, str]) -> int:
         records_fn = getattr(self.state, "point_records", None)
         if callable(records_fn):
-            records = list(records_fn(source_id))
+            records_raw: Any = records_fn(source_id)
+            records = list(records_raw)
             stale = [
                 point_id
                 for point_id, uri, document_hash in records
@@ -168,7 +170,8 @@ class LangChainVectorStoreIndex:
     def delete_source(self, source_id: str) -> int:
         ids_fn = getattr(self.state, "point_ids", None)
         if callable(ids_fn):
-            self._delete_ids(list(ids_fn(source_id)))
+            ids_raw: Any = ids_fn(source_id)
+            self._delete_ids(list(ids_raw))
         return self.state.delete_source(source_id)
 
     # --------------------------------------------------------------- queries
@@ -232,7 +235,7 @@ class LangChainVectorStoreIndex:
         keyword = getattr(self.state, "keyword_search", None)
         if not callable(keyword):
             return []
-        hits = keyword(
+        hits: Any = keyword(
             text,
             top_k=top_k,
             filters=filters,
@@ -250,11 +253,17 @@ class LangChainVectorStoreIndex:
 
     def source_ids(self) -> list[str]:
         getter = getattr(self.state, "source_ids", None)
-        return list(getter()) if callable(getter) else []
+        if not callable(getter):
+            return []
+        raw: Any = getter()
+        return list(raw)
 
     def source_counts(self) -> dict[str, int]:
         getter = getattr(self.state, "source_counts", None)
-        return dict(getter()) if callable(getter) else {}
+        if not callable(getter):
+            return {}
+        raw: Any = getter()
+        return {str(key): int(value) for key, value in dict(raw).items()}
 
     def record_job(self, job: SyncJob) -> None:
         recorder = getattr(self.state, "record_job", None)
@@ -267,12 +276,15 @@ class LangChainVectorStoreIndex:
         getter = getattr(self.state, "list_jobs", None)
         if not callable(getter):
             return []
-        jobs: list[SyncJob] = list(getter(source_id, limit=limit))
-        return jobs
+        raw: Any = getter(source_id, limit=limit)
+        return list(raw)
 
     def metadata(self) -> dict[str, str]:
         getter = getattr(self.state, "metadata", None)
-        return dict(getter()) if callable(getter) else {}
+        if not callable(getter):
+            return {}
+        raw: Any = getter()
+        return {str(key): str(value) for key, value in dict(raw).items()}
 
     def set_metadata(self, values: Mapping[str, str]) -> None:
         setter = getattr(self.state, "set_metadata", None)
@@ -286,7 +298,10 @@ class LangChainVectorStoreIndex:
 
     def listing_fingerprints(self, source_id: str) -> dict[str, str]:
         getter = getattr(self.state, "listing_fingerprints", None)
-        return dict(getter(source_id)) if callable(getter) else {}
+        if not callable(getter):
+            return {}
+        raw: Any = getter(source_id)
+        return {str(key): str(value) for key, value in dict(raw).items()}
 
     def set_listing_fingerprints(
         self, source_id: str, fingerprints: Mapping[str, str]
@@ -298,7 +313,8 @@ class LangChainVectorStoreIndex:
     def reset(self) -> None:
         ids_fn = getattr(self.state, "point_ids", None)
         if callable(ids_fn):
-            self._delete_ids(list(ids_fn()))
+            ids_raw: Any = ids_fn()
+            self._delete_ids(list(ids_raw))
         reset = getattr(self.state, "reset", None)
         if callable(reset):
             reset()

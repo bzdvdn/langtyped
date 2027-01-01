@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from typing import TypedDict
 
-from langtyped import compose_state, outbox, provenance
+from langtyped import compose_state
+from langtyped.state import outbox
+from langtyped.state.extensions import provenance
 
 from .models import (
     ApprovalDecision,

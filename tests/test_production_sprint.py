@@ -19,15 +19,6 @@ from pydantic import BaseModel
 
 from langtyped import (
     ChatAssistant,
-    Chunk,
-    Document,
-    InMemoryConnector,
-    InMemoryDocumentArchive,
-    MemoryIndex,
-    Metrics,
-    MetricsTracer,
-    ProviderEmbedder,
-    QdrantIndex,
     RunBudget,
     ScenarioLab,
     TraceLimits,
@@ -39,7 +30,16 @@ from langtyped.chat.hitl import HitlManager
 from langtyped.chat.sanitize import PayloadSanitizer
 from langtyped.chat.session import InMemorySessionStore
 from langtyped.chat.types import PendingAnswer
-from langtyped.knowledge import KnowledgeBase
+from langtyped.knowledge import (
+    Chunk,
+    Document,
+    InMemoryConnector,
+    InMemoryDocumentArchive,
+    KnowledgeBase,
+    MemoryIndex,
+    ProviderEmbedder,
+    QdrantIndex,
+)
 from langtyped.mcp import (
     MCPTraceConfig,
     build_mcp_http_app,
@@ -48,6 +48,7 @@ from langtyped.mcp import (
 )
 from langtyped.mcp.auth import current_mcp_claims, current_mcp_token
 from langtyped.mcp.context import current_mcp_request_info
+from langtyped.metrics import Metrics, MetricsTracer
 from langtyped.outbox import OutboxDrainReport
 from langtyped.testing import scripted_agent_model
 from langtyped.tracing.tracer import span as tracer_span

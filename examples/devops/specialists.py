@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from langtyped import Outbox, ask
+from langtyped import ask
+from langtyped.outbox import Outbox
 
 from .clients import AnsibleClient, GitLabClient, K8sClient
 from .models import (

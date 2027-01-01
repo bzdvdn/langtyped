@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from langtyped import (
+from langtyped.knowledge import (
     CachingEmbedder,
     ConfigError,
     Document,
@@ -21,9 +21,9 @@ from langtyped import (
     SqliteEmbeddingCache,
     SqliteIndex,
     SyncJob,
+    cache_key,
     extract_document,
 )
-from langtyped.knowledge import cache_key
 
 
 @pytest.mark.parametrize("backend", ["memory", "sqlite"])

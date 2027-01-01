@@ -9,15 +9,10 @@ from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
-from langtyped import (
-    DeferredToolGroup,
-    ToolCatalog,
-    ToolCatalogError,
-    ToolFilter,
-    tool,
-)
+from langtyped import DeferredToolGroup, ToolCatalog, tool
 from langtyped.testing import scripted_agent_model
 from langtyped.tools import ToolCatalog as ToolsModuleCatalog
+from langtyped.tools import ToolCatalogError, ToolFilter
 
 
 def _catalog(*, async_loader: bool = False) -> ToolCatalog:

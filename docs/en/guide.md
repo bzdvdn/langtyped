@@ -290,7 +290,8 @@ Inline provenance is bounded and travels with state. For long chats, HITL and
 checkpoint history use sidecar mode:
 
 ```python
-from langtyped import SqliteProvenanceStore, assistant_state
+from langtyped import assistant_state
+from langtyped.state import SqliteProvenanceStore
 
 store = SqliteProvenanceStore("provenance.db")
 
@@ -317,7 +318,7 @@ class SupportState(TypedDict, total=False):
 Queries:
 
 ```python
-from langtyped import (
+from langtyped.graph import (
     provenance_report,
     state_hash,
     state_provenance,
@@ -372,7 +373,7 @@ Model wrappers are normal `BaseChatModel` instances and can be injected through
 `ResourceRegistry`:
 
 ```python
-from langtyped import RecordingChatModel, ReplayChatModel
+from langtyped.replay import RecordingChatModel, ReplayChatModel
 
 recorder = RecordingChatModel(real_model, "llm.jsonl", model_label="model-a")
 replay = ReplayChatModel("llm.jsonl", model_label="model-a")
@@ -410,7 +411,7 @@ a normal LangChain `StructuredTool`.
 Manual wrappers remain available for existing LangChain `@tool` objects:
 
 ```python
-from langtyped import RecordingTool, ReplayTool
+from langtyped.replay import RecordingTool, ReplayTool
 
 recorded_tool = RecordingTool(my_tool, "tools.jsonl")
 replayed_tool = ReplayTool(my_tool, "tools.jsonl")
@@ -549,7 +550,8 @@ assert report.results[0].passed and report.to_dict()["ok"] is True
 `RunBudget` sets optional limits for one logical run/turn:
 
 ```python
-from langtyped import BudgetExceeded, BudgetGuard, RunBudget
+from langtyped import RunBudget
+from langtyped.budgets import BudgetExceeded, BudgetGuard
 
 guard = BudgetGuard(
     RunBudget(
@@ -1017,14 +1019,9 @@ checkpointers, Studio and LangChain middleware.
 ```python
 from typing import TypedDict
 
-from langtyped import (
-    StateExtension,
-    StateFieldSpec,
-    append_reducer,
-    compose_state,
-    outbox,
-    provenance,
-)
+from langtyped import compose_state, StateExtension, StateFieldSpec
+from langtyped.state import append_reducer, outbox
+from langtyped.state.extensions import provenance
 
 
 class ChatState(TypedDict, total=False):
@@ -1090,7 +1087,9 @@ explicit `base=` user TypedDict (base fields win conflicts against
 ```python
 from langchain.agents import create_agent
 from langgraph.checkpoint.memory import InMemorySaver
-from langtyped import agent_state, outbox, provenance
+from langtyped import agent_state
+from langtyped.state import outbox
+from langtyped.state.extensions import provenance
 
 State = agent_state(
     provenance(limit=20),
@@ -1120,7 +1119,11 @@ graph = create_agent(
 ## 17. Production parity: sessions, observability, tools, MCP and knowledge
 
 These additive capabilities close production gaps while keeping langtyped a thin
-layer over LangGraph/LangChain; all old defaults stay compatible.
+layer over LangGraph/LangChain; all old defaults stay compatible. The package
+root exports only the core graph/DI/chat/tracing surface; optional/domain APIs
+are imported from their own packages (for example `langtyped.knowledge`,
+`langtyped.mcp`, `langtyped.metrics`, `langtyped.web`, `langtyped.evals`,
+`langtyped.tools.middleware`).
 
 ### Stable sessions, transport hooks and hard turns
 
@@ -1150,12 +1153,17 @@ layer over LangGraph/LangChain; all old defaults stay compatible.
   session for the default/PostgreSQL session stores; `pending_ttl_seconds=`
   expires stale HITL questions and `assistant.prune_pending()` removes them
   explicitly (`InMemorySessionStore`/`PostgresSessionStore` also accept both
-  options and expose `prune_pending()`). For real semantic compaction pass
-  `history_compactor=callable(items) -> items` (optionally with
-  `history_compact_threshold=N`) and call `assistant.compact_history(session_id)`
-  manually; stores implementing `replace_history` (in-memory and PostgreSQL)
-  persist the compacted list atomically, compactor failures are logged and
-  isolated.
+  options and expose `prune_pending()`). For real semantic compaction pass a
+  sync or async `history_compactor=callable(items) -> items` (optionally with
+  `history_compact_threshold=N`, `history_token_budget=N` and
+  `history_token_counter=...`), use `compact_history(session_id)` for sync
+  compactors or `await assistant.acompact_history(session_id)` for both.
+  Built-ins in `langtyped.chat`: `SummaryHistoryCompactor` (deterministic
+  offline summary), `TokenBudgetHistoryCompactor` (token heuristic + iterative
+  shrinking) and `ModelSummaryCompactor` (async LangChain model summary with
+  deterministic fallback). Stores implementing `replace_history` (in-memory
+  and PostgreSQL) persist the compacted list atomically, compactor failures
+  are logged and isolated.
 - `ChatAssistant(..., turn_timeout=seconds)` (or `RunBudget.max_seconds`)
   enforces a hard deadline; `asyncio.timeout` cancels the in-flight graph
   stream and yields an error event with
@@ -1176,10 +1184,10 @@ layer over LangGraph/LangChain; all old defaults stay compatible.
 ### Metrics and structured logging
 
 ```python
-from langtyped import (
-    Metrics, MetricsTracer, Tracer, CompositeTracer, TraceLimits,
-    configure_app_logging, create_metrics_router, get_logger,
-)
+from langtyped import TraceLimits, Tracer
+from langtyped.logging import configure_app_logging, get_logger
+from langtyped.metrics import create_metrics_router, Metrics, MetricsTracer
+from langtyped.tracing import CompositeTracer
 
 metrics = Metrics()
 tracer = CompositeTracer(
@@ -1257,14 +1265,20 @@ get_logger("worker").info("ready")
   `create_agent`: truncates model-facing `ToolMessage` results (per-tool
   metadata override wins), folds older observations into compact summaries
   before each model call, and after `max_rounds` tool rounds forces a final
-  no-tools answer.
+  no-tools answer. Both `CatalogMiddleware` and `ToolLoopMiddleware` live in
+  `langtyped.tools.middleware` (an optional LangChain extra import), not in the
+  slim package root.
 
 ### Generic MCP tools, auth and tracing
 
 ```python
-from langtyped import (
-    MCPTraceConfig, McpAuthMiddleware, TraceLimits, Tracer,
-    build_mcp_trace_config, create_mcp_server, mcp_columns,
+from langtyped import TraceLimits, Tracer
+from langtyped.mcp import (
+    build_mcp_trace_config,
+    create_mcp_server,
+    mcp_columns,
+    McpAuthMiddleware,
+    MCPTraceConfig,
 )
 
 server = create_mcp_server(
@@ -1290,7 +1304,8 @@ app = build_mcp_http_app(server, auth=verifier)  # or wrap with McpAuthMiddlewar
   with `McpAuthMiddleware`/`auth=` and `MCPTraceConfig`; note that MCP stateless
   HTTP does not resend initialization client info, so `client_name`/
   `client_version` are populated only for stateful sessions (request id,
-  transport and protocol version are always available).
+  transport and protocol version are always available); stateful streamable
+  HTTP coverage verifies client name/version and session id in trace metadata.
 - `McpAuthMiddleware(app, verifier=..., required=True, allow_anonymous=False)`
   extracts `Authorization: Bearer`, accepts sync/async verifiers returning a
   `McpPrincipal`/claims mapping/truthy value, returns 401/403 JSON, and binds
@@ -1328,13 +1343,15 @@ app = build_mcp_http_app(server, auth=verifier)  # or wrap with McpAuthMiddlewar
   `state_index=`) persists metadata/signatures, listing fingerprints and the
   sync-job journal; pass `state_path="postgresql://..."` or
   `state_index=PostgresKnowledgeState(dsn)` for a shared multi-worker ledger,
-  otherwise keep one writer per sidecar file. Chunk metadata `acl` is filtered
-  by `principals=` on `search`/`keyword_search`. `KnowledgeBase` adds an ACL
-  policy (`acl_principals=`, `acl_required=`, `acl_allow_public=`) so searches
-  apply caller principals by default and can fail closed when identities are
-  missing; `KnowledgeBase(..., metrics=metrics)` exports ingest/search
-  counters and latency histograms. `KnowledgeBase(index=QdrantIndex(...))`
-  works directly.
+  otherwise keep one writer per sidecar file; PostgreSQL sidecar mutations are
+  transactional. Chunk metadata `acl` is filtered by `principals=` on
+  `search`/`keyword_search`. `KnowledgeBase` adds an ACL policy
+  (`acl_principals=`, `acl_required=`, `acl_allow_public=`, `acl_overfetch=`)
+  so searches apply caller principals by default, fail closed when identities
+  are missing, and overfetch candidates for legacy indexes without native
+  `principals` support. `KnowledgeBase(..., metrics=metrics)` exports ingest/
+  search counters, retrieval duration, and connector run/duration metrics.
+  `KnowledgeBase(index=QdrantIndex(...))` works directly.
 - `KnowledgeRefresher(refresh_fn, interval_seconds=..., run_on_start=...)`
   serializes refreshes with one asyncio lock, exposes `running`/`scheduled`/
   `last_result`/`last_error`, and handles cancellation on `aclose()`.
@@ -1343,7 +1360,8 @@ app = build_mcp_http_app(server, auth=verifier)  # or wrap with McpAuthMiddlewar
 ### ScenarioLab, dataset evals and gates
 
 ```python
-from langtyped import Dataset, Example, Feedback, ScenarioLab, aevaluate, summary_pass_rate
+from langtyped import ScenarioLab
+from langtyped.evals import aevaluate, Dataset, Example, Feedback, summary_pass_rate
 
 lab = ScenarioLab(tg, mode="record", recording_path="calls.jsonl")
 lab.fail_resource(Service, TimeoutError("down"), method="lookup", times=1)

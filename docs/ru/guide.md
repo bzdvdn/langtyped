@@ -292,7 +292,8 @@ Inline provenance ограничен и едет вместе с state. Для �
 истории checkpoints используйте sidecar-режим:
 
 ```python
-from langtyped import SqliteProvenanceStore, assistant_state
+from langtyped import assistant_state
+from langtyped.state import SqliteProvenanceStore
 
 store = SqliteProvenanceStore("provenance.db")
 
@@ -319,7 +320,7 @@ class SupportState(TypedDict, total=False):
 Запросы:
 
 ```python
-from langtyped import (
+from langtyped.graph import (
     provenance_report,
     state_hash,
     state_provenance,
@@ -373,7 +374,7 @@ ledger закоммиченных heads). `verify_state_hash` принимает
 `ResourceRegistry`:
 
 ```python
-from langtyped import RecordingChatModel, ReplayChatModel
+from langtyped.replay import RecordingChatModel, ReplayChatModel
 
 recorder = RecordingChatModel(real_model, "llm.jsonl", model_label="model-a")
 replay = ReplayChatModel("llm.jsonl", model_label="model-a")
@@ -412,7 +413,7 @@ replayed_tool = lookup_order.replaying("tools.jsonl")
 Ручные обёртки по-прежнему доступны для готовых LangChain `@tool`:
 
 ```python
-from langtyped import RecordingTool, ReplayTool
+from langtyped.replay import RecordingTool, ReplayTool
 
 recorded_tool = RecordingTool(my_tool, "tools.jsonl")
 replayed_tool = ReplayTool(my_tool, "tools.jsonl")
@@ -541,7 +542,8 @@ report.assert_all_passed()
 `RunBudget` задаёт опциональные лимиты на один логический запуск/ход:
 
 ```python
-from langtyped import BudgetExceeded, BudgetGuard, RunBudget
+from langtyped import RunBudget
+from langtyped.budgets import BudgetExceeded, BudgetGuard
 
 guard = BudgetGuard(
     RunBudget(
@@ -1016,14 +1018,9 @@ core-импорты не тянут `mcp`, пока не вызван один �
 ```python
 from typing import TypedDict
 
-from langtyped import (
-    StateExtension,
-    StateFieldSpec,
-    append_reducer,
-    compose_state,
-    outbox,
-    provenance,
-)
+from langtyped import compose_state, StateExtension, StateFieldSpec
+from langtyped.state import append_reducer, outbox
+from langtyped.state.extensions import provenance
 
 
 class ChatState(TypedDict, total=False):
@@ -1089,7 +1086,9 @@ tg = TypedGraph(State)
 ```python
 from langchain.agents import create_agent
 from langgraph.checkpoint.memory import InMemorySaver
-from langtyped import agent_state, outbox, provenance
+from langtyped import agent_state
+from langtyped.state import outbox
+from langtyped.state.extensions import provenance
 
 State = agent_state(
     provenance(limit=20),
@@ -1120,7 +1119,11 @@ graph = create_agent(
 ## 17. Production parity: сессии, наблюдаемость, инструменты, MCP и знания
 
 Эти аддитивные возможности закрывают production-разрывы, оставаясь тонким
-слоем над LangGraph/LangChain; прежние значения по умолчанию совместимы.
+слоем над LangGraph/LangChain; прежние значения по умолчанию совместимы. Корень
+пакета экспортирует только базовый граф/DI/чат/трассировку; опциональные и
+доменные API импортируются из своих пакетов (`langtyped.knowledge`,
+`langtyped.mcp`, `langtyped.metrics`, `langtyped.web`, `langtyped.evals`,
+`langtyped.tools.middleware`).
 
 ### Стабильные сессии, transport hooks и жёсткие ходы
 
@@ -1149,11 +1152,16 @@ graph = create_agent(
   истекает устаревшие HITL-вопросы, а `assistant.prune_pending()` удаляет их
   явно (`InMemorySessionStore`/`PostgresSessionStore` также принимают оба
   параметра и имеют `prune_pending()`). Для смысловой компакции передайте
-  `history_compactor=callable(items) -> items` (опционально с
-  `history_compact_threshold=N`) и при необходимости вызывайте
-  `assistant.compact_history(session_id)`; хранилища с `replace_history`
-  (in-memory и PostgreSQL) атомарно сохраняют сжатую историю, а сбои
-  compactor'а логируются и изолируются.
+  sync или async `history_compactor=callable(items) -> items` (опционально с
+  `history_compact_threshold=N`, `history_token_budget=N` и
+  `history_token_counter=...`), используйте `compact_history(session_id)` для
+  sync-компакторов или `await assistant.acompact_history(session_id)` для
+  обоих вариантов. Встроенные в `langtyped.chat`: `SummaryHistoryCompactor`
+  (детерминированная offline-сводка), `TokenBudgetHistoryCompactor`
+  (token-эвристика + итеративное сжатие) и `ModelSummaryCompactor`
+  (async-сводка LangChain-моделью с детерминированным fallback). Хранилища с
+  `replace_history` (in-memory и PostgreSQL) атомарно сохраняют сжатую
+  историю, сбои compactor'а логируются и изолируются.
 - `ChatAssistant(..., turn_timeout=секунды)` (или `RunBudget.max_seconds`)
   задаёт жёсткий дедлайн: `asyncio.timeout` отменяет поток графа и отдаёт
   error-событие с `data={"timeout": true, "cancelled": false, ...}`. Отмена
@@ -1172,10 +1180,10 @@ graph = create_agent(
 ### Метрики и структурные логи
 
 ```python
-from langtyped import (
-    Metrics, MetricsTracer, Tracer, CompositeTracer, TraceLimits,
-    configure_app_logging, create_metrics_router, get_logger,
-)
+from langtyped import TraceLimits, Tracer
+from langtyped.logging import configure_app_logging, get_logger
+from langtyped.metrics import create_metrics_router, Metrics, MetricsTracer
+from langtyped.tracing import CompositeTracer
 
 metrics = Metrics()
 tracer = CompositeTracer(
@@ -1253,14 +1261,20 @@ get_logger("worker").info("ready")
   `create_agent`: обрезает `ToolMessage` перед отправкой модели (metadata
   инструмента имеет приоритет), сворачивает старые наблюдения в компактные
   summary перед каждым вызовом модели и после `max_rounds` раундов инструментов
-  заставляет дать финальный ответ без инструментов.
+  заставляет дать финальный ответ без инструментов. `CatalogMiddleware` и
+  `ToolLoopMiddleware` живут в `langtyped.tools.middleware` (импорт требует
+  optional extra `langchain`), а не в минимальном корне пакета.
 
 ### Универсальные MCP-инструменты, auth и трассировка
 
 ```python
-from langtyped import (
-    MCPTraceConfig, McpAuthMiddleware, TraceLimits, Tracer,
-    build_mcp_trace_config, create_mcp_server, mcp_columns,
+from langtyped import TraceLimits, Tracer
+from langtyped.mcp import (
+    build_mcp_trace_config,
+    create_mcp_server,
+    mcp_columns,
+    McpAuthMiddleware,
+    MCPTraceConfig,
 )
 
 server = create_mcp_server(
@@ -1285,7 +1299,8 @@ app = build_mcp_http_app(server, auth=verifier)  # или McpAuthMiddleware
   `McpAuthMiddleware`/`auth=` и `MCPTraceConfig`; в stateless HTTP MCP не
   пересылает client info инициализации, поэтому `client_name`/`client_version`
   доступны только в stateful-сессии (request id, transport и версия протокола
-  есть всегда).
+  есть всегда); stateful streamable HTTP тест проверяет client name/version и
+  session id в metadata трассы.
 - `McpAuthMiddleware(app, verifier=..., required=True, allow_anonymous=False)`
   извлекает `Authorization: Bearer`, принимает sync/async verifier,
   возвращающий `McpPrincipal`/claims mapping/truthy, отвечает 401/403 JSON и
@@ -1323,12 +1338,15 @@ app = build_mcp_http_app(server, auth=verifier)  # или McpAuthMiddleware
   fingerprints и журнал sync-задач; для многопроцессного доступа передайте
   `state_path="postgresql://..."` или
   `state_index=PostgresKnowledgeState(dsn)`, иначе используйте одного писателя
-  на файл. `acl` в metadata чанка фильтруется через `principals=` в
-  `search`/`keyword_search`. `KnowledgeBase` добавляет ACL-политику
-  (`acl_principals=`, `acl_required=`, `acl_allow_public=`): поиск применяет
-  principals по умолчанию и может fail-closed'иться без идентичности;
-  `KnowledgeBase(..., metrics=metrics)` экспортирует счётчики и гистограммы
-  ingest/search. `KnowledgeBase(index=QdrantIndex(...))` работает напрямую.
+  на файл; мутации PostgreSQL-sidecar транзакционные. `acl` в metadata чанка
+  фильтруется через `principals=` в `search`/`keyword_search`. `KnowledgeBase`
+  добавляет ACL-политику (`acl_principals=`, `acl_required=`,
+  `acl_allow_public=`, `acl_overfetch=`): поиск применяет principals по
+  умолчанию, может fail-closed'иться без идентичности и делает overfetch
+  кандидатов для legacy-индексов без нативной поддержки `principals`.
+  `KnowledgeBase(..., metrics=metrics)` экспортирует счётчики ingest/search,
+  длительность retrieval и метрики запуска/длительности коннекторов.
+  `KnowledgeBase(index=QdrantIndex(...))` работает напрямую.
 - `KnowledgeRefresher(refresh_fn, interval_seconds=..., run_on_start=...)`
   сериализует обновления одним asyncio-lock, отдаёт `running`/`scheduled`/
   `last_result`/`last_error` и корректно отменяется в `aclose()`.
@@ -1338,7 +1356,8 @@ app = build_mcp_http_app(server, auth=verifier)  # или McpAuthMiddleware
 ### ScenarioLab, датасетные evals и gates
 
 ```python
-from langtyped import Dataset, Example, Feedback, ScenarioLab, aevaluate, summary_pass_rate
+from langtyped import ScenarioLab
+from langtyped.evals import aevaluate, Dataset, Example, Feedback, summary_pass_rate
 
 lab = ScenarioLab(tg, mode="record", recording_path="calls.jsonl")
 lab.fail_resource(Service, TimeoutError("down"), method="lookup", times=1)

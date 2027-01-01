@@ -11,11 +11,9 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
 from langgraph.graph import END, START
 
-from langtyped import (
-    TypedGraph,
-    bounded_provenance_reducer,
-    emit,
-)
+from langtyped import TypedGraph
+from langtyped.state import bounded_provenance_reducer
+from langtyped.streaming import emit
 
 from .agent import AgentGateway, build_support_agent
 from .models import AgentReply, FinalAnswer, Question, StageEvent, TicketIntent

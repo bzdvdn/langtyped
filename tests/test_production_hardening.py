@@ -10,17 +10,10 @@ from fastapi.testclient import TestClient
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel
 
-from langtyped import (
-    CanonicalizationError,
-    ResourceRegistry,
-    Tracer,
-    TraceStore,
-    canonical_json,
-    resource_scope,
-    trace_graph,
-    typed_node,
-)
+from langtyped import ResourceRegistry, Tracer, TraceStore, resource_scope, typed_node
 from langtyped.evals.config import run_eval_config_dict
+from langtyped.hashing import CanonicalizationError, canonical_json
+from langtyped.tracing import trace_graph
 from langtyped.web import create_dashboard_app
 
 

@@ -105,7 +105,8 @@ dispatchers, `TypedGraph` removes repetition while still building a normal
 `StateGraph`:
 
 ```python
-from langtyped import END, START, TypedGraph
+from langtyped import TypedGraph
+from langgraph.graph import END, START
 
 tg = TypedGraph(State, registry=registry)
 tg.factory(DB, make_db, scope="run")
@@ -146,7 +147,8 @@ by the facade.
 
 ```python
 from typing import Annotated
-from langtyped import Inject, Injected, ResourceKey
+from langtyped import Inject, ResourceKey
+from langtyped.annotations import Injected
 
 PRIMARY = ResourceKey[LLM]("primary")
 
@@ -172,7 +174,7 @@ records:
 
 ```python
 from typing import Annotated, Any
-from langtyped import provenance_reducer
+from langtyped.state import provenance_reducer
 
 class SupportState(TypedDict, total=False):
     ...
@@ -184,7 +186,7 @@ class SupportState(TypedDict, total=False):
 Query/audit results without changing graph execution:
 
 ```python
-from langtyped import provenance_report, state_provenance, verify_provenance
+from langtyped.graph import provenance_report, state_provenance, verify_provenance
 
 view = state_provenance(state, SupportState, Answer)
 print(view.to_mermaid())
@@ -217,7 +219,8 @@ deterministically and make the external receiver idempotent.
 ## 7. Observability and evals
 
 ```python
-from langtyped import Tracer, trace_graph
+from langtyped import Tracer
+from langtyped.tracing import trace_graph
 
 graph = trace_graph(graph, tracer=Tracer("traces.db"), name="support")
 ```

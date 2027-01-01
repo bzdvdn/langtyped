@@ -19,43 +19,25 @@ from langgraph.graph import END, START
 from pydantic import BaseModel
 
 from langtyped import (
-    CompositeTracer,
-    Document,
-    EvalReport,
-    Example,
-    Feedback,
-    FileEmbeddingCache,
-    HashEmbedder,
-    KnowledgePipeline,
-    KnowledgeRefresher,
-    MemoryIndex,
-    MetricResult,
-    Metrics,
-    MetricsTracer,
-    ProviderConnector,
-    ProviderEmbedder,
-    QdrantIndex,
     ResourceRegistry,
     ScenarioLab,
-    Section,
-    SqliteDocumentArchive,
-    ToolLoopMiddleware,
     TraceColumn,
     TraceLimits,
     Tracer,
     TraceStore,
     TypedGraph,
+    tool,
+)
+from langtyped.evals import (
+    EvalReport,
+    Example,
+    Feedback,
+    MetricResult,
     aevaluate,
-    configure_app_logging,
-    configure_logging,
-    create_metrics_router,
-    drain_in_flight_turns,
     evaluate,
     evaluate_dataset,
-    get_logger,
     summary_mean,
     summary_pass_rate,
-    tool,
 )
 from langtyped.evals.api import (
     Dataset,
@@ -69,8 +51,19 @@ from langtyped.evals.api import (
 from langtyped.evals.report import CaseResult
 from langtyped.knowledge import (
     ArchiveDocumentStore,
+    Document,
+    FileEmbeddingCache,
+    HashEmbedder,
     InMemoryDocumentArchive,
+    KnowledgePipeline,
+    KnowledgeRefresher,
+    MemoryIndex,
     PostgresDocumentArchive,
+    ProviderConnector,
+    ProviderEmbedder,
+    QdrantIndex,
+    Section,
+    SqliteDocumentArchive,
     build_archive_document_store,
     build_document_archive,
 )
@@ -89,8 +82,11 @@ from langtyped.logging import (
     SerilogJSONFormatter,
     bind,
     bind_request_fields,
+    configure_app_logging,
+    configure_logging,
     current_context,
     current_request_fields,
+    get_logger,
     reset_context,
     reset_request_fields,
     set_context,
@@ -115,13 +111,23 @@ from langtyped.mcp import (
     current_mcp_token,
 )
 from langtyped.mcp import tracing as mcp_tracing
-from langtyped.metrics import Counter, Gauge, Histogram
+from langtyped.metrics import (
+    Counter,
+    Gauge,
+    Histogram,
+    Metrics,
+    MetricsTracer,
+    create_metrics_router,
+)
+from langtyped.runtime import drain_in_flight_turns
 from langtyped.testing import Scenario, collect, mode_from_env
 from langtyped.tools.middleware import (
     CatalogMiddleware,
+    ToolLoopMiddleware,
     _content_text,
     _truncate_text,
 )
+from langtyped.tracing import CompositeTracer
 from langtyped.tracing.columns import _display, _walk, extract_columns
 from langtyped.tracing.tool_runs import ToolRun
 from langtyped.web import create_readiness_router
@@ -548,7 +554,7 @@ def test_tracing_edge_cases_limits_errors_composite_and_helpers(tmp_path: Path) 
     base.on_tool_end(None)
     base.on_commit(None)
     assert base.wants_llm_deltas is False
-    from langtyped import trace_graph
+    from langtyped.tracing import trace_graph
 
     def fn(payload: dict[str, Any]) -> dict[str, Any]:
         return payload
@@ -1526,7 +1532,8 @@ def test_tool_loop_middleware_edge_branches() -> None:
 
 
 def test_catalog_middleware_direct_branches() -> None:
-    from langtyped import ToolCatalog, ToolFilter, tool
+    from langtyped import ToolCatalog, tool
+    from langtyped.tools import ToolFilter
 
     @tool
     def ping(value: str) -> str:
@@ -2421,7 +2428,7 @@ def test_embedding_spec_edge_branches_and_http_transport(
 
 
 def test_qdrant_index_edge_branches_and_async_wrappers() -> None:
-    from langtyped import Chunk
+    from langtyped.knowledge import Chunk
 
     assert _is_system_key("__x") and not _is_system_key("x")
     assert _vector_size({"config": {"params": {"vectors": {"size": 4}}}}) == 4
@@ -2736,7 +2743,7 @@ def test_knowledge_pipeline_and_refresher_edge_branches(tmp_path: Path) -> None:
 
     class RawDocProvider:
         async def get_documents(self, modified_since: str | None = None) -> list[Any]:
-            from langtyped import RawDocument
+            from langtyped.knowledge import RawDocument
 
             return [RawDocument.from_text(uri="raw://2", text="# R\n\nRaw", title="R")]
 

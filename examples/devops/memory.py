@@ -6,7 +6,7 @@ import threading
 from collections.abc import Callable
 from typing import Any
 
-from langtyped import OutboxAction
+from langtyped.outbox import OutboxAction
 
 
 class MemoryStore:

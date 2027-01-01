@@ -377,6 +377,7 @@ async def run_turn_inner(
         if reply_metadata:
             history_item["metadata"] = reply_metadata
         assistant._append(session_id, history_item)
+        await assistant._maybe_acompact_history(session_id)
         active.set_output({"reply": text, "kind": kind, "state_hash": fingerprint})
         reply_data: dict[str, Any] = {
             "reply": reply_payload,

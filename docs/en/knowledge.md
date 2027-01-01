@@ -34,7 +34,12 @@ LangChain vector-store integrations (`langchain-qdrant`, `langchain-chroma`,
 ## Quick start
 
 ```python
-from langtyped import KnowledgeBase, SqliteIndex, format_context, init_embedder
+from langtyped.knowledge import (
+    format_context,
+    init_embedder,
+    KnowledgeBase,
+    SqliteIndex,
+)
 from langtyped.knowledge import SectionsChunker
 
 # langtyped[langchain] installs langchain + langchain-openai.
@@ -57,7 +62,7 @@ it with `LangChainEmbedder` when you want to pin an explicit `signature`):
 
 ```python
 from langchain_openai import OpenAIEmbeddings
-from langtyped import KnowledgeBase, MemoryIndex
+from langtyped.knowledge import KnowledgeBase, MemoryIndex
 
 embeddings = OpenAIEmbeddings(
     model="text-embedding-3-small",
@@ -163,7 +168,7 @@ bare ids, `pageId=...` URLs and `/spaces/.../pages/<id>/...` URLs.
 ```python
 import os
 
-from langtyped import GitLabConnector, KnowledgeBase, SqliteIndex
+from langtyped.knowledge import GitLabConnector, KnowledgeBase, SqliteIndex
 from langtyped.knowledge import init_embedder
 
 embedder = init_embedder("openai:text-embedding-3-small")
@@ -187,7 +192,7 @@ blocking the event loop or falling back to sync `ingest`. The sync method raises
 `ConfigError` if called from a running event loop.
 
 ```python
-from langtyped import ConfluenceConnector, S3Connector
+from langtyped.knowledge import ConfluenceConnector, S3Connector
 
 confluence = ConfluenceConnector(
     "https://wiki.example",
@@ -233,7 +238,7 @@ Built-in indexes also expose `metadata`/`set_metadata`, listing fingerprints,
 
 ```python
 from langchain_qdrant import QdrantVectorStore  # or langchain_chroma / langchain_postgres
-from langtyped import HashEmbedder, KnowledgeBase, LangChainVectorStoreIndex
+from langtyped.knowledge import HashEmbedder, KnowledgeBase, LangChainVectorStoreIndex
 
 store = QdrantVectorStore.from_existing_collection(
     embedding=HashEmbedder(), collection_name="handbook", url="http://localhost:6333"
@@ -338,7 +343,7 @@ retrieval + answer generation end-to-end and returns a standard `EvalReport`
 - `evaluate_rag_async` supports async answer callbacks and async judge models.
 
 ```python
-from langtyped import RagCase, evaluate_rag
+from langtyped.knowledge import evaluate_rag, RagCase
 
 report = evaluate_rag(
     kb,
@@ -438,11 +443,13 @@ without core dependency changes.
   listing fingerprints and sync jobs across restarts; use
   `state_path="postgresql://..."` or `PostgresKnowledgeState(dsn)` as a shared
   sidecar when multiple workers read/write the same remote collection.
-  `KnowledgeBase(..., acl_principals=..., acl_required=..., acl_allow_public=...)`
-  applies ACL policy by default and `KnowledgeBase(..., metrics=metrics)` exports
+  `KnowledgeBase(..., acl_principals=..., acl_required=..., acl_allow_public=...,
+  acl_overfetch=...)` applies ACL policy by default, fails closed when required,
+  and overfetches candidates for legacy indexes without native `principals`
+  support. `KnowledgeBase(..., metrics=metrics)` exports
   `knowledge_ingest_total`/`knowledge_search_total`/`knowledge_chunks_total`/
-  `knowledge_search_hits_total` counters and duration histograms. Drop it into
-  `KnowledgeBase(index=QdrantIndex(...))`.
+  `knowledge_search_hits_total`, retrieval duration and connector run/duration
+  counters/histograms. Drop it into `KnowledgeBase(index=QdrantIndex(...))`.
 - `KnowledgeRefresher(refresh_fn, interval_seconds=..., run_on_start=...)`
   runs startup/periodic refreshes with a single in-flight lock (`running`,
   `scheduled`, `last_result`, `last_error`, `aclose()`), suitable for wiring

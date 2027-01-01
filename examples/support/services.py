@@ -16,14 +16,14 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from langtyped import (
+from langtyped.hashing import content_hash
+from langtyped.knowledge import (
     HashEmbedder,
     KnowledgeBase,
     MemoryIndex,
-    OutboxAction,
     SectionsChunker,
-    content_hash,
 )
+from langtyped.outbox import OutboxAction
 
 from .models import Order, Policy, RefundIntent
 

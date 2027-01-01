@@ -10,12 +10,7 @@ from __future__ import annotations
 import argparse
 from typing import Any
 
-from langtyped import (
-    Tracer,
-    TraceStore,
-    format_context,
-    init_embedder,
-)
+from langtyped import Tracer, TraceStore
 from langtyped.knowledge import (
     Document,
     HashEmbedder,
@@ -25,6 +20,8 @@ from langtyped.knowledge import (
     SectionsChunker,
     embedder_signature,
     evaluate_kb,
+    format_context,
+    init_embedder,
 )
 
 from .corpus import DEMO_DOCUMENTS

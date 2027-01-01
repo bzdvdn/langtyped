@@ -9,23 +9,21 @@ from urllib.parse import unquote
 import httpx
 import pytest
 
-from langtyped import (
+from langtyped.knowledge import (
+    ConfigError,
     ConfluenceConnector,
     Document,
     FilesystemConnector,
     GitLabConnector,
+    HashEmbedder,
     HttpConnector,
     InMemoryConnector,
     KnowledgeBase,
     MemoryIndex,
     RetryPolicy,
     S3Connector,
-    SourceError,
-)
-from langtyped.knowledge import (
-    ConfigError,
-    HashEmbedder,
     SectionsChunker,
+    SourceError,
     extract_document,
     has_listing,
 )
@@ -677,7 +675,7 @@ def test_http_connector_sitemap_head_fallback_and_sync() -> None:
 
 
 def test_gcs_and_azure_connectors_with_injected_clients() -> None:
-    from langtyped import AzureBlobConnector, GcsConnector
+    from langtyped.knowledge import AzureBlobConnector, GcsConnector
 
     class FakeGcsBlob:
         def __init__(self, name: str, data: bytes, content_type: str) -> None:

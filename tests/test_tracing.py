@@ -10,14 +10,8 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command
 from pydantic import BaseModel
 
-from langtyped import (
-    Tracer,
-    TraceStore,
-    ask,
-    span,
-    trace_graph,
-    typed_node,
-)
+from langtyped import Tracer, TraceStore, ask, span, typed_node
+from langtyped.tracing import trace_graph
 from langtyped.web import create_dashboard_app
 
 

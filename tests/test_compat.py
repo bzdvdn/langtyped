@@ -8,14 +8,9 @@ import pytest
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel
 
-from langtyped import (
-    PROVENANCE_CHANNEL,
-    Channel,
-    ContractError,
-    MissingInputError,
-    provenance_reducer,
-    typed_node,
-)
+from langtyped import Channel, typed_node
+from langtyped.errors import ContractError, MissingInputError
+from langtyped.state import PROVENANCE_CHANNEL, provenance_reducer
 
 
 class Question(BaseModel):

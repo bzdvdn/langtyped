@@ -14,7 +14,9 @@ from examples.migration_demo.run_demo import (
     main,
 )
 
-from langtyped import Gate, GateFailure, TraceStore, check_gate, load_cases
+from langtyped import TraceStore
+from langtyped.errors import GateFailure
+from langtyped.evals import Gate, check_gate, load_cases
 
 
 def materialize(case_input: dict[str, Any]) -> dict[str, Any]:

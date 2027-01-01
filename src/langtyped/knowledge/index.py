@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import re
@@ -998,8 +999,17 @@ class PostgresKnowledgeState:
             return f'"{self.schema}"."{table}"'
         return f'"{table}"'
 
+    @contextlib.contextmanager
+    def _transaction(self) -> Any:
+        transaction = getattr(self._conn, "transaction", None)
+        if callable(transaction):
+            with transaction():
+                yield
+        else:  # pragma: no cover - minimal fake drivers
+            yield
+
     def setup(self) -> None:
-        with self._lock:
+        with self._lock, self._transaction():
             if self.schema:
                 self._conn.execute(f'CREATE SCHEMA IF NOT EXISTS "{self.schema}"')
             self._conn.execute(
@@ -1051,7 +1061,7 @@ class PostgresKnowledgeState:
         items = [(str(key), str(value)) for key, value in values.items()]
         if not items:
             return
-        with self._lock:
+        with self._lock, self._transaction():
             for key, value in items:
                 self._conn.execute(
                     f"INSERT INTO {self._metadata} (key, value) VALUES (%s, %s) "
@@ -1086,7 +1096,7 @@ class PostgresKnowledgeState:
             (source_id, str(uri), str(fingerprint))
             for uri, fingerprint in fingerprints.items()
         ]
-        with self._lock:
+        with self._lock, self._transaction():
             self._conn.execute(
                 f"DELETE FROM {self._listing} WHERE source_id = %s", (source_id,)
             )
@@ -1165,7 +1175,7 @@ class PostgresKnowledgeState:
         return [str(row["source_id"]) for row in rows]
 
     def delete_source(self, source_id: str) -> int:
-        with self._lock:
+        with self._lock, self._transaction():
             listing = self._conn.execute(
                 f"DELETE FROM {self._listing} WHERE source_id = %s", (source_id,)
             )
@@ -1175,7 +1185,7 @@ class PostgresKnowledgeState:
             return int(getattr(listing, "rowcount", 0) or 0)
 
     def reset(self) -> None:
-        with self._lock:
+        with self._lock, self._transaction():
             self._conn.execute(f"DELETE FROM {self._listing}")
             self._conn.execute(f"DELETE FROM {self._metadata}")
             self._conn.execute(f"DELETE FROM {self._jobs}")

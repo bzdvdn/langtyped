@@ -10,22 +10,17 @@ from fastapi.testclient import TestClient
 from langgraph.graph import END, START
 from pydantic import BaseModel
 
-from langtyped import (
-    ChatAssistant,
-    PostgresKnowledgeState,
+from langtyped import ChatAssistant, TraceColumn, TypedGraph, ask, assistant_state
+from langtyped.chat import PostgresSessionStore, open_session_store
+from langtyped.graph import verify_provenance
+from langtyped.knowledge import PostgresKnowledgeState
+from langtyped.postgres import (
     PostgresProvenanceStore,
-    PostgresSessionStore,
     PostgresTraceStore,
-    TraceColumn,
-    TypedGraph,
     apostgres_checkpointer,
-    ask,
-    assistant_state,
-    open_session_store,
-    open_trace_store,
     postgres_checkpointer,
-    verify_provenance,
 )
+from langtyped.tracing import open_trace_store
 from langtyped.web import create_trace_router
 
 DSN = os.environ.get("LANGTYPED_POSTGRES_DSN", "")
@@ -126,7 +121,7 @@ def test_postgres_provenance_store_and_sidecar(schema: str) -> None:
 
 
 def test_postgres_knowledge_state_contract(schema: str) -> None:
-    from langtyped import SyncJob
+    from langtyped.knowledge import SyncJob
 
     state = PostgresKnowledgeState(DSN, schema=schema, table_prefix="kb_")
     try:

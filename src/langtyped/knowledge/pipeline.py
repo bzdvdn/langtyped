@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import inspect
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -34,13 +35,14 @@ class ProviderConnector:
     async def fetch(self) -> list[RawDocument]:
         raw_documents: list[RawDocument] = []
         for provider in self.providers:
-            getter = getattr(provider, "get_documents", None)
+            getter: Any = getattr(provider, "get_documents", None)
             if not callable(getter):
                 continue
-            result = getter(modified_since=None)
-            if hasattr(result, "__await__"):
+            result: Any = getter(modified_since=None)
+            if inspect.isawaitable(result):
                 result = await result
-            for item in result or []:
+            resolved: Any = result
+            for item in resolved or []:
                 raw_documents.append(self._to_raw(item))
         return raw_documents
 
@@ -143,17 +145,17 @@ class KnowledgePipeline:
         if self.archive is not None:
             closer = getattr(self.archive, "aclose", None)
             if callable(closer):
-                result = closer()
-                if hasattr(result, "__await__"):
+                result: Any = closer()
+                if inspect.isawaitable(result):
                     await result
         closer = getattr(self.index, "aclose", None) or getattr(
             self.index, "close", None
         )
         if callable(closer):
             with contextlib.suppress(Exception):
-                result = closer()
-                if hasattr(result, "__await__"):
-                    await result
+                close_result: Any = closer()
+                if inspect.isawaitable(close_result):
+                    await close_result
 
     async def __aenter__(self) -> KnowledgePipeline:
         return self

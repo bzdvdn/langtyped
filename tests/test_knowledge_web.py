@@ -4,14 +4,14 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from langtyped import (
+from langtyped import TraceStore
+from langtyped.knowledge import (
     HashEmbedder,
     InMemoryConnector,
     KnowledgeBase,
     MemoryIndex,
     SectionsChunker,
     SourceError,
-    TraceStore,
 )
 from langtyped.web import create_dashboard_app, create_knowledge_router
 

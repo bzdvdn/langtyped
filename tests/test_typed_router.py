@@ -9,14 +9,8 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import StreamWriter
 from pydantic import BaseModel
 
-from langtyped import (
-    ContractError,
-    MissingInputError,
-    ResourceRegistry,
-    TypedGraph,
-    typed_node,
-    typed_router,
-)
+from langtyped import ResourceRegistry, TypedGraph, typed_node, typed_router
+from langtyped.errors import ContractError, MissingInputError
 
 
 class Item(BaseModel):

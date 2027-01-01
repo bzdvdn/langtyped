@@ -173,6 +173,7 @@ class KnowledgeBase:
         acl_principals: Sequence[str] | None = None,
         acl_required: bool = False,
         acl_allow_public: bool = True,
+        acl_overfetch: int = 4,
         metrics: Any | None = None,
     ) -> None:
         if not source.strip():
@@ -190,8 +191,15 @@ class KnowledgeBase:
             if acl_principals is not None
             else None
         )
+        if (
+            isinstance(acl_overfetch, bool)
+            or not isinstance(acl_overfetch, int)
+            or acl_overfetch < 1
+        ):
+            raise ConfigError("acl_overfetch must be >= 1")
         self.acl_required = bool(acl_required)
         self.acl_allow_public = bool(acl_allow_public)
+        self.acl_overfetch = acl_overfetch
         self.metrics = metrics
         self._ingest_counter = (
             metrics.counter(
@@ -239,6 +247,33 @@ class KnowledgeBase:
             if metrics is not None
             else None
         )
+        self._retrieval_duration = (
+            metrics.histogram(
+                "knowledge_retrieval_duration_seconds",
+                "Knowledge retrieval duration in seconds",
+                labelnames=("hybrid",),
+            )
+            if metrics is not None
+            else None
+        )
+        self._connector_counter = (
+            metrics.counter(
+                "knowledge_connector_total",
+                "Knowledge connector sync runs",
+                labelnames=("connector", "outcome"),
+            )
+            if metrics is not None
+            else None
+        )
+        self._connector_duration = (
+            metrics.histogram(
+                "knowledge_connector_duration_seconds",
+                "Knowledge connector sync duration in seconds",
+                labelnames=("connector", "outcome"),
+            )
+            if metrics is not None
+            else None
+        )
         self._archive_tasks: list[Any] = []
         self._configure_index(reset=reset)
         self._embedder: Embedder = (
@@ -251,7 +286,7 @@ class KnowledgeBase:
         )
 
     @contextlib.contextmanager
-    def _metrics_operation(self, kind: str) -> Any:
+    def _metrics_operation(self, kind: str, *, hybrid: bool | None = None) -> Any:
         if self.metrics is None:
             yield
             return
@@ -271,6 +306,27 @@ class KnowledgeBase:
                 counter.inc(outcome=outcome)
             if duration is not None:
                 duration.observe(elapsed, outcome=outcome)
+            if (
+                kind == "search"
+                and hybrid is not None
+                and self._retrieval_duration is not None
+            ):
+                self._retrieval_duration.observe(
+                    elapsed,
+                    hybrid="true" if hybrid else "false",
+                )
+
+    def _record_connector_metrics(
+        self, connector_name: str, started_perf: float, *, ok: bool
+    ) -> None:
+        outcome = "success" if ok else "error"
+        elapsed = time.perf_counter() - started_perf
+        if self._connector_counter is not None:
+            self._connector_counter.inc(connector=connector_name, outcome=outcome)
+        if self._connector_duration is not None:
+            self._connector_duration.observe(
+                elapsed, connector=connector_name, outcome=outcome
+            )
 
     def _configure_index(self, *, reset: bool) -> None:
         """Check or persist embedder/chunker signatures on supporting indexes."""
@@ -282,7 +338,8 @@ class KnowledgeBase:
             reset_index = getattr(self.index, "reset", None)
             if callable(reset_index):
                 reset_index()
-        stored = {str(key): str(value) for key, value in dict(get_metadata()).items()}
+        metadata_raw: Any = get_metadata()
+        stored = {str(key): str(value) for key, value in dict(metadata_raw).items()}
         embedder = _embedder_signature(self.embedder)
         previous = stored.get("embedder")
         if previous and previous != embedder:
@@ -385,7 +442,7 @@ class KnowledgeBase:
     async def _aembed_documents(self, texts: Sequence[str]) -> list[list[float]]:
         async_method = getattr(self._embedder, "aembed_documents", None)
         if callable(async_method):
-            result = async_method(list(texts))
+            result: Any = async_method(list(texts))
             if inspect.isawaitable(result):
                 result = await result
             return [[float(value) for value in vector] for vector in result]
@@ -535,7 +592,8 @@ class KnowledgeBase:
         if not callable(get_metadata) or not callable(set_metadata):
             return
         key = f"source_meta:{source}"
-        stored = dict(get_metadata())
+        metadata_raw: Any = get_metadata()
+        stored: dict[str, Any] = dict(metadata_raw)
         previous: dict[str, Any] = {}
         try:
             parsed = json.loads(str(stored.get(key, "")))
@@ -589,32 +647,29 @@ class KnowledgeBase:
         getter = getattr(self.index, "list_jobs", None)
         if not callable(getter):
             return []
-        jobs: list[SyncJob] = list(getter(source_id, limit=limit))
-        return jobs
+        jobs_raw: Any = getter(source_id, limit=limit)
+        return list(jobs_raw)
 
     def sources(self) -> list[dict[str, Any]]:
         """Summaries of indexed sources: documents, chunks and last ingest."""
         get_metadata = getattr(self.index, "metadata", None)
-        metadata: dict[str, str] = (
-            {str(k): str(v) for k, v in dict(get_metadata()).items()}
-            if callable(get_metadata)
-            else {}
-        )
+        metadata: dict[str, str] = {}
+        if callable(get_metadata):
+            metadata_raw: Any = get_metadata()
+            metadata = {str(k): str(v) for k, v in dict(metadata_raw).items()}
         get_sources = getattr(self.index, "source_ids", None)
-        source_set: set[str] = (
-            {str(source) for source in get_sources()}
-            if callable(get_sources)
-            else set()
-        )
+        source_set: set[str] = set()
+        if callable(get_sources):
+            sources_raw: Any = get_sources()
+            source_set = {str(source) for source in sources_raw}
         for key in metadata:
             if key.startswith("source_meta:"):
                 source_set.add(key.removeprefix("source_meta:"))
         get_counts = getattr(self.index, "source_counts", None)
-        counts: dict[str, int] = (
-            {str(k): int(v) for k, v in dict(get_counts()).items()}
-            if callable(get_counts)
-            else {}
-        )
+        counts: dict[str, int] = {}
+        if callable(get_counts):
+            counts_raw: Any = get_counts()
+            counts = {str(k): int(v) for k, v in dict(counts_raw).items()}
         result: list[dict[str, Any]] = []
         for source in sorted(source_set):
             hashes = self.index.document_hashes(source)
@@ -626,9 +681,10 @@ class KnowledgeBase:
             except (TypeError, ValueError):
                 meta = {}
             get_listing = getattr(self.index, "listing_fingerprints", None)
-            listing_count = (
-                len(dict(get_listing(source))) if callable(get_listing) else 0
-            )
+            listing_count = 0
+            if callable(get_listing):
+                listing_raw: Any = get_listing(source)
+                listing_count = len(dict(listing_raw))
             result.append(
                 {
                     "source_id": source,
@@ -646,7 +702,8 @@ class KnowledgeBase:
         set_metadata = getattr(self.index, "set_metadata", None)
         if not callable(get_metadata) or not callable(set_metadata):
             return
-        stored = {str(key): str(value) for key, value in dict(get_metadata()).items()}
+        metadata_raw: Any = get_metadata()
+        stored = {str(key): str(value) for key, value in dict(metadata_raw).items()}
         current = self.chunker.signature
         previous = stored.get("chunker")
         if previous and previous != current:
@@ -916,7 +973,7 @@ class KnowledgeBase:
         getter = getattr(self.index, "listing_fingerprints", None)
         if not callable(getter):
             return {}
-        values = getter(source)
+        values: Any = getter(source)
         return {str(uri): str(fingerprint) for uri, fingerprint in dict(values).items()}
 
     def _set_listing_fingerprints(
@@ -1098,10 +1155,14 @@ class KnowledgeBase:
                         started_at,
                         started_perf,
                     )
+                    self._record_connector_metrics(
+                        connector_name, started_perf, ok=True
+                    )
                     return report
             except ImportError:
                 raise
             except Exception as exc:  # noqa: BLE001 — recorded for job history
+                self._record_connector_metrics(connector_name, started_perf, ok=False)
                 await asyncio.to_thread(
                     self.record_sync_job,
                     source,
@@ -1116,7 +1177,9 @@ class KnowledgeBase:
             if close:
                 closer = getattr(connector, "aclose", None)
                 if callable(closer):
-                    await closer()
+                    result: Any = closer()
+                    if inspect.isawaitable(result):
+                        await result
 
     def ingest_connector(
         self,
@@ -1215,7 +1278,7 @@ class KnowledgeBase:
         filter_map = dict(filters) if filters else None
         effective_principals = self._effective_principals(principals)
         with (
-            self._metrics_operation("search"),
+            self._metrics_operation("search", hybrid=hybrid),
             span(
                 "knowledge.query",
                 kind="retriever",
@@ -1244,24 +1307,28 @@ class KnowledgeBase:
                 or min_score is not None
             )
             candidate_k = top_k * 4 if overfetch else top_k
+            dense_supports_principals = _accepts_principal(self.index.search)
+            dense_k = (
+                candidate_k * self.acl_overfetch
+                if effective_principals is not None and not dense_supports_principals
+                else candidate_k
+            )
             with span(
                 "knowledge.index.search",
                 kind="index",
                 input={
-                    "top_k": candidate_k,
+                    "top_k": dense_k,
                     "filters": filter_map,
                     "source": resolved_source,
                 },
                 metadata={"index": type(self.index).__name__},
             ) as dense_span:
                 search_kwargs: dict[str, Any] = {
-                    "top_k": candidate_k,
+                    "top_k": dense_k,
                     "filters": filter_map,
                     "source_id": resolved_source,
                 }
-                if effective_principals is not None and _accepts_principal(
-                    self.index.search
-                ):
+                if effective_principals is not None and dense_supports_principals:
                     search_kwargs["principals"] = effective_principals
                 dense = self._filter_acl_hits(
                     self.index.search(vector, **search_kwargs),
@@ -1272,25 +1339,32 @@ class KnowledgeBase:
                 )
             hits: list[SearchHit]
             if hybrid:
+                keyword_supports_principals = _accepts_principal(
+                    self.index.keyword_search
+                )
+                keyword_k = (
+                    candidate_k * self.acl_overfetch
+                    if effective_principals is not None
+                    and not keyword_supports_principals
+                    else candidate_k
+                )
                 with span(
                     "knowledge.index.keyword_search",
                     kind="index",
                     input={
                         "query": query_text[:200],
-                        "top_k": candidate_k,
+                        "top_k": keyword_k,
                         "filters": filter_map,
                         "source": resolved_source,
                     },
                     metadata={"index": type(self.index).__name__},
                 ) as keyword_span:
                     keyword_kwargs: dict[str, Any] = {
-                        "top_k": candidate_k,
+                        "top_k": keyword_k,
                         "filters": filter_map,
                         "source_id": resolved_source,
                     }
-                    if effective_principals is not None and _accepts_principal(
-                        self.index.keyword_search
-                    ):
+                    if effective_principals is not None and keyword_supports_principals:
                         keyword_kwargs["principals"] = effective_principals
                     keyword_hits = self._filter_acl_hits(
                         self.index.keyword_search(query_text, **keyword_kwargs),
