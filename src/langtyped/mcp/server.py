@@ -15,7 +15,7 @@ import inspect
 import json
 import keyword
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any
+from typing import Any, cast
 
 from .._extras import require_extra
 from ..tracing.serialize import to_jsonable
@@ -315,14 +315,32 @@ def create_mcp_server(
             target_session = session_id.strip() if isinstance(session_id, str) else ""
             target_session = target_session or default_session
             info = request_info_from_context(mcp_context, tool=tool_name)
-            with bind_mcp_context(mcp_context, info):
+
+            async def _invoke_chat() -> dict[str, Any]:
                 try:
                     event = await target_assistant.invoke(message, target_session)
                 except Exception as exc:  # noqa: BLE001 - clean MCP tool error
                     raise ToolError(str(exc)) from exc
-            if getattr(event, "kind", None) == "error":
-                raise ToolError(str(getattr(event, "message", "") or "assistant error"))
-            return _event_payload(event, target_session)
+                if getattr(event, "kind", None) == "error":
+                    raise ToolError(
+                        str(getattr(event, "message", "") or "assistant error")
+                    )
+                return _event_payload(event, target_session)
+
+            arguments = {"message": message, "session_id": target_session}
+            with bind_mcp_context(mcp_context, info):
+                if tracing is None:
+                    return await _invoke_chat()
+                return cast(
+                    dict[str, Any],
+                    await _trace_tool_call(
+                        tool_name,
+                        arguments,
+                        _invoke_chat,
+                        tracing,
+                        request_info=info,
+                    ),
+                )
 
         chat.__annotations__["mcp_context"] = McpContext
         server.add_tool(
@@ -353,7 +371,9 @@ def create_mcp_server(
                 kwargs["value"] = value
             last: Any = None
             info = request_info_from_context(mcp_context, tool=answer_tool_name)
-            with bind_mcp_context(mcp_context, info):
+
+            async def _invoke_answer() -> dict[str, Any]:
+                nonlocal last
                 try:
                     async for event in target_assistant.answer(
                         thread_id.strip(), **kwargs
@@ -361,11 +381,35 @@ def create_mcp_server(
                         last = event
                 except Exception as exc:  # noqa: BLE001 - clean MCP tool error
                     raise ToolError(str(exc)) from exc
-            if last is None:  # pragma: no cover - defensive
-                raise ToolError("assistant produced no events")
-            if getattr(last, "kind", None) == "error":
-                raise ToolError(str(getattr(last, "message", "") or "assistant error"))
-            return _event_payload(last)
+                if last is None:  # pragma: no cover - defensive
+                    raise ToolError("assistant produced no events")
+                if getattr(last, "kind", None) == "error":
+                    raise ToolError(
+                        str(getattr(last, "message", "") or "assistant error")
+                    )
+                return _event_payload(last)
+
+            arguments: dict[str, Any] = {
+                "thread_id": thread_id.strip(),
+                "approved": approved,
+                "text": text,
+                "note": note,
+            }
+            if value is not None:
+                arguments["value"] = value
+            with bind_mcp_context(mcp_context, info):
+                if tracing is None:
+                    return await _invoke_answer()
+                return cast(
+                    dict[str, Any],
+                    await _trace_tool_call(
+                        answer_tool_name,
+                        arguments,
+                        _invoke_answer,
+                        tracing,
+                        request_info=info,
+                    ),
+                )
 
         answer.__annotations__["mcp_context"] = McpContext
         server.add_tool(
