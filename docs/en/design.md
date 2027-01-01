@@ -156,7 +156,9 @@ src/langtyped/
   _extras.py           optional dependency guard with install hint
   interaction.py       ask(...) typed interrupt
   streaming.py         emit / parse_event
-  tools.py             @typed_tool -> TypedTool (LangChain StructuredTool + record/replay helpers)
+  tools/               typed_tool.py: @typed_tool/@tool -> TypedTool (LangChain StructuredTool + record/replay)
+                       catalog.py: ToolCatalog/DeferredToolGroup/ToolFilter lazy tools, search/load/invoke
+                       middleware.py: LangChain AgentMiddleware refreshing visible catalog tools
   tracing/
     columns.py         TraceColumn: configurable trace/span field columns
     store.py           SQLite TraceStore + open_trace_store (path/Postgres DSN)

@@ -4,6 +4,17 @@ This is the guided path. You do not need every stage: each one builds on the
 previous one, keeps the LangGraph state dict and native graph semantics, and
 stays optional.
 
+Runnable version in this repository:
+
+```bash
+uv sync --all-extras
+uv run python -m examples.tour          # run all stages offline
+uv run python -m examples.tour --web    # built-in browser demo
+```
+
+See [`examples/README.md`](../../examples/README.md) and
+[`examples/tour/README.md`](../../examples/tour/README.md).
+
 ## 0. Try it without an API key
 
 ```bash
@@ -150,7 +161,44 @@ generator cleanup. Add `RunBudget` to `ChatAssistant` for cost/token/time/tool
 limits, use `outbox.act(...)` inside nodes for post-commit side effects, and
 use `@assistant_state(provenance_limit=...)` to record provenance.
 
-## 5. Trace, test and gate
+## 5. Keep large tool sets in a ToolCatalog
+
+When an agent has many tools, keep a small base set visible and put the rest in
+deferred groups. `ToolCatalog` adds built-in `search_tools`, `load_tools` and
+`invoke_tool`, compact metadata search and an `AgentMiddleware` for
+`create_agent`:
+
+```python
+from langtyped import DeferredToolGroup, ToolCatalog
+
+catalog = ToolCatalog(
+    tools=[lookup_order],
+    groups=[DeferredToolGroup(
+        group_id="billing-mutating",
+        display_name="Billing mutations",
+        description="Refunds and billing changes",
+        tool_names=["issue_refund"],
+        loader=lambda: [issue_refund],
+        tags=("mutating",),
+        keywords=("refund",),
+    )],
+)
+graph = create_agent(
+    model,
+    tools=list(catalog.visible_tools().values()),
+    middleware=[catalog.middleware()],
+    system_prompt="Use tools carefully.\n\n" + catalog.render_prompt(),
+    checkpointer=InMemorySaver(),
+)
+```
+
+The model can search metadata, load a group and invoke it by name; direct
+Python helpers are `catalog.search(...)`, `await catalog.load(...)` and
+`await catalog.ainvoke_tool(...)`. See
+[`examples/tour/stage_04_tool_catalog.py`](../../examples/tour/stage_04_tool_catalog.py)
+and Guide §14.
+
+## 6. Trace, test and gate
 
 Every assistant turn records a trace. Use the dashboard or the same trace
 store from code:
@@ -183,7 +231,7 @@ langtyped check main:tg \
 when anything fails. Convert a saved trace into an eval case with
 `langtyped-eval case-from-trace`.
 
-## 6. Embed in an existing FastAPI app
+## 7. Embed in an existing FastAPI app
 
 Do not replace your host app. Mount the composable routers and keep your
 auth, lifespan, static files and `/docs`:
@@ -218,6 +266,7 @@ For more control, mount `create_chat_router`, `create_trace_router` and
 | An existing FastAPI app | `LangtypedIntegration` |
 | Need sessions, HITL, traces, budgets | `ChatAssistant` + `create_chat_app` |
 | Need provenance, outbox, replay, evals | `@assistant_state`, `RunBudget`, `langtyped check` |
+| Many tools / deferred tool groups | `ToolCatalog` + `DeferredToolGroup` |
 
 Stop at any stage. Nothing here requires rewriting your existing `StateGraph`,
 state dict, checkpointer or LangGraph mental model.

@@ -861,3 +861,71 @@ app = create_chat_app(assistant)  # chat SSE + /traces + /hitl
   `.env.example`, `Dockerfile`, README; `langtyped doctor` проверяет экстрасы и
   env-переменные провайдеров; `langtyped demo` показывает офлайн tool-call и
   трейс.
+
+## 14. ToolCatalog
+
+Для агентов с большим числом инструментов `ToolCatalog` оставляет базовые
+tools видимыми, а большие или чувствительные группы откладывает до запроса
+модели. Работает с обычными LangChain `BaseTool` (включая `@tool` /
+`typed_tool`):
+
+```python
+from langchain.agents import create_agent
+from langgraph.checkpoint.memory import InMemorySaver
+from langtyped import DeferredToolGroup, ToolCatalog, tool
+
+@tool(metadata={
+    "title": "Issue refund",
+    "group": "billing-mutating",
+    "tags": ["billing", "mutating"],
+    "keywords": ["refund", "money"],
+    "when_to_use": "когда клиент просит возврат",
+    "mutating": True,
+    "requires_approval": True,
+})
+def issue_refund(order_id: str) -> str:
+    """Issue a refund (approval-gated)."""
+    return f"refunded:{order_id}"
+
+catalog = ToolCatalog(
+    tools=[lookup_order],
+    groups=[DeferredToolGroup(
+        group_id="billing-mutating",
+        display_name="Billing mutations",
+        description="Возвраты и изменения биллинга",
+        tool_names=["issue_refund"],
+        loader=lambda: [issue_refund],
+        tags=("mutating",),
+        keywords=("refund",),
+    )],
+)
+
+graph = create_agent(
+    model,
+    tools=list(catalog.visible_tools().values()),
+    middleware=[catalog.middleware()],
+    system_prompt="Use tools carefully.\n\n" + catalog.render_prompt(),
+    checkpointer=InMemorySaver(),
+)
+```
+
+- Базовые tools видны сразу; tools отложенных групп скрыты до загрузки.
+  `catalog.visible_tools()` возвращает базовые/активированные tools и built-ins:
+  - `search_tools(query, group?, tags?, include_schema?, limit?)` — компактные
+    записи метаданных, схемы опционально;
+  - `load_tools(group_id, tool_names?)` — активирует группу или выбранные tools;
+  - `invoke_tool(name, arguments)` — находит и вызывает base/loaded/lazy/
+    resolver-provided tool по имени (работает и со статическим списком
+    `create_agent(tools=...)`).
+- `catalog.middleware()` возвращает LangChain `AgentMiddleware`, который
+  обновляет видимые модели tools на каждом вызове и умеет исполнять только что
+  загруженные tools; опциональный `selector(message) -> ToolFilter` скрывает
+  лишние группы под конкретный вопрос.
+- Python-хелперы: `catalog.search/search_result`, `await catalog.load(...)`,
+  `catalog.load_sync(...)`, `await catalog.ainvoke_tool(...)`,
+  `catalog.invoke_tool_sync(...)`, `catalog.resolve/peek`, `catalog.fork()`,
+  `catalog.render_prompt()`.
+- Метаданные берутся из `tool.metadata` (или атрибутов): `title`, `group`,
+  `tags`, `keywords`, `when_to_use`, `mutating`, `requires_approval`,
+  `visible_to_llm`. `ToolFilter(groups=..., include_tags=..., exclude_tags=...,
+  include=..., exclude=...)` управляет видимостью; built-ins остаются видны.

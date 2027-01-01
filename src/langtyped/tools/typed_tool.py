@@ -9,7 +9,7 @@ from typing import Any, Literal, cast, overload
 
 from langchain_core.tools import StructuredTool
 
-from .replay.tools import RecordingTool, ReplayTool
+from ..replay.tools import RecordingTool, ReplayTool
 
 ToolFunction = Callable[..., Any]
 

@@ -220,7 +220,15 @@ from .state import (
     provenance_reducer,
 )
 from .streaming import emit, event_payload, parse_event
-from .tools import TypedTool, tool, typed_tool
+from .tools import (
+    DeferredToolGroup,
+    ToolCatalog,
+    ToolCatalogError,
+    ToolFilter,
+    TypedTool,
+    tool,
+    typed_tool,
+)
 from .tracing import (
     ActiveTrace,
     ModelPrice,
@@ -469,6 +477,10 @@ __all__ = [
     "typed_router",
     "tool",
     "typed_tool",
+    "DeferredToolGroup",
+    "ToolCatalog",
+    "ToolCatalogError",
+    "ToolFilter",
     "verify_domain_hash",
     "verify_provenance",
     "verify_run",

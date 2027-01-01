@@ -4,6 +4,17 @@
 строится на предыдущем, сохраняет `state dict` LangGraph и нативную семантику
 графа, а главное — остаётся опциональным.
 
+Запускаемая версия в репозитории:
+
+```bash
+uv sync --all-extras
+uv run python -m examples.tour          # все этапы офлайн
+uv run python -m examples.tour --web    # встроенная браузерная витрина
+```
+
+Смотрите [`examples/README.md`](../../examples/README.md) и
+[`examples/tour/README.md`](../../examples/tour/README.md).
+
 ## 0. Попробовать без API-ключа
 
 ```bash
@@ -152,7 +163,44 @@ def answer(
 планирует side effects после коммита; `@assistant_state(provenance_limit=...)`
 записывает provenance.
 
-## 5. Трейсы, тесты и CI-gate
+## 5. Большие наборы tools в ToolCatalog
+
+Когда tools много, оставьте маленький базовый набор видимым, а остальные
+сложите в отложенные группы. `ToolCatalog` добавляет встроенные
+`search_tools`, `load_tools` и `invoke_tool`, компактный поиск по метаданным и
+`AgentMiddleware` для `create_agent`:
+
+```python
+from langtyped import DeferredToolGroup, ToolCatalog
+
+catalog = ToolCatalog(
+    tools=[lookup_order],
+    groups=[DeferredToolGroup(
+        group_id="billing-mutating",
+        display_name="Billing mutations",
+        description="Возвраты и изменения биллинга",
+        tool_names=["issue_refund"],
+        loader=lambda: [issue_refund],
+        tags=("mutating",),
+        keywords=("refund",),
+    )],
+)
+graph = create_agent(
+    model,
+    tools=list(catalog.visible_tools().values()),
+    middleware=[catalog.middleware()],
+    system_prompt="Use tools carefully.\n\n" + catalog.render_prompt(),
+    checkpointer=InMemorySaver(),
+)
+```
+
+Модель может искать по метаданным, загрузить группу и вызвать её по имени;
+Python-хелперы: `catalog.search(...)`, `await catalog.load(...)` и
+`await catalog.ainvoke_tool(...)`. Смотрите
+[`examples/tour/stage_04_tool_catalog.py`](../../examples/tour/stage_04_tool_catalog.py)
+и Guide §14.
+
+## 6. Трейсы, тесты и CI-gate
 
 Каждый ход ассистента пишет трейс. Смотрите его в dashboard или из кода:
 
@@ -184,7 +232,7 @@ langtyped check main:tg \
 ненулевым кодом при ошибке. Сохранённый трейс можно превратить в eval-case
 через `langtyped-eval case-from-trace`.
 
-## 6. Встроить в существующее FastAPI-приложение
+## 7. Встроить в существующее FastAPI-приложение
 
 Не заменяйте host-приложение: смонтируйте композируемые роутеры и сохраните
 свою авторизацию, lifespan, статику и `/docs`:
@@ -219,6 +267,7 @@ app.include_router(integration.router)
 | Существующее FastAPI-приложение | `LangtypedIntegration` |
 | Нужны сессии, HITL, трейсы, бюджеты | `ChatAssistant` + `create_chat_app` |
 | Нужны provenance, outbox, replay, evals | `@assistant_state`, `RunBudget`, `langtyped check` |
+| Много tools / отложенные группы | `ToolCatalog` + `DeferredToolGroup` |
 
 Остановиться можно на любом этапе. Ни один из них не требует переписывать
 существующий `StateGraph`, state dict, checkpointer или менять

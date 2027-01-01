@@ -155,7 +155,9 @@ src/langtyped/
   _extras.py           guard опциональных зависимостей с подсказкой установки
   interaction.py       ask(...) — типизированный interrupt
   streaming.py         emit / parse_event
-  tools.py             @typed_tool -> TypedTool (LangChain StructuredTool + record/replay)
+  tools/               typed_tool.py: @typed_tool/@tool -> TypedTool (LangChain StructuredTool + record/replay)
+                       catalog.py: ToolCatalog/DeferredToolGroup/ToolFilter, search/load/invoke
+                       middleware.py: LangChain AgentMiddleware для видимых tools каталога
   tracing/
     columns.py         TraceColumn: настраиваемые поля trace/span
     store.py           SQLite TraceStore + open_trace_store (путь/Postgres DSN)

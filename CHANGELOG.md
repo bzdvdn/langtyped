@@ -225,6 +225,17 @@ Initial public release.
     with human/JSON output and proper exit codes.
   - Guided `docs/en|ru/tour.md` path from a 15-line `create_agent` app to
     `TypedGraph`, DI, budgets, tracing/evals and FastAPI embedding.
+  - Runnable offline tour inside the repo: `examples/tour/` stages 01–07
+    (`create_agent`, HITL, typed graph/contracts/artifact flow, ToolCatalog,
+    DI/budgets, traces/evals, existing FastAPI embedding), runnable via
+    `uv run python -m examples.tour` / `--web` and indexed by
+    `examples/README.md`.
+  - `ToolCatalog` over LangChain tools: base + `DeferredToolGroup` lazy groups,
+    built-in `search_tools`/`load_tools`/`invoke_tool`, metadata search/tags,
+    `ToolFilter`, resolver, `fork()`, `render_prompt()` and
+    `catalog.middleware()` refreshing model-visible tools and resolving loaded
+    tools during tool execution; organized as the `langtyped.tools` package
+    (`typed_tool.py`, `catalog.py`, `middleware.py`).
   - OpenAPI metadata: Chat/Traces/Review/Sessions/Saved views/HITL/Contracts
     tags, summaries, typed history/health responses and SSE response docs.
   - HITL inbox page is no longer promoted in the top-level navigation; HITL

@@ -17,7 +17,7 @@ Studio/Server остаются нативными.
 
 | Документ | Что внутри |
 | --- | --- |
-| [Tour](tour.md) | Пошаговый путь от 15-строчного `create_agent`-приложения до `TypedGraph`, DI, бюджетов, трейсов/evals и встраивания в FastAPI |
+| [Tour](tour.md) | Пошаговый путь от 15-строчного `create_agent`-приложения до `TypedGraph`, ToolCatalog, DI, бюджетов, трейсов/evals и встраивания в FastAPI |
 | [Быстрый старт](quickstart.md) | Установка, первый граф с `typed_node`, `TypedGraph`, `@assistant_state`, provenance, outbox, tracing, evals, FastAPI-чат и Knowledge/RAG |
 | [Руководство](guide.md) | Полный справочник по `typed_node`, `TypedGraph`, `typed_router`, `@assistant_state`, DI, каналам, provenance, хэшированию, replay, outbox и `ChatAssistant`/web-роутерам |
 | [Эксплуатация](operations.md) | Tracing (SQLite/PostgreSQL), FastAPI trace/knowledge dashboards, OTLP, evals/gates, CLI, безопасность и границы доверия |
