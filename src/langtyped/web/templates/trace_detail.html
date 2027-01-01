@@ -29,10 +29,6 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v11H8l-4 4z"/></svg>
         <span class="nav-label">Sessions</span>
       </a>
-      <a class="nav-item" href="__BASE__/hitl">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M9.5 9a2.5 2.5 0 1 1 4 2c-.9.6-1.5 1.1-1.5 2.1"/><circle cx="12" cy="15" r=".7" fill="currentColor"/></svg>
-        <span class="nav-label">HITL inbox</span>
-      </a>
       <a class="nav-item" href="__BASE__/knowledge">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 5.5v16M8 7h8M8 11h6"/></svg>
         <span class="nav-label">Knowledge</span>
@@ -77,16 +73,16 @@
     <main>
       <div class="card">
         <div class="card-head"><h2>Run</h2><span class="hint" id="run-hint"></span></div>
-        <div class="card-body"><div class="stats" id="meta"><div class="annot-empty">Loading trace…</div></div></div>
+        <div class="card-body"><div class="stats run-stats" id="meta"><div class="annot-empty">Loading trace…</div></div></div>
       </div>
       <div class="card" id="fields-card" style="display:none">
         <div class="card-head"><h2>Fields</h2><span class="hint">configured columns (see <code>create_trace_router(columns=…)</code>)</span></div>
         <div class="card-body"><div class="field-list" id="fields"></div></div>
       </div>
-      <div class="card">
-        <div class="card-head"><h2>Payloads</h2><span class="hint">trace input, output and metadata</span></div>
+      <details class="card" id="payloads-card">
+        <summary class="card-head"><span class="caret">▸</span><h2>Payloads</h2><span class="hint">trace input, output and metadata</span></summary>
         <div class="card-body"><div class="field-list" id="payloads"></div></div>
-      </div>
+      </details>
       <div class="card">
         <div class="card-head"><h2>Review</h2><span class="hint">tag this trace so you can find it later and fix the prompt/behaviour it exposes</span></div>
         <div class="card-body"><div id="annot"></div></div>
@@ -94,6 +90,10 @@
       <div class="card">
         <div class="card-head"><h2>Chain</h2><span class="hint">execution flow: trace → nodes → nested tools / LLM calls</span></div>
         <div class="card-body"><div class="chain" id="chain"><div class="empty">Loading…</div></div></div>
+      </div>
+      <div class="card" id="artifact-flow-card">
+        <div class="card-head"><h2>Artifact flow</h2><span class="hint">which typed artifacts each node produced and consumed</span></div>
+        <div class="card-body"><div id="artifact-flow"><div class="empty">Loading…</div></div></div>
       </div>
       <div class="card" id="work-card">
         <div class="card-head">
@@ -295,8 +295,8 @@ function renderMeta() {
     tile("session", `<span title="${esc(t.session_id || "")}">${esc(t.session_id || "—")}</span>`) +
     tile("thread", `<span title="${esc(t.thread_id || "")}">${esc(t.thread_id || "—")}</span>`) +
     tile("run", `<span title="${esc(t.run_id || "")}">${esc(t.run_id || "—")}</span>`) +
-    tile("started", esc(fmtAbs(t.started_at))) +
-    tile("finished", esc(fmtAbs(t.finished_at)));
+    tile("started", esc(fmtAbs(t.started_at)), fmtAbs(t.started_at)) +
+    tile("finished", esc(fmtAbs(t.finished_at)), fmtAbs(t.finished_at));
 }
 const artifactRegistry = new Map();
 let artifactSeq = 0;
@@ -654,6 +654,35 @@ function initTimelinePref() {
   try { state.showTimeline = localStorage.getItem("langtyped-timeline") === "1"; } catch (e) {}
   syncTimelineToggle();
 }
+function renderArtifactFlow(flow) {
+  const el = $("artifact-flow"); if (!el) return;
+  const items = Array.isArray(flow) ? flow : [];
+  if (!items.length) {
+    el.innerHTML = '<span class="faint">No typed node artifacts recorded for this trace.</span>';
+    return;
+  }
+  const refBtn = ref => `<button class="anchor-btn" type="button" data-jump="${esc(ref.span_id || "")}" title="Jump to span">${esc(ref.name || "node")}</button>`;
+  el.innerHTML = `<div class="artifact-flow">` + items.map(item => {
+    const producers = Array.isArray(item.producers) ? item.producers : [];
+    const consumers = Array.isArray(item.consumers) ? item.consumers : [];
+    const channel = item.channel && item.channel !== item.type
+      ? `<span class="faint mono">${esc(item.channel)}</span>` : "";
+    const collection = item.collection ? '<span class="badge neutral">list</span>' : "";
+    const prod = producers.length
+      ? `<span class="af-label">produced by</span>${producers.map(refBtn).join(" ")}`
+      : '<span class="badge neutral">initial input</span>';
+    const cons = consumers.length
+      ? `<span class="af-label">consumed by</span>${consumers.map(refBtn).join(" ")}`
+      : '<span class="af-label">not consumed</span>';
+    const label = String(item.type || item.artifact || "");
+    const chip = `<span class="type-chip" style="${tagStyle(label)}" title="${esc(label)}">${esc(label)}</span>`;
+    return `<div class="af-item">` +
+      `<div class="af-head">${chip}${channel}${collection}</div>` +
+      `<div class="af-usage"><div class="af-line">${prod}</div><div class="af-line">${cons}</div></div>` +
+    `</div>`;
+  }).join("") + `</div>`;
+  el.querySelectorAll("[data-jump]").forEach(btn => btn.addEventListener("click", () => jumpToSpan(btn.dataset.jump)));
+}
 function renderWork() {
   const t = state.trace; if (!t) return;
   const spans = Array.isArray(t.spans) ? t.spans : [];
@@ -718,7 +747,9 @@ async function loadMoreSpans() {
 function renderTrace(t) {
   state.trace = t;
   document.title = "langtyped traces · #" + String(t.id).slice(0, 8);
-  renderMeta(); renderFields(t.fields || {}); renderPayloads(); renderReview(); renderWork();
+  renderMeta(); renderFields(t.fields || {}); renderPayloads(); renderReview();
+  renderArtifactFlow(t.artifact_flow || []);
+  renderWork();
   $("json-pre").textContent = JSON.stringify(t, null, 2);
 }
 async function loadTrace() {

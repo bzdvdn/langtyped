@@ -66,7 +66,25 @@ def test_devops_fastapi_console_clarify_approval_guardrail_and_permissions() -> 
         assert data["state_hash"]
         trace = client.get("/api/traces/" + data["trace_id"]).json()
         span_names = {span["name"] for span in trace["spans"]}
-        assert {"k8s_diagnose", "respond"} <= span_names
+        assert {"k8s_diagnose", "respond_k8s"} <= span_names
+        assert "respond" not in span_names
+        flow = {item["artifact"]: item for item in trace["artifact_flow"]}
+        assert "K8sSnapshot" in flow
+        assert [item["name"] for item in flow["K8sSnapshot"]["producers"]] == [
+            "k8s_diagnose"
+        ]
+        assert [item["name"] for item in flow["K8sSnapshot"]["consumers"]] == [
+            "respond_k8s"
+        ]
+        assert "Intent" in flow
+        assert {item["name"] for item in flow["Intent"]["consumers"]} == {
+            "k8s_diagnose",
+            "respond_k8s",
+        }
+        assert [item["name"] for item in flow["ChatReply"]["producers"]] == [
+            "respond_k8s"
+        ]
+        assert flow["ChatReply"]["initial"] is False
         columns = client.get("/api/columns").json()
         assert [item["label"] for item in columns["items"]] == [
             "Question",

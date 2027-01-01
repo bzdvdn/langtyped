@@ -105,7 +105,13 @@ CLI contracts/dev:
 ```bash
 langtyped contracts app:tg --json
 langtyped dev app:tg --port 8000 --reload
+langtyped demo --web                 # офлайн chat UI + traces + contracts
+langtyped check app:tg --scenarios app.scenarios --evals evals/qa.json
 ```
+
+`langtyped check` запускает проверку контрактов, `Scenario`-наборы и
+eval-конфиги (JSON/TOML) одной CI-командой (`--overall 0.8` задаёт минимальный
+pass rate), печатает сводку или `--json` и выходит с ненулевым кодом при ошибке.
 
 `langtyped dev` отдаёт `/contracts/` (схема состояния, typed-узлы/рёбра/DI),
 `/traces`, `/sessions` и `/hitl`, а `/` редиректит на `/contracts/` для
@@ -125,15 +131,21 @@ langtyped-eval case-from-trace --db langtyped_traces.db --trace-id "$ID" \
 - UI: `/traces` (список/фильтры/сортировка), `/traces/{id}` (shareable
   deep-link), `/sessions` (сессии по `session_id` из metadata/`thread_id`),
   `/contracts/` (схема/контракты графа из `contracts=` или
-  `assistant.typed_graph`), `/hitl`.
+  `assistant.typed_graph`), `/hitl` (read-only debug/API-view, не вынесен в
+  верхнюю навигацию). `create_chat_app` отдаёт встроенный минимальный chat UI
+  на `/`, если не передан `static_dir`.
   Дерево `Work` на странице трейса рисует типизированные I/O-чипы
   (`on … → out …`) и бейджи `step`: `typed_node` пишет имена входных/выходных
   типов и `input_fields` из аннотаций в metadata спана, вложенные LLM/tool
   спаны наследуют `step`, а ручные `span()` подставляют runtime-имена
   Pydantic/enum типов. Старые трейсы без этой metadata по-прежнему
-  показывают имена шагов и payload'ы. Кнопка `timeline` в заголовке `Work`
-  включает/скрывает опциональный waterfall длительностей (по умолчанию скрыт),
-  не меняя простую полноширинную раскладку карточек.
+  показывают имена шагов и payload'ы. Typed-node спаны также пишут runtime
+  `reads`/`writes` metadata; карточка `Artifact flow` на detail-странице
+  показывает для каждого state-артефакта его producers/consumers с переходом
+  к спану (`artifact_flow` возвращается и в `GET /api/traces/{id}`). Кнопка
+  `timeline` в заголовке `Work` включает/скрывает опциональный waterfall
+  длительностей (по умолчанию скрыт), не меняя простую полноширинную раскладку
+  карточек.
 - Read API: `GET /api/traces` возвращает `{items, total, limit, offset,
   next_cursor, stats}` с фильтрами `q`, `status`, `name`, `kind`, `tag`,
   `thread_id`, `session_id`, сортировкой `sort` (`started_at`, `finished_at`,
@@ -163,11 +175,13 @@ langtyped-eval case-from-trace --db langtyped_traces.db --trace-id "$ID" \
   Pydantic-моделей, `TypedDict`, dataclass и enum (включая вложенные типы,
   required/default/description). Страница `/contracts/` по клику на type-chip
   открывает инспектор (`Fields` / `JSON Schema` / `Used by`).
-- HITL-инбокс: `GET /api/hitl?session_id=` возвращает неотвеченные вопросы
-  (`{items, total, available}`) подключённого `ChatAssistant`; страница `/hitl`
-  показывает kind/session/thread/request/message и доступна из sidebar.
-  Передайте `assistant=assistant` в `create_trace_router` (или используйте
-  `create_chat_app`, который подключает это автоматически).
+- HITL: `GET /api/hitl?session_id=` возвращает неотвеченные вопросы
+  (`{items, total, available}`) подключённого `ChatAssistant`. Approvals и
+  clarify обрабатываются прямо в chat UI, событиях `ChatAssistant` и трейсах;
+  отдельная read-only страница `/hitl` остаётся как debug/integration-view и
+  намеренно не выносится в верхнюю навигацию. Передайте `assistant=assistant`
+  в `create_trace_router` (или используйте `create_chat_app`, который
+  подключает это автоматически).
 - Мутации/live: `DELETE /api/traces/{id}`, `POST /api/prune` (возраст/keep-last),
   `GET /api/events` (SSE-поток изменений + периодические keepalive-комментарии),
   `/health` (отдельный app).

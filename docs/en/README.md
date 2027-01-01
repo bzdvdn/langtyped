@@ -1,6 +1,6 @@
 # langtyped documentation
 
-[Documentation index](README.md) · [Quickstart](quickstart.md) · [Guide](guide.md) · [Operations](operations.md) · [Migration](migration.md) · [Design](design.md)  
+[Documentation index](README.md) · [Tour](tour.md) · [Quickstart](quickstart.md) · [Guide](guide.md) · [Operations](operations.md) · [Migration](migration.md) · [Design](design.md)
 [Русская документация](../ru/README.md)
 
 `langtyped` is a thin, typed toolkit for existing LangGraph graphs: typed node
@@ -17,6 +17,7 @@ Studio/Server compatibility stay native.
 
 | Document | What is inside |
 | --- | --- |
+| [Tour](tour.md) | Guided path from a 15-line `create_agent` app to `TypedGraph`, DI, budgets, tracing/evals and FastAPI embedding |
 | [Quickstart](quickstart.md) | Install, first `typed_node` graph, `TypedGraph`, `@assistant_state`, provenance, outbox, tracing, evals, FastAPI chat and Knowledge/RAG |
 | [Guide](guide.md) | Complete reference for `typed_node`, `TypedGraph`, `typed_router`, `@assistant_state`, DI, channels, provenance, hashing, replay, outbox and `ChatAssistant`/web routers |
 | [Operations](operations.md) | Tracing (SQLite/PostgreSQL), FastAPI trace/knowledge dashboards, OTLP, evals/gates, CLI, security and trust boundaries |

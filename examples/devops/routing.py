@@ -120,14 +120,20 @@ def route(
 @typed_router(state_schema=OpsState)
 def pick_branch(
     intent: Intent,
-) -> Literal["k8s_diagnose", "k8s_restart", "gitlab_list", "ansible_run", "respond"]:
+) -> Literal[
+    "k8s_diagnose",
+    "k8s_restart",
+    "gitlab_list",
+    "ansible_run",
+    "respond_direct",
+]:
     if intent.domain == "k8s":
         return "k8s_diagnose" if intent.action == "diagnose" else "k8s_restart"
     if intent.domain == "gitlab":
         return "gitlab_list"
     if intent.domain == "ansible":
         return "ansible_run"
-    return "respond"
+    return "respond_direct"
 
 
 __all__ = [

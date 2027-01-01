@@ -17,7 +17,6 @@ from .models import (
     OpsContext,
     PlayRecap,
     RestartResult,
-    SafetyVerdict,
     UserMsg,
 )
 from .progress import announce
@@ -102,28 +101,13 @@ def ansible_run(intent: Intent, ansible: AnsibleClient) -> PlayRecap:
     return ansible.run_playbook(playbook, hosts)
 
 
-def respond(
+def _remember_reply(
+    reply: ChatReply,
+    *,
     message: UserMsg,
-    safety: SafetyVerdict,
-    intent: Intent,
-    k8s_snapshot: K8sSnapshot | None,
-    merge_requests: MergeRequests | None,
-    play_recap: PlayRecap | None,
-    restart_result: RestartResult | None,
-    writer: ReplyWriter,
     ctx: OpsContext,
     outbox: Outbox,
 ) -> ChatReply:
-    announce("reply", "Composing report…")
-    reply = writer.chat_reply(
-        intent=intent,
-        snapshot=k8s_snapshot,
-        merge_requests=merge_requests,
-        recap=play_recap,
-        restart_result=restart_result,
-        safety=safety,
-        user_text=message.text,
-    )
     outbox.act(
         "remember",
         key=f"remember:{ctx.user.username}:{message.session_id}:{message.turn_id}",
@@ -136,10 +120,109 @@ def respond(
     return reply
 
 
+def respond_k8s(
+    intent: Intent,
+    message: UserMsg,
+    k8s_snapshot: K8sSnapshot,
+    writer: ReplyWriter,
+    ctx: OpsContext,
+    outbox: Outbox,
+) -> ChatReply:
+    announce("reply", "Composing Kubernetes report…")
+    return _remember_reply(
+        writer.k8s_report(
+            k8s_snapshot,
+            intent=intent,
+            user_text=message.text,
+        ),
+        message=message,
+        ctx=ctx,
+        outbox=outbox,
+    )
+
+
+def respond_restart(
+    message: UserMsg,
+    restart_result: RestartResult,
+    writer: ReplyWriter,
+    ctx: OpsContext,
+    outbox: Outbox,
+) -> ChatReply:
+    announce("reply", "Composing restart report…")
+    return _remember_reply(
+        writer.restart_report(restart_result),
+        message=message,
+        ctx=ctx,
+        outbox=outbox,
+    )
+
+
+def respond_gitlab(
+    intent: Intent,
+    message: UserMsg,
+    merge_requests: MergeRequests,
+    writer: ReplyWriter,
+    ctx: OpsContext,
+    outbox: Outbox,
+) -> ChatReply:
+    announce("reply", "Composing GitLab report…")
+    return _remember_reply(
+        writer.gitlab_report(
+            merge_requests,
+            intent=intent,
+            user_text=message.text,
+        ),
+        message=message,
+        ctx=ctx,
+        outbox=outbox,
+    )
+
+
+def respond_ansible(
+    intent: Intent,
+    message: UserMsg,
+    play_recap: PlayRecap,
+    writer: ReplyWriter,
+    ctx: OpsContext,
+    outbox: Outbox,
+) -> ChatReply:
+    announce("reply", "Composing Ansible report…")
+    return _remember_reply(
+        writer.ansible_report(
+            play_recap,
+            intent=intent,
+            user_text=message.text,
+        ),
+        message=message,
+        ctx=ctx,
+        outbox=outbox,
+    )
+
+
+def respond_direct(
+    intent: Intent,
+    message: UserMsg,
+    writer: ReplyWriter,
+    ctx: OpsContext,
+    outbox: Outbox,
+) -> ChatReply:
+    announce("reply", "Composing direct reply…")
+    return _remember_reply(
+        writer.direct_reply(intent),
+        message=message,
+        ctx=ctx,
+        outbox=outbox,
+    )
+
+
 __all__ = [
     "ansible_run",
     "gitlab_list",
     "k8s_diagnose",
     "k8s_restart",
-    "respond",
+    "respond_ansible",
+    "respond_direct",
+    "respond_gitlab",
+    "respond_k8s",
+    "respond_restart",
 ]

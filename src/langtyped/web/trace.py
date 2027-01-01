@@ -165,7 +165,7 @@ def create_trace_router(
                 detail={"error": "trace not found", "id": trace_id},
             )
 
-    @router.get("/api/traces")
+    @router.get("/api/traces", tags=["Traces"], summary="List traces")
     async def list_traces(
         limit: int = Query(default=50, ge=1, le=500),
         offset: int = Query(default=0, ge=0),
@@ -201,16 +201,22 @@ def create_trace_router(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return result
 
-    @router.get("/api/facets")
+    @router.get("/api/facets", tags=["Traces"], summary="Filter facet counts")
     async def list_facets() -> dict[str, Any]:
         return dict(await _call(trace_store.facets))
 
-    @router.get("/api/saved-views")
+    @router.get(
+        "/api/saved-views", tags=["Saved views"], summary="List saved trace views"
+    )
     async def list_saved_views() -> dict[str, Any]:
         items = await _call(trace_store.list_saved_views)
         return {"items": items, "total": len(items)}
 
-    @router.post("/api/saved-views")
+    @router.post(
+        "/api/saved-views",
+        tags=["Saved views"],
+        summary="Create or update a saved view",
+    )
     async def save_saved_view(body: SavedViewBody) -> dict[str, Any]:
         try:
             return dict(
@@ -224,7 +230,11 @@ def create_trace_router(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    @router.delete("/api/saved-views/{view_id}")
+    @router.delete(
+        "/api/saved-views/{view_id}",
+        tags=["Saved views"],
+        summary="Delete a saved view",
+    )
     async def delete_saved_view(view_id: str) -> dict[str, Any]:
         deleted = await _call(trace_store.delete_saved_view, view_id)
         if not deleted:
@@ -234,7 +244,9 @@ def create_trace_router(
             )
         return {"deleted": True, "id": view_id}
 
-    @router.get("/api/columns")
+    @router.get(
+        "/api/columns", tags=["Traces"], summary="List configured trace columns"
+    )
     async def list_columns() -> dict[str, Any]:
         items = [
             {
@@ -249,7 +261,12 @@ def create_trace_router(
         ]
         return {"items": items, "total": len(items)}
 
-    @router.get("/api/traces/export", response_model=None)
+    @router.get(
+        "/api/traces/export",
+        response_model=None,
+        tags=["Traces"],
+        summary="Export filtered full traces as JSON",
+    )
     async def export_traces(
         limit: int = Query(default=200, ge=1, le=1000),
         status: str | None = None,
@@ -313,7 +330,9 @@ def create_trace_router(
             },
         )
 
-    @router.get("/api/traces/compare")
+    @router.get(
+        "/api/traces/compare", tags=["Traces"], summary="Compare two to four traces"
+    )
     async def compare_traces(ids: str = Query(..., min_length=1)) -> dict[str, Any]:
         trace_ids = [part.strip() for part in ids.split(",") if part.strip()]
         trace_ids = list(dict.fromkeys(trace_ids))
@@ -342,7 +361,7 @@ def create_trace_router(
             traces.append(trace)
         return {"items": traces, "total": len(traces)}
 
-    @router.post("/api/traces/tags")
+    @router.post("/api/traces/tags", tags=["Review"], summary="Bulk tag traces")
     async def bulk_tag(body: BulkTagBody) -> dict[str, Any]:
         tag = body.tag.strip()
         if not tag:
@@ -355,7 +374,9 @@ def create_trace_router(
             raise HTTPException(status_code=404, detail={"error": "no matching traces"})
         return {"tagged": tagged, "tag": tag, "note": note}
 
-    @router.post("/api/traces/tags/remove")
+    @router.post(
+        "/api/traces/tags/remove", tags=["Review"], summary="Bulk untag traces"
+    )
     async def bulk_untag(body: BulkUntagBody) -> dict[str, Any]:
         tag = body.tag.strip()
         if not tag:
@@ -365,7 +386,9 @@ def create_trace_router(
         untagged = await _call(trace_store.untag_traces, body.run_ids, tag)
         return {"untagged": untagged, "tag": tag}
 
-    @router.get("/api/traces/{trace_id}")
+    @router.get(
+        "/api/traces/{trace_id}", tags=["Traces"], summary="Get one trace with spans"
+    )
     async def get_trace(
         trace_id: str,
         span_limit: int = Query(default=max_detail_spans, ge=0, le=5000),
@@ -388,13 +411,19 @@ def create_trace_router(
             )
         return trace
 
-    @router.get("/api/traces/{trace_id}/tags")
+    @router.get(
+        "/api/traces/{trace_id}/tags", tags=["Review"], summary="List trace tags"
+    )
     async def get_trace_tags(trace_id: str) -> dict[str, Any]:
         await _require_trace(trace_id)
         items = await _call(trace_store.list_tags, trace_id)
         return {"trace_id": trace_id, "items": items}
 
-    @router.post("/api/traces/{trace_id}/tags")
+    @router.post(
+        "/api/traces/{trace_id}/tags",
+        tags=["Review"],
+        summary="Add or update a trace tag",
+    )
     async def add_trace_tag(trace_id: str, body: TraceTagBody) -> dict[str, Any]:
         tag = body.tag.strip()
         if not tag:
@@ -410,18 +439,22 @@ def create_trace_router(
             )
         return {"tagged": True, "trace_id": trace_id, "tag": tag, "note": note}
 
-    @router.delete("/api/traces/{trace_id}/tags/{tag:path}")
+    @router.delete(
+        "/api/traces/{trace_id}/tags/{tag:path}",
+        tags=["Review"],
+        summary="Remove a trace tag",
+    )
     async def remove_trace_tag(trace_id: str, tag: str) -> dict[str, Any]:
         await _require_trace(trace_id)
         removed = await _call(trace_store.remove_tag, trace_id, tag)
         return {"untagged": 1 if removed else 0, "tag": tag}
 
-    @router.get("/api/tags")
+    @router.get("/api/tags", tags=["Review"], summary="List tag vocabulary")
     async def list_tags() -> dict[str, Any]:
         items = await _call(trace_store.list_tag_vocabulary)
         return {"items": items, "total": len(items)}
 
-    @router.get("/api/sessions")
+    @router.get("/api/sessions", tags=["Sessions"], summary="List sessions")
     async def list_sessions(
         q: str | None = None,
         limit: int = Query(default=50, ge=1, le=200),
@@ -432,7 +465,11 @@ def create_trace_router(
         )
         return result
 
-    @router.delete("/api/sessions/{session_id}")
+    @router.delete(
+        "/api/sessions/{session_id}",
+        tags=["Sessions"],
+        summary="Delete a session and its traces",
+    )
     async def delete_session(session_id: str) -> dict[str, Any]:
         deleted = await _call(trace_store.delete_session, session_id)
         if deleted == 0:
@@ -442,7 +479,7 @@ def create_trace_router(
             )
         return {"deleted": deleted, "session_id": session_id}
 
-    @router.delete("/api/traces/{trace_id}")
+    @router.delete("/api/traces/{trace_id}", tags=["Traces"], summary="Delete a trace")
     async def delete_trace(trace_id: str) -> dict[str, Any]:
         deleted = await _call(trace_store.delete_trace, trace_id)
         if not deleted:
@@ -452,7 +489,7 @@ def create_trace_router(
             )
         return {"deleted": True, "id": trace_id}
 
-    @router.post("/api/prune")
+    @router.post("/api/prune", tags=["Traces"], summary="Prune old traces")
     async def prune(
         max_age_days: float | None = None,
         keep_last: int | None = None,
@@ -465,7 +502,9 @@ def create_trace_router(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"deleted": deleted}
 
-    @router.get("/api/events")
+    @router.get(
+        "/api/events", tags=["Traces"], summary="Live trace change stream (SSE)"
+    )
     async def events(request: Request) -> StreamingResponse:
         async def stream() -> Any:
             last_key: Any = None
@@ -510,7 +549,7 @@ def create_trace_router(
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
-    @router.get("/api/hitl")
+    @router.get("/api/hitl", tags=["HITL"], summary="List pending HITL questions (API)")
     async def list_hitl(session_id: str | None = None) -> dict[str, Any]:
         pending_questions = getattr(assistant, "pending_questions", None)
         if not callable(pending_questions):

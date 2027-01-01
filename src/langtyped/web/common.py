@@ -35,6 +35,19 @@ class ChatAnswer(BaseModel):
     value: Any = None
 
 
+class ChatHistoryResponse(BaseModel):
+    session_id: str
+    messages: list[dict[str, Any]]
+
+
+class HealthResponse(BaseModel):
+    ok: bool = True
+
+
+class OkResponse(BaseModel):
+    ok: bool = True
+
+
 def sse_frame(event: ChatEvent) -> str:
     """Encode one chat event as an SSE ``data:`` frame."""
     return f"data: {event.model_dump_json()}\n\n"
@@ -86,8 +99,11 @@ def install_security_headers(app: Any) -> Any:
 
 __all__ = [
     "ChatAnswer",
+    "ChatHistoryResponse",
     "ChatMessage",
     "ChatRoutes",
+    "HealthResponse",
+    "OkResponse",
     "SECURITY_HEADERS",
     "install_security_headers",
     "sse_frame",

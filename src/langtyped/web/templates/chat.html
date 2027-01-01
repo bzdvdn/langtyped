@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>__TITLE_HTML__ · langtyped</title>
+<style>__STYLES__</style>
+<script>(function(){try{var s=localStorage.getItem('langtyped-theme');var d=s?s==='dark':true;document.documentElement.classList.toggle('dark',d);}catch(e){document.documentElement.classList.add('dark');}})();</script>
+</head>
+<body>
+<div class="chat-page">
+  <header class="topbar">
+    <a class="brand chat-brand" href="__BASE__/">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="5" cy="12" r="2.4" fill="currentColor"/><circle cx="19" cy="5" r="2.4" fill="currentColor"/><circle cx="19" cy="19" r="2.4" fill="currentColor"/><path d="M7 11l9.6-5M7 13l9.6 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      <span class="name">langtyped <em>chat</em></span>
+    </a>
+    <span class="chat-title">__TITLE_HTML__</span>
+    <div class="spacer"></div>
+    <a class="btn sm" id="nav-traces" href="__BASE__/traces">traces</a>
+<!-- CONTRACTS_NAV_START -->
+    <a class="btn sm" id="nav-contracts" href="__BASE__/contracts/">contracts</a>
+<!-- CONTRACTS_NAV_END -->
+    <button class="btn sm" id="theme" type="button" title="toggle theme">theme</button>
+  </header>
+  <main class="chat-main">
+    <div class="card chat-card">
+      <div class="card-head">
+        <h2>Chat</h2>
+        <span class="hint" id="session-label"></span>
+        <div class="spacer"></div>
+        <button class="btn sm" id="new-session" type="button">new session</button>
+      </div>
+      <div class="card-body chat-body" id="messages">
+        <div class="empty" id="empty-state">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          <div>Start a conversation — try <code>Where is ORD-1?</code> or <code>refund ORD-1</code> to see human approval.</div>
+        </div>
+      </div>
+      <div class="chat-foot">
+        <div class="chat-status" id="status" role="status"></div>
+        <div class="chat-actions" id="actions"></div>
+        <form class="chat-form" id="chat-form">
+          <input class="input" id="message-input" type="text" placeholder="Ask something…" autocomplete="off" aria-label="Message"/>
+          <button class="btn primary" id="send-btn" type="submit">send</button>
+        </form>
+      </div>
+    </div>
+  </main>
+</div>
+<div class="toast" id="toast" role="status"></div>
+<script>
+const BASE = __BASE_JSON__;
+const API = __CHAT_PREFIX_JSON__;
+const TRACE_PREFIX = __TRACE_PREFIX_JSON__;
+const $ = id => document.getElementById(id);
+function esc(s) { return String(s ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch])); }
+function toast(msg, isError) {
+  const t = $("toast"); if (!t) return;
+  t.textContent = msg; t.className = "toast show" + (isError ? " error" : "");
+  clearTimeout(toast._timer); toast._timer = setTimeout(() => { t.className = "toast"; }, 2200);
+}
+function applyTheme(dark) {
+  document.documentElement.classList.toggle("dark", dark);
+  try { localStorage.setItem("langtyped-theme", dark ? "dark" : "light"); } catch (e) {}
+}
+let sessionId = "";
+try { sessionId = localStorage.getItem("langtyped-chat-session") || ""; } catch (e) {}
+if (!sessionId) sessionId = "session-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+function saveSession() { try { localStorage.setItem("langtyped-chat-session", sessionId); } catch (e) {} }
+function renderSession() { $("session-label").textContent = "session " + sessionId; saveSession(); }
+function addMessage(role, text, meta) {
+  const empty = $("empty-state"); if (empty) empty.remove();
+  const el = document.createElement("div");
+  el.className = "msg chat-msg " + (role || "assistant");
+  const traceLink = meta && meta.trace_id
+    ? ` <a class="msg-trace" href="${BASE}${TRACE_PREFIX}/traces/${encodeURIComponent(meta.trace_id)}" title="Open trace">trace</a>`
+    : "";
+  el.innerHTML = `<div class="msg-head"><span>${esc(role || "assistant")}</span>${traceLink}</div>` +
+    `<div class="msg-content">${esc(text)}</div>`;
+  $("messages").appendChild(el);
+  $("messages").scrollTop = $("messages").scrollHeight;
+}
+function setStatus(text) { $("status").textContent = text || ""; }
+function setBusy(busy) {
+  $("send-btn").disabled = busy;
+}
+function clearActions() { $("actions").innerHTML = ""; }
+async function readStream(res, onEvent) {
+  if (!res.ok) {
+    let detail = "HTTP " + res.status;
+    try { const data = await res.json(); detail = data.detail && data.detail.error ? data.detail.error : (typeof data.detail === "string" ? data.detail : detail); } catch (e) {}
+    throw new Error(detail);
+  }
+  if (!res.body || !res.body.getReader) {
+    const text = await res.text();
+    for (const block of text.split("\n\n")) {
+      for (const line of block.split("\n")) {
+        if (line.startsWith("data:")) onEvent(JSON.parse(line.slice(5).trim()));
+      }
+    }
+    return;
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    while (true) {
+      const index = buffer.indexOf("\n\n");
+      if (index < 0) break;
+      const block = buffer.slice(0, index);
+      buffer = buffer.slice(index + 2);
+      for (const line of block.split("\n")) {
+        if (!line.startsWith("data:")) continue;
+        try { onEvent(JSON.parse(line.slice(5).trim())); } catch (e) {}
+      }
+    }
+  }
+}
+function handleEvent(event) {
+  if (!event || !event.kind) return;
+  if (event.kind === "stage") {
+    setStatus(event.message || "working…");
+  } else if (event.kind === "reply") {
+    setStatus("");
+    setBusy(false);
+    clearActions();
+    addMessage("assistant", event.message || "", event.data || {});
+  } else if (event.kind === "approval") {
+    setStatus("Waiting for approval");
+    setBusy(false);
+    const threadId = (event.data || {}).thread_id;
+    const request = (event.data || {}).request || {};
+    clearActions();
+    $("actions").innerHTML =
+      `<div class="approval-card">` +
+        `<div><b>${esc(event.message || "Approval required")}</b></div>` +
+        `<div class="hint">${esc(JSON.stringify(request.action_requests || request, null, 2))}</div>` +
+        `<div class="approval-row">` +
+          `<input class="input" id="approval-note" type="text" placeholder="note (optional)"/>` +
+          `<button class="btn primary" id="approve-btn" type="button">approve</button>` +
+          `<button class="btn danger" id="decline-btn" type="button">decline</button>` +
+        `</div>` +
+      `</div>`;
+    $("approve-btn").addEventListener("click", () => answer(threadId, { approved: true, note: $("approval-note").value }));
+    $("decline-btn").addEventListener("click", () => answer(threadId, { approved: false, note: $("approval-note").value }));
+  } else if (event.kind === "question") {
+    setStatus("Waiting for your answer");
+    setBusy(false);
+    const threadId = (event.data || {}).thread_id;
+    clearActions();
+    $("actions").innerHTML =
+      `<div class="approval-card">` +
+        `<div><b>${esc(event.message || "Question")}</b></div>` +
+        `<div class="approval-row">` +
+          `<input class="input" id="question-answer" type="text" placeholder="your answer…"/>` +
+          `<button class="btn primary" id="question-send" type="button">answer</button>` +
+        `</div>` +
+      `</div>`;
+    const input = $("question-answer");
+    const send = () => answer(threadId, { text: input.value });
+    $("question-send").addEventListener("click", send);
+    input.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); send(); } });
+    input.focus();
+  } else if (event.kind === "error") {
+    setStatus("");
+    setBusy(false);
+    addMessage("assistant", "Error: " + (event.message || "request failed"));
+  }
+}
+async function sendMessage(text) {
+  const message = text.trim(); if (!message) return;
+  addMessage("user", message);
+  setBusy(true);
+  setStatus("Sending…");
+  clearActions();
+  try {
+    const res = await fetch(API + "/chat", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message, session_id: sessionId }),
+    });
+    await readStream(res, handleEvent);
+  } catch (err) {
+    setStatus("");
+    setBusy(false);
+    addMessage("assistant", "Error: " + (err && err.message ? err.message : err));
+  }
+}
+async function answer(threadId, payload) {
+  if (!threadId) return;
+  setBusy(true);
+  setStatus("Submitting answer…");
+  clearActions();
+  const label = payload.approved === true ? "Approved" : (payload.approved === false ? "Declined" : (payload.text || "Answer"));
+  addMessage("user", label);
+  try {
+    const res = await fetch(API + "/answer", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ thread_id: threadId, ...payload }),
+    });
+    await readStream(res, handleEvent);
+  } catch (err) {
+    setStatus("");
+    setBusy(false);
+    addMessage("assistant", "Error: " + (err && err.message ? err.message : err));
+  }
+}
+async function loadHistory() {
+  try {
+    const res = await fetch(API + "/history?session_id=" + encodeURIComponent(sessionId));
+    if (!res.ok) return;
+    const data = await res.json();
+    const messages = data.messages || [];
+    if (!messages.length) return;
+    const empty = $("empty-state"); if (empty) empty.remove();
+    for (const item of messages) addMessage(item.role || "assistant", item.text || "", item);
+  } catch (e) {}
+}
+function newSession() {
+  sessionId = "session-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  renderSession();
+  $("messages").innerHTML = '<div class="empty" id="empty-state"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><div>Start a conversation — try <code>Where is ORD-1?</code> or <code>refund ORD-1</code> to see human approval.</div></div>';
+  clearActions(); setStatus("");
+}
+$("chat-form").addEventListener("submit", e => {
+  e.preventDefault();
+  const input = $("message-input");
+  const text = input.value; input.value = "";
+  sendMessage(text);
+});
+$("new-session").addEventListener("click", newSession);
+$("nav-traces").href = BASE + TRACE_PREFIX + "/traces";
+const contractsLink = $("nav-contracts"); if (contractsLink) contractsLink.href = BASE + "/contracts/";
+$("theme").addEventListener("click", () => applyTheme(!document.documentElement.classList.contains("dark")));
+renderSession();
+loadHistory();
+</script>
+</body>
+</html>

@@ -6,7 +6,8 @@ These columns demonstrate the main ``TraceColumn`` features:
 - ``Intent``: latest session-scoped value from the ``route`` output.
 - ``Tool``: tool-span metadata selector (latest Kubernetes/GitLab/Ansible call).
 - ``LLM``: LLM-span model metadata (defaults to ``offline`` deterministic mode).
-- ``Reply``: trace/span output from the ``respond`` node.
+- ``Reply``: output from the latest branch-specific response node
+  (``respond_*``).
 """
 
 from __future__ import annotations
@@ -48,9 +49,10 @@ DEVOPS_TRACE_COLUMNS: tuple[TraceColumn, ...] = (
     ),
     TraceColumn(
         label="Reply",
-        span="respond",
+        kind="node",
         field="text",
         direction="output",
+        index=-1,
         default="—",
     ),
 )

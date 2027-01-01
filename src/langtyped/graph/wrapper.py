@@ -260,6 +260,79 @@ def _build_updates(
     return updates
 
 
+def _node_artifact_reads(
+    plan: NodePlan, kwargs: Mapping[str, Any]
+) -> list[dict[str, Any]]:
+    """State artifacts actually consumed by this invocation."""
+    reads: list[dict[str, Any]] = []
+    seen: set[tuple[str, str, bool, str]] = set()
+    for param in plan.spec.params:
+        if param.kind != "channel":
+            continue
+        field = plan.param_fields.get(param.name)
+        if field is None:
+            continue
+        value = kwargs.get(param.name)
+        if value is None:
+            continue
+        if field.collection and isinstance(value, list) and not value:
+            continue
+        key = (
+            field.name,
+            type_label(field.element_type),
+            field.collection,
+            param.relation,
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        reads.append(
+            {
+                "channel": field.name,
+                "type": type_label(field.element_type),
+                "collection": field.collection,
+                "relation": param.relation,
+            }
+        )
+    return reads
+
+
+def _node_artifact_writes(plan: NodePlan, result: Any) -> list[dict[str, Any]]:
+    """State artifacts written by this invocation."""
+    if plan.spec.return_mode == "none" or result is None:
+        return []
+    binding_names: set[str] | None = None
+    if plan.spec.return_mode == "passthrough":
+        if isinstance(result, Send):
+            return []
+        if isinstance(result, Command) and isinstance(result.update, Mapping):
+            binding_names = {str(key) for key in result.update}
+        else:
+            return []
+    writes: list[dict[str, Any]] = []
+    seen: set[tuple[str, str, bool]] = set()
+    for binding in plan.output_bindings:
+        field_name = binding.field.name
+        if binding_names is not None and field_name not in binding_names:
+            continue
+        key = (
+            field_name,
+            type_label(binding.output.element_type),
+            binding.output.collection,
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        writes.append(
+            {
+                "channel": field_name,
+                "type": type_label(binding.output.element_type),
+                "collection": binding.output.collection,
+            }
+        )
+    return writes
+
+
 def _span_input(plan: NodePlan, kwargs: Mapping[str, Any]) -> dict[str, Any]:
     return {
         name: kwargs.get(name) for name in plan.channel_param_names if name in kwargs
@@ -484,8 +557,10 @@ def _make_async_wrapper(plan: NodePlan) -> Callable[..., Any]:
                     plan, kwargs, runtime, config
                 )
                 try:
+                    node_span.add_metadata(reads=_node_artifact_reads(plan, kwargs))
                     node_span.set_input(_span_input(plan, kwargs))
                     result = await spec.fn(**kwargs)
+                    node_span.add_metadata(writes=_node_artifact_writes(plan, result))
                     node_span.set_output(result)
                     return _build_updates(
                         plan, result, consumed, runtime, collector, state, config
@@ -527,8 +602,10 @@ def _make_sync_wrapper(plan: NodePlan) -> Callable[..., Any]:
                 )
                 cleanups = _resolve_resource_params_sync(plan, kwargs, runtime, config)
                 try:
+                    node_span.add_metadata(reads=_node_artifact_reads(plan, kwargs))
                     node_span.set_input(_span_input(plan, kwargs))
                     result = spec.fn(**kwargs)
+                    node_span.add_metadata(writes=_node_artifact_writes(plan, result))
                     node_span.set_output(result)
                     return _build_updates(
                         plan, result, consumed, runtime, collector, state, config

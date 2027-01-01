@@ -162,7 +162,7 @@ def test_trace_router_hitl_inbox_api_and_page() -> None:
             assert page.status_code == 200
             assert "HITL inbox" in page.text
             assert "api/hitl" in page.text
-            assert "HITL inbox" in client.get("/traces").text
+            assert "HITL inbox" not in client.get("/traces").text
     finally:
         store.close()
 

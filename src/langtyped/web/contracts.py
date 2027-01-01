@@ -56,7 +56,12 @@ def add_contracts_routes(
     if page_route == "/":
         page_route = "/contracts"
 
-    @router.get(api_route, dependencies=extra_dependencies or None)  # type: ignore[untyped-decorator]
+    @router.get(
+        api_route,
+        tags=["Contracts"],
+        summary="Graph contracts, type structures and JSON schemas",
+        dependencies=extra_dependencies or None,
+    )  # type: ignore[untyped-decorator]
     async def contracts_api() -> dict[str, Any]:
         try:
             payload: dict[str, Any] = await run_in_threadpool(

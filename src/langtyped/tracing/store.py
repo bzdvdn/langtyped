@@ -16,6 +16,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
+from .artifacts import build_artifact_flow
 from .columns import TraceColumn, extract_columns
 from .serialize import dumps_payload
 
@@ -1148,6 +1149,7 @@ class TraceStore:
         trace["span_total"] = span_total
         trace["tool_spans"] = tool_spans
         trace["llm_spans"] = llm_spans
+        trace["artifact_flow"] = build_artifact_flow(trace["spans"])
         return trace
 
     def count_traces(self) -> int:

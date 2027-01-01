@@ -9,7 +9,15 @@ from typing import TYPE_CHECKING, Any
 
 from .._extras import require_extra
 from ..chat import ChatAssistant, ChatEvent
-from .common import ChatAnswer, ChatMessage, ChatRoutes, sse_frame
+from .common import (
+    ChatAnswer,
+    ChatHistoryResponse,
+    ChatMessage,
+    ChatRoutes,
+    HealthResponse,
+    OkResponse,
+    sse_frame,
+)
 
 if TYPE_CHECKING:
     from fastapi import APIRouter, Request
@@ -93,11 +101,27 @@ def create_chat_router(
 
     if cfg.health is not None:
 
-        @router.get(cfg.health)
-        async def health() -> dict[str, bool]:
-            return {"ok": True}
+        @router.get(
+            cfg.health,
+            response_model=HealthResponse,
+            tags=["Chat"],
+            summary="Chat health check",
+        )
+        async def health() -> HealthResponse:
+            return HealthResponse(ok=True)
 
-    @router.post(cfg.stream)
+    @router.post(
+        cfg.stream,
+        tags=["Chat"],
+        summary="Send a chat message (SSE)",
+        responses={
+            200: {
+                "description": "Server-sent stream of ChatEvent data frames",
+                "content": {"text/event-stream": {}},
+            },
+            400: {"description": "Invalid message or session state"},
+        },
+    )
     async def chat_stream(
         req: ChatMessage,
         request: Request,
@@ -121,7 +145,18 @@ def create_chat_router(
             raise HTTPException(status_code=status, detail={"error": str(exc)}) from exc
         return streaming(events)
 
-    @router.post(cfg.answer)
+    @router.post(
+        cfg.answer,
+        tags=["Chat"],
+        summary="Resume a pending HITL question/approval (SSE)",
+        responses={
+            200: {
+                "description": "Server-sent stream of ChatEvent data frames",
+                "content": {"text/event-stream": {}},
+            },
+            404: {"description": "No pending question for thread_id"},
+        },
+    )
     async def chat_answer(
         req: ChatAnswer,
         request: Request,
@@ -168,7 +203,12 @@ def create_chat_router(
 
     if "{session_id}" in cfg.history:
 
-        @router.get(cfg.history)
+        @router.get(
+            cfg.history,
+            response_model=ChatHistoryResponse,
+            tags=["Chat"],
+            summary="Get session history",
+        )
         async def history_path(session_id: str) -> JSONResponse:
             return JSONResponse(
                 {"session_id": session_id, "messages": assistant.history(session_id)}
@@ -176,27 +216,44 @@ def create_chat_router(
 
     else:
 
-        @router.get(cfg.history)
+        @router.get(
+            cfg.history,
+            response_model=ChatHistoryResponse,
+            tags=["Chat"],
+            summary="Get session history",
+        )
         async def history_query(session_id: str = "demo") -> JSONResponse:
             return JSONResponse(
                 {"session_id": session_id, "messages": assistant.history(session_id)}
             )
 
-    async def _clear(session_id: str) -> dict[str, bool]:
+    async def _clear(session_id: str) -> OkResponse:
         if session_id:
             assistant.clear(session_id)
-        return {"ok": True}
+        return OkResponse(ok=True)
 
     if "{session_id}" in cfg.clear:
 
-        @router.api_route(cfg.clear, methods=[cfg.clear_method])
-        async def clear_path(session_id: str) -> dict[str, bool]:
+        @router.api_route(
+            cfg.clear,
+            methods=[cfg.clear_method],
+            response_model=OkResponse,
+            tags=["Chat"],
+            summary="Clear a session",
+        )
+        async def clear_path(session_id: str) -> OkResponse:
             return await _clear(session_id)
 
     else:
 
-        @router.api_route(cfg.clear, methods=[cfg.clear_method])
-        async def clear_query(session_id: str = "") -> dict[str, bool]:
+        @router.api_route(
+            cfg.clear,
+            methods=[cfg.clear_method],
+            response_model=OkResponse,
+            tags=["Chat"],
+            summary="Clear a session",
+        )
+        async def clear_query(session_id: str = "") -> OkResponse:
             return await _clear(session_id)
 
     return router

@@ -11,11 +11,11 @@ It works **offline and deterministically by default**, and can use a real LLM
 environment or `.env`.
 
 ```text
-check_safety → route ─┬→ k8s_diagnose ──→ respond → ChatReply
-                      ├→ k8s_restart ───→ respond
-                      ├→ gitlab_list ───→ respond
-                      ├→ ansible_run ───→ respond
-                      └────────────────→ respond
+check_safety → route ─┬→ k8s_diagnose ──→ respond_k8s      ──→ END
+                      ├→ k8s_restart ───→ respond_restart  ──→ END
+                      ├→ gitlab_list ───→ respond_gitlab   ──→ END
+                      ├→ ansible_run ───→ respond_ansible  ──→ END
+                      └──────────────────→ respond_direct   ──→ END
 ```
 
 No real Kubernetes/GitLab/Ansible system is touched: `clients.py` contains
@@ -115,7 +115,7 @@ devops/
 ├── policy.py       # demo users, roles/capabilities, authorize_intent
 ├── prompts.py      # optional LLM router/rewrite prompts
 ├── routing.py      # guardrail, deterministic router + LLM fallback, pick_branch
-├── specialists.py  # typed nodes: k8s_diagnose/restart, gitlab_list, ansible_run, respond
+├── specialists.py  # typed nodes: k8s/gitlab/ansible specialists + branch-specific respond_* terminals
 ├── clients.py      # simulated K8s/GitLab/Ansible clients (traced as tool spans)
 ├── memory.py       # MemoryStore + outbox dispatcher
 ├── replies.py      # ReplyWriter: verified drafts + optional LLM rewrite
@@ -152,6 +152,11 @@ devops/
   (column chooser in the list, pretty-printed `Fields` card in trace detail,
   tool/LLM counts and colored tool/LLM spans in `Work`); every reply links to
   its trace.
+- Branch-specific terminal nodes (`respond_k8s`, `respond_restart`,
+  `respond_gitlab`, `respond_ansible`, `respond_direct`) keep each path typed
+  and end in `END`; trace detail `Artifact flow` shows which node produced and
+  consumed each artifact (`Intent`, `K8sSnapshot`, `MergeRequests`,
+  `PlayRecap`, `RestartResult`, `ChatReply`).
 - Every simulated client call is traced as a `tool` span (`kubectl get pods`,
   `kubectl rollout restart`, `gitlab list_merge_requests`, `ansible-playbook`)
   with args/output metadata, and live LLM calls are `llm` spans with model

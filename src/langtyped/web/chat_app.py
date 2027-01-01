@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import html
 import inspect
+import json
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -11,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 from .._extras import require_extra
 from ..chat import ChatAssistant
 from ..tracing.columns import TraceColumn
+from ._render import load_styles, load_template, render_template
 from .chat import create_chat_router
 from .common import ChatRoutes, install_security_headers
 from .knowledge import create_knowledge_router
@@ -41,6 +44,7 @@ def create_chat_app(
     extra_routers: Sequence[Any] | None = None,
     on_close: Callable[[], Any] | None = None,
     contracts: Any | None = None,
+    chat_ui: bool = True,
 ) -> FastAPI:
     """Compose a standard FastAPI app around a :class:`ChatAssistant`.
 
@@ -53,8 +57,12 @@ def create_chat_app(
     chat auth remains the app's ``request_factory`` responsibility.
     """
     require_extra("web.create_chat_app", "fastapi", "web")
-    from fastapi import FastAPI
+    from fastapi import FastAPI, Request
+    from fastapi.responses import HTMLResponse
     from fastapi.staticfiles import StaticFiles
+
+    globals().setdefault("Request", Request)
+    globals().setdefault("HTMLResponse", HTMLResponse)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> Any:
@@ -69,6 +77,33 @@ def create_chat_app(
 
     app = FastAPI(title=title, lifespan=lifespan)
     install_security_headers(app)
+    contract_provider = (
+        contracts if contracts is not None else getattr(assistant, "typed_graph", None)
+    )
+    if static_dir is None and chat_ui:
+        chat_template = load_template("chat.html")
+        styles = load_styles()
+        chat_prefix_json = json.dumps(chat_prefix).replace("</", "<\\/")
+        trace_prefix_json = json.dumps(trace_prefix).replace("</", "<\\/")
+        title_html = html.escape(title)
+
+        @app.get("/", response_class=HTMLResponse, include_in_schema=False)
+        async def chat_page(request: Request) -> HTMLResponse:
+            base = str(request.scope.get("root_path", "") or "").rstrip("/")
+            return HTMLResponse(
+                render_template(
+                    chat_template,
+                    styles,
+                    base,
+                    show_contracts=contract_provider is not None,
+                    extra={
+                        "TITLE_HTML": title_html,
+                        "CHAT_PREFIX_JSON": chat_prefix_json,
+                        "TRACE_PREFIX_JSON": trace_prefix_json,
+                    },
+                )
+            )
+
     app.include_router(
         create_chat_router(
             assistant,
@@ -87,9 +122,7 @@ def create_chat_app(
             prefix=trace_prefix,
             columns=trace_columns,
             assistant=assistant,
-            contracts=contracts
-            if contracts is not None
-            else getattr(assistant, "typed_graph", None),
+            contracts=contract_provider,
         )
     )
     if knowledge is not None:

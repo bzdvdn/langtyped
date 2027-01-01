@@ -207,11 +207,15 @@ cp .env.example .env   # set OPENAI_API_KEY
 uv run langtyped dev main:assistant --port 8000
 ```
 
-- Chat UI/API: `/api/chat`, `/api/answer`, `/api/history`
+- Chat UI/API: `/`, `/api/chat`, `/api/answer`, `/api/history`
 - Traces: `/traces`
-- HITL inbox: `/hitl`
+- Contracts: `/contracts/`
 
-Try the offline built-in demo without a key: `uv run langtyped demo`.
+Try the offline built-in demo without a key:
+
+```bash
+uv run langtyped demo --web
+```
 """,
 }
 
@@ -258,7 +262,30 @@ def _cmd_new(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_demo(_args: argparse.Namespace) -> int:
+def _cmd_demo(args: argparse.Namespace) -> int:
+    if getattr(args, "web", False):
+        try:
+            import uvicorn
+        except ImportError:
+            print(
+                "error: `langtyped demo --web` requires the optional web extra; "
+                "install with: pip install 'langtyped[web]'",
+                file=sys.stderr,
+            )
+            return 2
+        from .demo import build_demo_app
+
+        app = build_demo_app()
+        host = str(getattr(args, "host", "127.0.0.1"))
+        port = int(getattr(args, "port", 8000))
+        print(f"langtyped demo: http://{host}:{port}  (chat + /traces + /contracts/)")
+        uvicorn.run(
+            app,
+            host=host,
+            port=port,
+            timeout_graceful_shutdown=3,
+        )
+        return 0
     from langchain.agents import create_agent
     from langchain_core.messages import AIMessage
     from langgraph.checkpoint.memory import InMemorySaver
@@ -392,6 +419,30 @@ def _cmd_contracts(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_check(args: argparse.Namespace) -> int:
+    from .check import format_check, resolve_scenarios, run_check
+
+    try:
+        target = _load_target(args.target)
+        scenarios = None
+        if args.scenarios:
+            scenarios = resolve_scenarios(_load_target(args.scenarios))
+        result = run_check(
+            target,
+            scenarios=scenarios,
+            evals=list(args.evals or ()),
+            overall=args.overall,
+        )
+    except Exception as exc:  # noqa: BLE001 - CLI target/config errors
+        print(f"error: check failed to start: {exc}", file=sys.stderr)
+        return 2
+    if args.as_json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        print(format_check(result))
+    return 0 if result["ok"] else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="langtyped",
@@ -399,7 +450,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    dev = sub.add_parser("dev", help="Serve contracts, traces, HITL inbox (and chat)")
+    dev = sub.add_parser("dev", help="Serve chat, contracts and traces")
     dev.add_argument("target", help="Import target 'module:attribute'")
     dev.add_argument("--host", default="127.0.0.1")
     dev.add_argument("--port", type=int, default=8000)
@@ -428,9 +479,39 @@ def build_parser() -> argparse.ArgumentParser:
     new.set_defaults(handler=_cmd_new)
 
     demo = sub.add_parser(
-        "demo", help="Run an offline create_agent demo (no API key needed)"
+        "demo", help="Run an offline demo (no API key needed); --web opens chat/traces"
     )
+    demo.add_argument(
+        "--web", action="store_true", help="Serve the offline chat + traces + contracts"
+    )
+    demo.add_argument("--host", default="127.0.0.1")
+    demo.add_argument("--port", type=int, default=8000)
     demo.set_defaults(handler=_cmd_demo)
+
+    check = sub.add_parser(
+        "check", help="Run contracts + scenarios + eval gates in one CI command"
+    )
+    check.add_argument("target", help="Import target 'module:attribute'")
+    check.add_argument(
+        "--scenarios",
+        metavar="MODULE:ATTR",
+        help="Scenarios list/factory reference ('module:scenarios')",
+    )
+    check.add_argument(
+        "--evals",
+        action="append",
+        default=[],
+        metavar="CONFIG",
+        help="Eval config JSON/TOML path (repeatable)",
+    )
+    check.add_argument(
+        "--overall",
+        type=float,
+        default=None,
+        help="Minimum overall pass rate across scenarios/evals (0..1)",
+    )
+    check.add_argument("--json", action="store_true", dest="as_json")
+    check.set_defaults(handler=_cmd_check)
 
     doctor = sub.add_parser(
         "doctor", help="Check Python, optional extras and provider env vars"

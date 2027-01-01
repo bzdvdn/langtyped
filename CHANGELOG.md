@@ -113,8 +113,15 @@ Initial public release.
     `/sessions` pages, saved views (`/api/saved-views`), filter facets
     (`/api/facets`), trace compare API (`/api/traces/compare`), nested span
     tree with typed I/O chips/step badges, optional `timeline` toggle in the
-    `Work` header, artifact previews/modal viewer, execution chain, SSE
-    updates, optional HTTP Basic auth and security headers.
+    `Work` header, artifact flow card (which typed artifacts each node read and
+    wrote), artifact previews/modal viewer, execution chain, SSE updates,
+    optional HTTP Basic auth and security headers.
+  - Trace detail Run stats render as one horizontally scrollable row on narrow
+    screens; the `Payloads` card starts collapsed (`<details>`) by default and
+    still expands full input/output/metadata on click.
+  - Typed node spans record runtime `reads`/`writes` artifact metadata; trace
+    detail exposes `artifact_flow` (producers/consumers per channel/type) with
+    clickable jumps to spans and fallback to legacy `input_types`/`output_types`.
   - `ChatAssistant` (structured `ChatEvent` streaming, sessions/history, HITL
     resume, provenance/state hash, outbox draining, tracing, LangChain callback
     spans); pluggable `create_chat_router`, `create_trace_router`,
@@ -206,6 +213,26 @@ Initial public release.
     `create_agent` + `@tool` + `HumanInTheLoopMiddleware` +
     `ChatAssistant.from_agent`; migration guide documents progressive adoption
     levels 0-4 preserving the native state dict and LangGraph mental model.
+
+- **FastAPI-style onboarding and developer experience**
+  - Built-in minimal chat UI in `create_chat_app` (used at `/` when no
+    `static_dir` is passed): SSE chat, HITL approve/decline and clarify cards,
+    session history, links to `/traces` and `/contracts/`.
+  - `langtyped demo --web` serves the offline demo graph with built-in chat UI,
+    HITL approval, traces and contracts; no API key required.
+  - `langtyped check TARGET [--scenarios ref] [--evals config] [--overall N]`
+    runs contracts validation, scenario suites and eval configs in one CI gate
+    with human/JSON output and proper exit codes.
+  - Guided `docs/en|ru/tour.md` path from a 15-line `create_agent` app to
+    `TypedGraph`, DI, budgets, tracing/evals and FastAPI embedding.
+  - OpenAPI metadata: Chat/Traces/Review/Sessions/Saved views/HITL/Contracts
+    tags, summaries, typed history/health responses and SSE response docs.
+  - HITL inbox page is no longer promoted in the top-level navigation; HITL
+    stays available inline in chat/traces and via `/api/hitl`/`/hitl`.
+  - DevOps example: branch-specific terminal response nodes
+    (`respond_k8s`, `respond_restart`, `respond_gitlab`, `respond_ansible`,
+    `respond_direct`) each ending in `END`, removing the shared optional-inputs
+    `respond` aggregator; ReplyWriter exposes per-branch report methods.
 
 - **Testing helpers (`langtyped.testing`)**
   - `GraphTestClient` / `tg.test_client()`: ephemeral checkpointer by default,

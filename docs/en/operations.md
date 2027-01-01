@@ -102,7 +102,13 @@ Contracts & dev CLI:
 ```bash
 langtyped contracts app:tg --json
 langtyped dev app:tg --port 8000 --reload
+langtyped demo --web                 # offline chat UI + traces + contracts
+langtyped check app:tg --scenarios app.scenarios --evals evals/qa.json
 ```
+
+`langtyped check` runs contracts validation, `Scenario` suites and eval configs
+(JSON/TOML) as one CI gate (`--overall 0.8` sets the minimum pass rate), prints
+a human summary or `--json`, and exits non-zero on failure.
 
 `langtyped dev` serves `/contracts/` (state schema, typed nodes/edges/DI),
 `/traces`, `/sessions` and `/hitl`, and redirects `/` to `/contracts/` for a
@@ -122,15 +128,20 @@ Routes:
 - UI: `/traces` (list/filter/sort), `/traces/{id}` (shareable deep link),
   `/sessions` (sessions grouped from trace `session_id`/`thread_id`),
   `/contracts/` (graph schema/contracts from `contracts=` or
-  `assistant.typed_graph`), `/hitl`.
+  `assistant.typed_graph`), `/hitl` (read-only debug/API view, not promoted in
+  top-level navigation). `create_chat_app` serves a built-in minimal chat UI at
+  `/` when no `static_dir` is provided.
   The trace detail `Work` tree renders typed I/O chips (`on … → out …`) and
   `step` badges: `typed_node` records input/output type names and
   `input_fields` from annotations in span metadata, nested LLM/tool spans
   inherit `step`, and manual `span()` calls fall back to runtime Pydantic/enum
   type names. Traces recorded before this metadata existed still render with
-  step names and payloads. A `timeline` button in the `Work` header toggles an
-  optional duration waterfall (hidden by default) without changing the simple
-  full-width card layout.
+  step names and payloads. Typed node spans also record runtime `reads`/`writes`
+  artifact metadata; the detail `Artifact flow` card lists each state artifact
+  with its producers/consumers and clickable span jumps (and `artifact_flow` is
+  included in `GET /api/traces/{id}`). A `timeline` button in the `Work` header
+  toggles an optional duration waterfall (hidden by default) without changing
+  the simple full-width card layout.
 - Read API: `GET /api/traces` returns
   `{items, total, limit, offset, next_cursor, stats}` with `q`, `status`,
   `name`, `kind`, `tag`, `thread_id`, `session_id`, `sort` (`started_at`,
@@ -160,10 +171,12 @@ Routes:
   models, `TypedDict`, dataclasses and enums (including nested types and
   default/required/description metadata). The `/contracts/` page opens a type
   inspector (`Fields` / `JSON Schema` / `Used by`) when a type chip is clicked.
-- HITL inbox: `GET /api/hitl?session_id=` returns pending questions
-  (`{items, total, available}`) from the connected `ChatAssistant`; the `/hitl`
-  page lists kind/session/thread/request/message and is linked in the sidebar.
-  Pass `assistant=assistant` to `create_trace_router` (or use
+- HITL: `GET /api/hitl?session_id=` returns pending questions
+  (`{items, total, available}`) from the connected `ChatAssistant`. Approvals
+  and clarifications are handled inline in the chat UI, `ChatAssistant` events
+  and traces; the standalone `/hitl` page remains available as a read-only
+  debug/integration view, and is intentionally not promoted in the top-level
+  navigation. Pass `assistant=assistant` to `create_trace_router` (or use
   `create_chat_app`, which wires it automatically).
 - Mutations/live: `DELETE /api/traces/{id}`, `POST /api/prune` (age/keep-last),
   `GET /api/events` (SSE change feed with periodic keepalive comments),

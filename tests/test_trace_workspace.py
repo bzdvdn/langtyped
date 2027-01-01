@@ -187,6 +187,11 @@ def test_router_workspace_api_and_pages() -> None:
         assert "langtyped traces" in detail_page.text
         assert "Work" in detail_page.text
         assert "Review" in detail_page.text
+        assert "Artifact flow" in detail_page.text
+        assert "renderArtifactFlow" in detail_page.text
+        assert "run-stats" in detail_page.text
+        assert 'id="payloads-card"' in detail_page.text
+        assert '<details class="card" id="payloads-card">' in detail_page.text
         assert "toggle-timeline" in detail_page.text
         assert "timeline-wrap" in detail_page.text
 

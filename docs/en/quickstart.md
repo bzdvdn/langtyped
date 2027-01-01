@@ -1,3 +1,6 @@
+> New here? Start with the guided [Tour](tour.md) — one path from a 15-line
+> agent to typed graphs, DI, tracing/evals and FastAPI embedding.
+
 # Quickstart
 
 ## Requirements and installation
