@@ -1741,10 +1741,13 @@ def test_scenario_lab_proxies_faults_callables_and_events(
 
     lab_stub_tools = ScenarioLab(target, overrides={"tools": [t1]})
     lab_stub_tools.stub_tool("t1", text="stub")
-    assert lab_stub_tools._build_overrides()["tools"][0] is t1
+    stubbed = lab_stub_tools._build_overrides()["tools"][0]
+    assert stubbed is not t1
+    assert stubbed.invoke({"value": "x"}) == "stub"
     lab_stub_tools2 = ScenarioLab(target, overrides={"tools": [t1]})
     lab_stub_tools2.stub_tool("t1", error="bad")
-    assert lab_stub_tools2._build_overrides()["tools"][0] is not t1
+    with pytest.raises(RuntimeError, match="bad"):
+        lab_stub_tools2._build_overrides()["tools"][0].invoke({"value": "x"})
 
     # callable target run + overrides + isolate_errors false
     result = asyncio.run(lab.run({"a": 1}, overrides={"extra": 1}))
@@ -2630,7 +2633,7 @@ def test_qdrant_index_edge_branches_and_async_wrappers() -> None:
     index.upsert(chunk, [1.0, 2.0], source_id="docs", document_hash="h1")
     assert index.point_ids("docs")
     assert index.point_ids(None) == []
-    assert index.source_ids() == [] and index.source_counts() == {}
+    assert index.source_ids() == ["docs"] and index.source_counts() == {"docs": 1}
 
     # async wrappers and context management
     async def async_calls() -> None:
