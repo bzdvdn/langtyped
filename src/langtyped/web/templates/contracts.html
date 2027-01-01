@@ -67,7 +67,8 @@
   </div>
 </div>
 <div class="toast" id="toast" role="status"></div>
-<script>const BASE = __BASE_JSON__;</script>
+<script>const BASE = __BASE_JSON__;
+const API = __CONTRACTS_API_JSON__;</script>
 <script>
 const $ = id => document.getElementById(id);
 function esc(s) { return String(s ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch])); }
@@ -158,7 +159,7 @@ function render(data) {
 }
 async function load() {
   try {
-    const res = await fetch(BASE + "/api/contracts");
+    const res = await fetch(BASE + API);
     if (!res.ok) throw new Error("HTTP " + res.status);
     render(await res.json());
   } catch (err) {

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import html
 import json
 import secrets
 import time
@@ -18,12 +17,13 @@ from .._extras import require_extra
 from ..tracing.columns import TraceColumn
 from ..tracing.postgres import PostgresTraceStore
 from ..tracing.store import TraceStore, open_trace_store
+from ._render import load_styles, load_template, mount_base, render_template
 from .common import install_security_headers
+from .contracts import add_contracts_routes, resolve_contracts
 
 if TYPE_CHECKING:
     from fastapi import APIRouter
 
-_TEMPLATE_DIR = Path(__file__).parent / "templates"
 _SORT_PATTERN = "^(started_at|finished_at|duration_ms|name|status|span_count)$"
 
 
@@ -43,46 +43,10 @@ class BulkUntagBody(BaseModel):
     tag: str = Field(min_length=1, max_length=64)
 
 
-def _mount_base(request: Any, marker: str) -> str:
-    """Path prefix before the route marker, including ASGI ``root_path``."""
-    root_path = str(request.scope.get("root_path", "") or "")
-    path = str(request.url.path)
-    index = path.rfind(marker)
-    prefix = path[:index] if index > 0 else ""
-    return (root_path + prefix).rstrip("/")
-
-
-def _render_template(
-    template: str,
-    styles: str,
-    base: str,
-) -> str:
-    safe_base = html.escape(base, quote=True)
-    js_base = json.dumps(base).replace("</", "<\\/")
-    return (
-        template.replace("__STYLES__", styles)
-        .replace("__BASE_JSON__", js_base)
-        .replace("__BASE__", safe_base)
-    )
-
-
-def _resolve_contracts(provider: Any) -> dict[str, Any]:
-    if provider is None:
-        return {"available": False}
-    method = getattr(provider, "contracts", None)
-    if callable(method):
-        data = method()
-    elif callable(provider):
-        data = provider()
-    elif isinstance(provider, Mapping):
-        data = dict(provider)
-    else:
-        raise TypeError(
-            "contracts provider must expose contracts() or be callable/mapping"
-        )
-    if not isinstance(data, Mapping):
-        raise TypeError("contracts() must return a mapping")
-    return {"available": True, **dict(data)}
+# Backward-compatible aliases for internal helpers.
+_mount_base = mount_base
+_render_template = render_template
+_resolve_contracts = resolve_contracts
 
 
 def create_trace_router(
@@ -98,6 +62,8 @@ def create_trace_router(
     columns: Sequence[TraceColumn] | None = None,
     assistant: Any | None = None,
     contracts: Any | None = None,
+    include_contracts: bool = True,
+    show_contracts_link: bool | None = None,
 ) -> APIRouter:
     """Build a pluggable FastAPI trace dashboard router.
 
@@ -143,16 +109,20 @@ def create_trace_router(
 
     trace_store = open_trace_store(store)
     templates = {
-        name: (_TEMPLATE_DIR / name).read_text(encoding="utf-8")
+        name: load_template(name)
         for name in (
             "traces.html",
             "trace_detail.html",
             "sessions.html",
             "hitl.html",
-            "contracts.html",
         )
     }
-    styles = (_TEMPLATE_DIR / "traces.css").read_text(encoding="utf-8")
+    styles = load_styles()
+    contracts_link_visible = (
+        show_contracts_link
+        if show_contracts_link is not None
+        else (contracts is not None and include_contracts)
+    )
 
     dependencies: list[Any] = []
     if username is not None and password is not None:
@@ -466,20 +436,6 @@ def create_trace_router(
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
-    @router.get("/api/contracts")
-    async def contracts_api() -> dict[str, Any]:
-        try:
-            payload: dict[str, Any] = await _call(_resolve_contracts, contracts)
-            return payload
-        except Exception as exc:  # noqa: BLE001 - surface contract errors in UI
-            return {"available": False, "error": str(exc)}
-
-    @router.get("/contracts", response_class=HTMLResponse)
-    @router.get("/contracts/", response_class=HTMLResponse)
-    async def contracts_page(request: Request) -> HTMLResponse:
-        base = _mount_base(request, "/contracts")
-        return HTMLResponse(_render_template(templates["contracts.html"], styles, base))
-
     @router.get("/api/hitl")
     async def list_hitl(session_id: str | None = None) -> dict[str, Any]:
         pending_questions = getattr(assistant, "pending_questions", None)
@@ -491,25 +447,54 @@ def create_trace_router(
     @router.get("/hitl", response_class=HTMLResponse)
     async def hitl_page(request: Request) -> HTMLResponse:
         base = _mount_base(request, "/hitl")
-        return HTMLResponse(_render_template(templates["hitl.html"], styles, base))
+        return HTMLResponse(
+            _render_template(
+                templates["hitl.html"],
+                styles,
+                base,
+                show_contracts=contracts_link_visible,
+            )
+        )
 
     @router.get("/sessions", response_class=HTMLResponse)
     async def sessions_page(request: Request) -> HTMLResponse:
         base = _mount_base(request, "/sessions")
-        return HTMLResponse(_render_template(templates["sessions.html"], styles, base))
+        return HTMLResponse(
+            _render_template(
+                templates["sessions.html"],
+                styles,
+                base,
+                show_contracts=contracts_link_visible,
+            )
+        )
 
     @router.get("/traces", response_class=HTMLResponse)
     async def traces_page(request: Request) -> HTMLResponse:
         base = _mount_base(request, "/traces")
-        return HTMLResponse(_render_template(templates["traces.html"], styles, base))
+        return HTMLResponse(
+            _render_template(
+                templates["traces.html"],
+                styles,
+                base,
+                show_contracts=contracts_link_visible,
+            )
+        )
 
     @router.get("/traces/{trace_id}", response_class=HTMLResponse)
     async def trace_page(trace_id: str, request: Request) -> HTMLResponse:
         await _require_trace(trace_id)
         base = _mount_base(request, "/traces")
-        page = _render_template(templates["trace_detail.html"], styles, base)
+        page = _render_template(
+            templates["trace_detail.html"],
+            styles,
+            base,
+            show_contracts=contracts_link_visible,
+        )
         safe_id = json.dumps(trace_id).replace("</", "<\\/")
         return HTMLResponse(page.replace("__TRACE_ID_JSON__", safe_id))
+
+    if contracts is not None and include_contracts:
+        add_contracts_routes(router, contracts)
 
     return router
 

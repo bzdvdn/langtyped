@@ -731,6 +731,67 @@ ephemeral `InMemorySaver`, applies DI overrides, optionally records traces and
 offers `invoke`, `stream`, `resume`, `history`, `get_state`, `ainvoke`,
 `astream` and `assert_state`.
 
+### Embedding in an existing FastAPI app
+
+Use `LangtypedIntegration` when the host app already owns `FastAPI()`, auth,
+middleware, static files, `/docs` and lifespan. It only composes prefixed
+routers; it never creates an app or mounts static files:
+
+```python
+from contextlib import asynccontextmanager
+from fastapi import Depends, FastAPI, Request
+from langtyped.web import LangtypedIntegration, compose_lifespan
+
+integration = LangtypedIntegration(
+    assistant,
+    chat_prefix="/api/support",
+    admin_prefix="/ops/langtyped",
+    chat_dependencies=[Depends(require_user), Depends(attach_request_db)],
+    admin_dependencies=[Depends(require_admin)],
+    request_factory=lambda request: {"user": request.state.user},
+    request_overrides=lambda request: {RequestDB: request.state.db},
+)
+
+@asynccontextmanager
+async def host_lifespan(app: FastAPI):
+    async with existing_resources(app):
+        yield
+
+app = FastAPI(lifespan=compose_lifespan(host_lifespan, integration))
+app.include_router(integration.router)
+```
+
+- `integration.router` contains chat, trace, contracts and optional knowledge
+  routes; `integration.routers` exposes them individually (`chat`, `trace`,
+  `contracts`, `knowledge`) for selective mounting.
+- `admin_prefix` controls trace/contracts/HITL UI+API paths; `chat_prefix`
+  controls `/chat`, `/answer`, `/history`, `/session`, `/health`.
+- Auth is the host app's: pass its `Depends(...)` via `chat_dependencies` /
+  `admin_dependencies` / `knowledge_dependencies` (or use `username`/`password`
+  Basic auth for standalone tools).
+- `request_factory` builds the JSON-safe `ChatTurn.request` mapping (user
+  scope/auth claims); `request_overrides` returns arbitrary per-request objects
+  (DB session, tenant client, ...) that enter `aresource_scope(overrides)` for
+  that turn, including HITL `answer` turns. They are never persisted in history
+  or pending state.
+- Direct `ChatAssistant.stream/invoke/answer` calls also accept `overrides=`;
+  `create_chat_router(..., request_overrides=...)` wires them from FastAPI
+  requests.
+- `integration.lifespan()` closes owned resources on shutdown;
+  `compose_lifespan(existing_lifespan, integration, ...)` composes it with the
+  host lifespan. `close_assistant=` / `close_trace_store=` control ownership.
+- `create_contracts_router(contracts, prefix=..., page_path=..., api_path=...,
+  include_ui=True)` mounts contracts alone (no trace dashboard) in an existing
+  app; trace pages hide the Contracts sidebar link unless contracts are
+  actually mounted (`show_contracts_link=True` when they are separate).
+- Calling a typed graph from a custom existing endpoint:
+  `async with aresource_scope({DB: db}): await graph.ainvoke(...)` or pass
+  `context=` for `context_schema`/`Runtime[Context]`; use `astream` + SSE for
+  streaming and `ChatAssistant`/checkpointer for HITL.
+
+See `examples/existing_fastapi` for a host app with Bearer auth, admin token,
+request-scoped DB override, HITL and its own lifespan.
+
 ## 12. Interaction and streaming helpers
 
 - `ask(request, response_model=..., kind=...)` wraps `interrupt()` with a typed

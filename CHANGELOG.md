@@ -196,6 +196,23 @@ Initial public release.
   - `ChatAssistant` / `ChatAssistant.from_typed_graph` accept `budget=` and
     `pricing=` (fresh guard per turn; breach becomes an error `ChatEvent`).
 
+- **Existing FastAPI integration**
+  - `LangtypedIntegration`: composable prefixed chat/trace/contracts/knowledge
+    routers for an existing FastAPI app with group-level `dependencies=`,
+    `request_factory`/`request_overrides`, per-integration `routers`, optional
+    Basic auth, ownership flags (`close_assistant`, `close_trace_store`) and
+    `lifespan()`; `compose_lifespan(existing, *integrations)` composes with a
+    host app's lifespan. No new app/static/root redirect is created.
+  - `create_contracts_router(contracts, prefix=..., page_path=..., api_path=...,
+    include_ui=...)` decouples contracts API/page from the trace dashboard;
+    trace pages hide the Contracts sidebar link when contracts are not mounted.
+  - Per-turn graph DI overrides: `ChatAssistant.stream/invoke/answer(...,
+    overrides=...)`; `create_chat_router(..., request_overrides=...)` maps
+    FastAPI request-scoped objects into `aresource_scope` (including HITL
+    answer turns) without persisting them in history/pending state.
+  - `examples/existing_fastapi`: host FastAPI app with its own auth/lifespan and
+    embedded chat/contracts/traces/HITL.
+
 - **HITL inbox, contracts page and trace→eval**
   - Contracts dashboard: `GET /api/contracts` + `/contracts/` page (linked in
     sidebar, root redirect in `langtyped dev`), wired automatically from

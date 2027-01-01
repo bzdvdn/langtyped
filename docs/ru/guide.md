@@ -726,6 +726,67 @@ typed-узлы с входами/выходами/зависимостями/м�
 `invoke`, `stream`, `resume`, `history`, `get_state`, `ainvoke`, `astream` и
 `assert_state`.
 
+### Встраивание в существующее FastAPI-приложение
+
+`LangtypedIntegration` нужен, когда host-приложение уже владеет `FastAPI()`,
+auth, middleware, статикой, `/docs` и lifespan. Он только собирает роутеры с
+префиксами и никогда не создаёт приложение и не монтирует статику:
+
+```python
+from contextlib import asynccontextmanager
+from fastapi import Depends, FastAPI, Request
+from langtyped.web import LangtypedIntegration, compose_lifespan
+
+integration = LangtypedIntegration(
+    assistant,
+    chat_prefix="/api/support",
+    admin_prefix="/ops/langtyped",
+    chat_dependencies=[Depends(require_user), Depends(attach_request_db)],
+    admin_dependencies=[Depends(require_admin)],
+    request_factory=lambda request: {"user": request.state.user},
+    request_overrides=lambda request: {RequestDB: request.state.db},
+)
+
+@asynccontextmanager
+async def host_lifespan(app: FastAPI):
+    async with existing_resources(app):
+        yield
+
+app = FastAPI(lifespan=compose_lifespan(host_lifespan, integration))
+app.include_router(integration.router)
+```
+
+- `integration.router` содержит chat, trace, contracts и опциональный
+  knowledge; `integration.routers` даёт отдельные роутеры (`chat`, `trace`,
+  `contracts`, `knowledge`) для выборочного монтирования.
+- `admin_prefix` задаёт пути trace/contracts/HITL UI+API; `chat_prefix` —
+  `/chat`, `/answer`, `/history`, `/session`, `/health`.
+- Авторизация — от host-приложения: передавайте его `Depends(...)` через
+  `chat_dependencies` / `admin_dependencies` / `knowledge_dependencies` (или
+  используйте `username`/`password` Basic auth для standalone-инструментов).
+- `request_factory` строит JSON-safe `ChatTurn.request` (user/auth claims);
+  `request_overrides` возвращает произвольные per-request объекты (DB-сессию,
+  tenant-клиент, ...), которые попадают в `aresource_scope(overrides)` на ход,
+  включая HITL `answer`, и не сохраняются в истории/pending.
+- Прямые вызовы `ChatAssistant.stream/invoke/answer` тоже принимают
+  `overrides=`; `create_chat_router(..., request_overrides=...)` пробрасывает их
+  из FastAPI-запросов.
+- `integration.lifespan()` закрывает принадлежащие ему ресурсы; 
+  `compose_lifespan(existing_lifespan, integration, ...)` компонует с lifespan
+  host-приложения. `close_assistant=` / `close_trace_store=` управляют
+  ownership.
+- `create_contracts_router(contracts, prefix=..., page_path=..., api_path=...,
+  include_ui=True)` монтирует только contracts (без trace dashboard);
+  ссылка Contracts в trace-страницах скрыта, если contracts не подключены
+  (`show_contracts_link=True`, когда они смонтированы отдельно).
+- Вызов typed-графа из собственного endpoint'а:
+  `async with aresource_scope({DB: db}): await graph.ainvoke(...)` или
+  `context=` для `context_schema`/`Runtime[Context]`; для streaming — `astream`
+  + SSE, для HITL — `ChatAssistant`/checkpointer.
+
+Готовый пример host-приложения с Bearer auth, admin token, request-scoped DB
+override, HITL и своим lifespan — в `examples/existing_fastapi`.
+
 ## 12. Interaction и streaming
 
 - `ask(request, response_model=..., kind=...)` оборачивает `interrupt()` в

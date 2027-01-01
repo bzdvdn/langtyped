@@ -392,8 +392,10 @@ def resolve_dependency_sync(
                 "did not yield a value"
             ) from exc
 
-        def cleanup(gen: Any = result) -> None:
+        def close_generator(gen: Any = result) -> None:
             gen.close()
+
+        cleanup = close_generator
     else:
         value = result
     if cleanup is not None:

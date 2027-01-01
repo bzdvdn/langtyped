@@ -223,6 +223,7 @@ uv build
 
 | Example | What it shows |
 | --- | --- |
+| [`examples/existing_fastapi`](examples/existing_fastapi/README.md) | Embedding langtyped chat, contracts, traces and HITL into an existing FastAPI app with host auth, lifespan and per-request `Depends` overrides |
 | [`examples/support_chat`](examples/support_chat/README.md) | FastAPI web chat, typed refund workflow, HITL manager approval, `@assistant_state`, `typed_router`, provenance, trace dashboard |
 | [`examples/devops`](examples/devops/README.md) | Product-shaped ops assistant: specialist routing, clarify/approval HITL, guardrails, roles, outbox memory, custom frontend, optional DeepSeek/OpenRouter via LangChain `ChatOpenAI` from `.env` |
 | [`examples/knowledge_rag`](examples/knowledge_rag/README.md) | RAG block + assistant: markdown/connector sync → chunks → LangChain embeddings → hybrid index → context/tool → retrieval + RAG evals + traces; FastAPI SSE chat with citations and `/knowledge` UI |

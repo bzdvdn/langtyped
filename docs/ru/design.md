@@ -139,6 +139,9 @@ src/langtyped/
   chat/                assistant.py: ChatAssistant, ChatEvent, ChatTurn, HITL/сессии
                        session.py: ChatSessionStore, InMemory/Postgres session stores
   web/                 lazy FastAPI-граница (опциональный ``web`` extra):
+                       integration.py: LangtypedIntegration/compose_lifespan;
+                       contracts.py: отдельный contracts-роутер; _render.py:
+                       общий рендер шаблонов и base-path;
                        common.py (ChatRoutes/модели/security headers), chat.py
                        (create_chat_router), chat_app.py (create_chat_app), trace.py (create_trace_router,
                        create_dashboard_app), knowledge.py (create_knowledge_router),

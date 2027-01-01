@@ -34,6 +34,7 @@ def create_chat_app(
     chat_prefix: str = "/api",
     chat_routes: ChatRoutes | Mapping[str, Any] | None = None,
     request_factory: Any | None = None,
+    request_overrides: Any | None = None,
     with_health: bool = True,
     trace_prefix: str = "",
     knowledge_prefix: str = "",
@@ -75,6 +76,7 @@ def create_chat_app(
             routes=chat_routes,
             with_health=with_health,
             request_factory=request_factory,
+            request_overrides=request_overrides,
         )
     )
     app.include_router(

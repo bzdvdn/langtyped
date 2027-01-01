@@ -25,6 +25,7 @@ def create_chat_router(
     routes: ChatRoutes | Mapping[str, Any] | None = None,
     with_health: bool = True,
     request_factory: RequestFactory | None = None,
+    request_overrides: RequestFactory | None = None,
 ) -> APIRouter:
     """Build a pluggable FastAPI router over a :class:`ChatAssistant`.
 
@@ -59,6 +60,21 @@ def create_chat_router(
             value = await value
         return value
 
+    async def turn_overrides(request: Any) -> Mapping[Any, Any] | None:
+        if request_overrides is None:
+            return None
+        value = request_overrides(request)
+        if inspect.isawaitable(value):
+            value = await value
+        if value is None:
+            return None
+        if not isinstance(value, Mapping):
+            raise TypeError(
+                "request_overrides must return a Mapping or None, got "
+                f"{type(value).__name__}"
+            )
+        return dict(value)
+
     def streaming(events: AsyncIterator[ChatEvent]) -> StreamingResponse:
         async def frames() -> AsyncIterator[str]:
             try:
@@ -87,6 +103,7 @@ def create_chat_router(
         request: Request,
     ) -> StreamingResponse:
         mapping = await turn_request(request)
+        overrides = await turn_overrides(request)
         if not req.message.strip():
             raise HTTPException(
                 status_code=400,
@@ -97,6 +114,7 @@ def create_chat_router(
                 req.message,
                 req.session_id or "demo",
                 request=mapping,
+                overrides=overrides,
             )
         except (ValueError, PermissionError) as exc:
             status = 403 if isinstance(exc, PermissionError) else 400
@@ -109,6 +127,7 @@ def create_chat_router(
         request: Request,
     ) -> StreamingResponse:
         mapping = await turn_request(request)
+        overrides = await turn_overrides(request)
         kind = assistant.pending_kind(req.thread_id)
         if kind is None:
             raise HTTPException(
@@ -138,7 +157,7 @@ def create_chat_router(
         if "value" in req.model_fields_set:
             kwargs["value"] = req.value
         try:
-            events = assistant.answer(req.thread_id, **kwargs)
+            events = assistant.answer(req.thread_id, overrides=overrides, **kwargs)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail={"error": str(exc)}) from exc
         except PermissionError as exc:

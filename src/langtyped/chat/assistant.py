@@ -346,6 +346,7 @@ class ChatAssistant:
         session_id: str = "demo",
         *,
         request: Mapping[str, Any] | None = None,
+        overrides: Mapping[Any, Any] | None = None,
     ) -> AsyncIterator[ChatEvent]:
         text = message.strip()
         if not text:
@@ -384,6 +385,7 @@ class ChatAssistant:
                     "request": dict(request) if request is not None else None,
                 },
                 turn=turn,
+                overrides=overrides,
             ):
                 yield event
 
@@ -398,6 +400,7 @@ class ChatAssistant:
         note: str = "",
         value: Any = _MISSING,
         request: Mapping[str, Any] | None = None,
+        overrides: Mapping[Any, Any] | None = None,
     ) -> AsyncIterator[ChatEvent]:
         pending = self._get_pending(thread_id)
         if pending is None:
@@ -448,6 +451,7 @@ class ChatAssistant:
                     "request": dict(request) if request is not None else None,
                 },
                 turn=answer_turn,
+                overrides=overrides,
             ):
                 yield event
 
@@ -459,10 +463,13 @@ class ChatAssistant:
         session_id: str = "demo",
         *,
         request: Mapping[str, Any] | None = None,
+        overrides: Mapping[Any, Any] | None = None,
     ) -> ChatEvent:
         """Consume one stream and return its terminal event."""
         last: ChatEvent | None = None
-        async for event in self.stream(message, session_id, request=request):
+        async for event in self.stream(
+            message, session_id, request=request, overrides=overrides
+        ):
             last = event
         if last is None:  # pragma: no cover - defensive
             return ChatEvent(kind="error", message="assistant produced no events")
@@ -508,8 +515,9 @@ class ChatAssistant:
         action: str,
         trace_input: Any,
         turn: ChatTurn | None = None,
+        overrides: Mapping[Any, Any] | None = None,
     ) -> AsyncIterator[ChatEvent]:
-        async with aresource_scope():
+        async with aresource_scope(overrides or None):
             async for event in self._run_turn_inner(
                 graph_input=graph_input,
                 config=config,
