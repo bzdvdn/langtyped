@@ -12,6 +12,17 @@ from .faults import (
     scripted_agent_model,
     scripted_chat_model,
 )
+from .lab import (
+    UNSET,
+    AssertionFailure,
+    LabScenario,
+    Mode,
+    ResourceFault,
+    ScenarioLab,
+    ToolFault,
+    mode_from_env,
+)
+from .registry import ScenarioCase, collect, scenario
 from .scenarios import (
     Scenario,
     ScenarioFailure,
@@ -24,9 +35,20 @@ from .scenarios import (
 )
 
 __all__ = [
+    "UNSET",
+    "AssertionFailure",
     "FaultyChatModel",
     "FaultyTool",
     "GraphTestClient",
+    "scenario",
+    "mode_from_env",
+    "collect",
+    "ToolFault",
+    "ScenarioLab",
+    "ScenarioCase",
+    "ResourceFault",
+    "Mode",
+    "LabScenario",
     "Scenario",
     "ScenarioFailure",
     "ScenarioReport",

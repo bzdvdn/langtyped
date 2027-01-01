@@ -114,6 +114,21 @@ class EvalReport:
     def metric_score(self, name: str) -> float:
         return self.metric_scores().get(name, 0.0)
 
+    def passes(self, gate: Any | None = None) -> bool:
+        if gate is not None:
+            return bool(gate.check(self).passed)
+        return self.failed == 0 and self.errors == 0
+
+    def assert_passed(self, gate: Any | None = None) -> None:
+        if gate is not None:
+            gate.check(self).assert_passed()
+            return
+        if not self.passes():
+            raise AssertionError(
+                f"eval report {self.name!r} has {self.failed} failed case(s) "
+                f"and {self.errors} error(s)"
+            )
+
     def summary(self) -> dict[str, Any]:
         return {
             "total": self.total,

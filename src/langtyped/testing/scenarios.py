@@ -40,14 +40,22 @@ class ScenarioResult:
     error: str | None = None
     duration_ms: float = 0.0
     metadata: dict[str, Any] = field(default_factory=dict)
+    output: Any = None
+    trace_id: str | None = None
+    tool_calls: tuple[dict[str, Any], ...] = ()
+    events: tuple[dict[str, Any], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "name": self.name,
             "passed": self.passed,
             "state": to_jsonable(self.state),
+            "output": to_jsonable(self.output),
             "error": self.error,
             "duration_ms": self.duration_ms,
+            "trace_id": self.trace_id,
+            "tool_calls": to_jsonable(list(self.tool_calls)),
+            "events": to_jsonable(list(self.events)),
             "metadata": to_jsonable(self.metadata),
         }
 

@@ -41,6 +41,14 @@ class EvalCase:
             tags=tags,
         )
 
+    @property
+    def inputs(self) -> Any:
+        return self.input
+
+    @property
+    def reference_outputs(self) -> Any:
+        return self.expected
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "id": self.id,

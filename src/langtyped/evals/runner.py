@@ -8,13 +8,16 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, overload
 
 from ..tracing.serialize import format_error
 from .cases import EvalCase, load_cases
 from .gate import Gate, GateResult, check_gate
 from .metrics import MetricFn, MetricResult, exact_match, normalize_metric_result
 from .report import CaseResult, EvalReport, load_report
+
+if TYPE_CHECKING:
+    from .api import Dataset, DatasetEvalReport, Evaluator, SummaryRule
 
 
 def extract_value(result: Any, selector: Any) -> Any:
@@ -198,6 +201,20 @@ async def _run_case_async(
     )
 
 
+@overload
+def evaluate(
+    cases: Dataset,
+    target: Callable[[Mapping[str, Any]], Any],
+    evaluators: Mapping[str, Evaluator] | Sequence[Evaluator] | None = None,
+    *,
+    extract: Callable[[Any], Any] | None = None,
+    summary: Sequence[SummaryRule] | None = None,
+    name: str = "eval",
+    **kwargs: Any,
+) -> DatasetEvalReport: ...
+
+
+@overload
 def evaluate(
     cases: Sequence[EvalCase] | str | Path,
     *,
@@ -208,11 +225,55 @@ def evaluate(
     max_workers: int | None = None,
     name: str = "eval",
     metadata: Mapping[str, Any] | None = None,
-) -> EvalReport:
+) -> EvalReport: ...
+
+
+def evaluate(
+    cases: Any,
+    *args: Any,
+    run: Callable[[EvalCase], Any] | None = None,
+    metrics: Any = None,
+    extract: Any = None,
+    trace_id_getter: Callable[[Any], str | None] | None = None,
+    max_workers: int | None = None,
+    name: str = "eval",
+    metadata: Mapping[str, Any] | None = None,
+    target: Any = None,
+    evaluators: Any = None,
+    summary: Any = None,
+    **kwargs: Any,
+) -> Any:
     """Run cases synchronously; use ``max_workers`` for thread-parallel runs.
 
-    Async runners/metrics should use :func:`evaluate_async`.
+    Also accepts ``evaluate(dataset, target, evaluators, ...)`` (the dataset
+    experiment API) when the first argument is a :class:`Dataset`; the classic
+    case-based call with keyword ``run=`` is unchanged.
     """
+    from .api import Dataset, evaluate_dataset
+
+    if isinstance(cases, Dataset) or args:
+        resolved_target = args[0] if args else target
+        resolved_evaluators = (
+            args[1]
+            if len(args) > 1
+            else evaluators
+            if evaluators is not None
+            else metrics
+        )
+        if resolved_target is None:
+            raise TypeError("evaluate(dataset, target, evaluators) requires a target")
+        return evaluate_dataset(
+            cases,
+            resolved_target,
+            resolved_evaluators or {},
+            extract=extract,
+            summary=summary,
+            max_concurrency=int(kwargs.get("max_concurrency") or 1),
+            on_result=kwargs.get("on_result"),
+            name=name,
+        )
+    if run is None:
+        raise TypeError("evaluate(cases, run=...) requires a run callable")
     if max_workers is not None and max_workers < 1:
         raise ValueError("max_workers must be >= 1 or None")
     case_list = _case_list(cases)

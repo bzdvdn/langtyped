@@ -3,6 +3,25 @@
 from __future__ import annotations
 
 from ..errors import GateFailure, JudgeBudgetExceeded
+from .api import (
+    Dataset,
+    DatasetEvalReport,
+    DatasetEvalResult,
+    EvalInput,
+    EvalResult,
+    Evaluator,
+    Example,
+    Feedback,
+    FeedbackLike,
+    SummaryRule,
+    aevaluate,
+    assert_eval,
+    default_outputs,
+    evaluate_dataset,
+    from_metric,
+    summary_mean,
+    summary_pass_rate,
+)
 from .baseline import BaselineGate, CaseDiff, ReportDiff, compare_reports
 from .cases import EvalCase, load_cases, save_cases
 from .config import (
@@ -44,6 +63,23 @@ from .trace_cases import load_trace_case, trace_to_case
 
 __all__ = [
     "BaselineGate",
+    "Dataset",
+    "DatasetEvalReport",
+    "DatasetEvalResult",
+    "EvalInput",
+    "EvalResult",
+    "Evaluator",
+    "Example",
+    "Feedback",
+    "FeedbackLike",
+    "SummaryRule",
+    "aevaluate",
+    "assert_eval",
+    "default_outputs",
+    "evaluate_dataset",
+    "from_metric",
+    "summary_mean",
+    "summary_pass_rate",
     "CaseDiff",
     "CaseResult",
     "DEFAULT_JUDGE_PROMPT",
