@@ -1,5 +1,10 @@
 # Northstar Support — FastAPI web chat with HITL approval
 
+> This is the minimal stepping-stone example. For the full flagship version
+> with parallel policy retrieval, bound/TTL approvals, idempotent outbox
+> ledger, audit receipts, guarded LLM polish and scenario gates, see
+> [`examples/support`](../support/README.md).
+
 A small refund-support application built with `typed_node`, `TypedGraph`,
 `ChatAssistant` and the pluggable FastAPI routers from `langtyped.web`.
 

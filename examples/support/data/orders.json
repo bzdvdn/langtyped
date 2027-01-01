@@ -1,0 +1,38 @@
+[
+  {
+    "order_id": "ORD-1042",
+    "customer": "Ada Lovelace",
+    "item": "AeroPress Go",
+    "amount_cents": 8900,
+    "currency": "USD",
+    "status": "delivered",
+    "days_since_delivery": 6
+  },
+  {
+    "order_id": "ORD-2087",
+    "customer": "Grace Hopper",
+    "item": "Espresso Machine",
+    "amount_cents": 34900,
+    "currency": "USD",
+    "status": "delivered",
+    "days_since_delivery": 3
+  },
+  {
+    "order_id": "ORD-3301",
+    "customer": "Alan Turing",
+    "item": "Pour-over Kit",
+    "amount_cents": 12900,
+    "currency": "USD",
+    "status": "delivered",
+    "days_since_delivery": 45
+  },
+  {
+    "order_id": "ORD-4410",
+    "customer": "Katherine Johnson",
+    "item": "Milk Frother",
+    "amount_cents": 15900,
+    "currency": "USD",
+    "status": "in_transit",
+    "days_since_delivery": null
+  }
+]

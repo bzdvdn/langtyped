@@ -104,6 +104,28 @@ serve HTTP routers and MCP at the same time; HITL events surface as
 docs live in [`AGENTS.md`](AGENTS.md), [`skills/langtyped/SKILL.md`](skills/langtyped/SKILL.md)
 and [`llms.txt`](llms.txt).
 
+### Composable state schemas
+
+Keep LangGraph state a native `TypedDict` while merging langtyped channels,
+plugin state schemas and reusable extensions:
+
+```python
+from langtyped import agent_state, compose_state, outbox, provenance
+
+State = compose_state(ChatState, provenance(limit=20), outbox(), PluginState)
+AgentState = agent_state(provenance(limit=20), outbox(), PluginState, response_format=Reply)
+tg = TypedGraph(State)                    # typed graph
+graph = create_agent(model, state_schema=AgentState, checkpointer=InMemorySaver())
+```
+
+Extensions implement `StateExtension.fields()` with `StateFieldSpec` (type,
+optionality, reducer metadata) and optional `namespace=`. Plugin `TypedDict`
+schemas can be passed directly or via `TypedDictExtension(..., namespace=...)`.
+Conflicts raise `ContractError`; duplicate identical definitions are
+idempotent; hidden provenance/outbox channels stay hidden from JSON schemas.
+`@assistant_state` remains as a convenience wrapper over the built-in
+`provenance()`/`outbox()` extensions.
+
 ## Quick example: `typed_node` in an existing graph
 
 ```python
@@ -245,6 +267,7 @@ GitLab/S3/Confluence/filesystem/HTTP connectors sync incrementally through
 | Area | Highlights |
 | --- | --- |
 | **Agent quickstart** | Standard LangChain `create_agent` connected to `ChatAssistant.from_agent(...)` (SSE chat, sessions, traces, budgets, HITL approvals via `HumanInTheLoopMiddleware`), `@tool` alias for `typed_tool`, `ScriptedAgentModel`/`scripted_agent_model`, `langtyped new agent`, `langtyped demo`, `langtyped doctor` |
+| **State composition** | `compose_state` / `agent_state` merge native `TypedDict`/`AgentState` schemas with `StateExtension`/`StateFieldSpec`, `TypedDictExtension` plugin schemas, built-in `provenance()`/`outbox()` extensions, namespace prefixes and strict conflict detection; works with `TypedGraph`, LangChain middleware and `create_agent(state_schema=...)` |
 | **Tool catalog** | `ToolCatalog` over LangChain tools: base tools + `DeferredToolGroup` lazy groups, built-in `search_tools`/`load_tools`/`invoke_tool`, compact metadata search with tags/keywords, `ToolFilter` per-question visibility, `catalog.middleware()` for `create_agent`, direct `search/load/ainvoke_tool/fork/render_prompt` helpers |
 | **Typed nodes** | Signature-based inputs/outputs, Pydantic boundary coercion, explicit `Channel`/`Relate`, `typed_router` for typed conditional edges with auto `path_map`/validation, `@assistant_state` decorator for provenance/outbox channels, raw-node escape hatches; `TypedGraph` aliases `@tg.node`/`@tg.router`, native node options (`metadata`, `retry_policy`, `timeout`, ...), `tg.chain(...)`, `tg.contracts()` with nested type schema registry; `/contracts/` type inspector (`Fields` / `JSON Schema` / `Used by`) |
 | **Dependency injection** | `ResourceRegistry`, values/overrides, run/call-scoped factories, `Injected`, FastAPI-style `Depends(provider)` with nested dependencies, sync/async yield cleanup (`resource_scope`/`aresource_scope`), `ResourceKey`, `context_schema` |
@@ -290,7 +313,7 @@ uv build
 ## Examples
 
 Start with [`examples/README.md`](examples/README.md) — clone-and-run commands
-for every example and the 7-stage offline tour:
+for every example and the 8-stage offline tour:
 
 ```bash
 uv sync --all-extras
@@ -303,7 +326,8 @@ uv run python -m examples.tour --web
 | [`examples/tour`](examples/tour/README.md) | 8 runnable stages: `create_agent`, HITL, `TypedGraph`/contracts/artifact flow, `ToolCatalog`, DI/budgets, traces/evals, existing FastAPI embedding, MCP |
 | [`examples/agent_quickstart`](examples/agent_quickstart/README.md) | Offline LangChain `create_agent` + `@tool` + `HumanInTheLoopMiddleware` + `ChatAssistant.from_agent` quickstart using a scripted LangChain model |
 | [`examples/existing_fastapi`](examples/existing_fastapi/README.md) | Embedding langtyped chat, contracts, traces and HITL into an existing FastAPI app with host auth, lifespan and per-request `Depends` overrides |
-| [`examples/support_chat`](examples/support_chat/README.md) | FastAPI web chat, typed refund workflow, HITL manager approval, `@assistant_state`, `typed_router`, provenance, trace dashboard |
+| [`examples/support`](examples/support/README.md) | **Flagship Northstar Support**: `compose_state` + `TypedGraph` fan-out with traced `KnowledgeBase` policy retrieval, deterministic refunds, decision-hash/TTL-bound manager approval (`stale`/`expired`), idempotent outbox refund ledger, audit receipts, guarded optional LLM polish, custom trace columns, scenarios gate and full FastAPI console |
+| [`examples/support_chat`](examples/support_chat/README.md) | Minimal FastAPI web chat, typed refund workflow, HITL manager approval, `@assistant_state`, `typed_router`, provenance, trace dashboard |
 | [`examples/devops`](examples/devops/README.md) | Product-shaped ops assistant: specialist routing, clarify/approval HITL, guardrails, roles, outbox memory, custom frontend, optional DeepSeek/OpenRouter via LangChain `ChatOpenAI` from `.env` |
 | [`examples/knowledge_rag`](examples/knowledge_rag/README.md) | RAG block + assistant: markdown/connector sync → chunks → LangChain embeddings → hybrid index → context/tool → retrieval + RAG evals + traces; FastAPI SSE chat with citations and `/knowledge` UI |
 | [`examples/langchain_agent`](examples/langchain_agent/README.md) | LangChain `create_agent` wrapped in `typed_node`/`TypedGraph` with nested traces + record/replay |
@@ -315,7 +339,8 @@ Web examples need the optional `web` extra:
 
 ```bash
 uv sync --all-extras
-uv run python -m examples.support_chat   # http://127.0.0.1:8000
+uv run python -m examples.support        # http://127.0.0.1:8000 (flagship)
+uv run python -m examples.support_chat   # http://127.0.0.1:8000 (minimal)
 uv run python -m examples.devops         # http://127.0.0.1:8000
 uv run python -m examples.knowledge_rag --web    # RAG chat console
 uv run python -m examples.langchain_agent

@@ -61,6 +61,36 @@ graph = builder.compile()
   `@assistant_state(...)`) without replacing the graph.
 - Inspect with `tg.contracts()` or `langtyped contracts module:tg --json`.
 
+## Compose state schemas
+
+Keep state a native `TypedDict` / `AgentState`; compose channels and plugin
+state schemas with `compose_state` / `agent_state`:
+
+```python
+from langtyped import (
+    StateExtension, StateFieldSpec, agent_state, append_reducer,
+    compose_state, outbox, provenance,
+)
+
+class TodoExtension(StateExtension):
+    namespace = "todo"
+    def fields(self):
+        return {"items": StateFieldSpec(list[str], metadata=(append_reducer,))}
+
+State = compose_state(MyState, provenance(limit=20), outbox(), TodoExtension(), PluginSchema)
+AgentState = agent_state(provenance(limit=20), outbox(), PluginSchema, response_format=Reply)
+graph = create_agent(..., state_schema=AgentState, response_format=Reply)
+```
+
+- `StateFieldSpec(annotation, required=False, metadata=(...))`; `required=None`
+  follows base `total=`. `namespace` prefixes fields as `namespace__field`.
+- Pass plugin `TypedDict` schemas directly or via
+  `TypedDictExtension(schema, namespace=...)`.
+- Duplicate identical fields are idempotent; differing definitions raise
+  `ContractError`. `@assistant_state` wraps built-in `provenance()`/`outbox()`.
+- `agent_state` preserves LangChain `AgentState` fields and composes with
+  middleware `state_schema`; requires the `langchain` extra.
+
 ## Embed in an existing FastAPI app
 
 Keep the host app's routes, auth, middleware, static files, `/docs` and

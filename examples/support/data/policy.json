@@ -1,0 +1,8 @@
+{
+  "version": "2026.01",
+  "window_days": 30,
+  "approval_threshold_cents": 20000,
+  "currency": "USD",
+  "approval_ttl_seconds": 900,
+  "excerpt": "Refunds are available within 30 days of delivery for delivered orders. Refunds above $200.00 require manager approval, and approval requests expire after 15 minutes."
+}

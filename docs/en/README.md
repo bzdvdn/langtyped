@@ -19,7 +19,7 @@ Studio/Server compatibility stay native.
 | --- | --- |
 | [Tour](tour.md) | Guided path from a 15-line `create_agent` app to `TypedGraph`, ToolCatalog, DI, budgets, tracing/evals and FastAPI embedding |
 | [Quickstart](quickstart.md) | Install, first `typed_node` graph, `TypedGraph`, `@assistant_state`, provenance, outbox, tracing, evals, FastAPI chat and Knowledge/RAG |
-| [Guide](guide.md) | Complete reference for `typed_node`, `TypedGraph`, `typed_router`, `@assistant_state`, DI, channels, provenance, hashing, replay, outbox, `ChatAssistant`/web routers, ToolCatalog and MCP |
+| [Guide](guide.md) | Complete reference for `typed_node`, `TypedGraph`, `typed_router`, `@assistant_state`, state composition (`compose_state`/`agent_state`), DI, channels, provenance, hashing, replay, outbox, `ChatAssistant`/web routers, ToolCatalog and MCP |
 | [Operations](operations.md) | Tracing (SQLite/PostgreSQL), FastAPI trace/knowledge dashboards, OTLP, evals/gates, CLI, security and trust boundaries |
 | [Knowledge / RAG](knowledge.md) | `KnowledgeBase`, documents/chunkers, GitLab/S3/Confluence/filesystem/HTTP connectors + retry/sync, PDF/Office extractors, LangChain embeddings + cache, SQLite/in-memory + LangChain vector store indexes, MMR/rerank, retrieval + RAG evals, sync job ledger, `/knowledge` UI, assistant example, tracing |
 | [Migration](migration.md) | Incremental migration from plain `StateGraph` nodes to `typed_node` |

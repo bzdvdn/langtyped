@@ -137,6 +137,26 @@ app = tg.fastapi(input_model=Question, output_field="answer", title="Typed app")
 Откройте `/contracts/`: поля состояния, входы/выходы узлов, рёбра, ресурсы и
 кликабельные структуры типов (`Fields` / `JSON Schema` / `Used by`).
 
+### Композиция state с плагинами и расширениями
+
+Оставляйте state нативным `TypedDict`; объединяйте переиспользуемые расширения
+или state-схемы плагинов вместо ручного редактирования или замены:
+
+```python
+from langtyped import agent_state, compose_state, outbox, provenance
+
+State = compose_state(
+    State,
+    provenance(limit=20),
+    outbox(),
+    PluginState,  # TypedDict-схема плагина или StateExtension
+)
+# Для create_agent(..., state_schema=...):
+AgentState = agent_state(provenance(limit=20), outbox(), PluginState)
+```
+
+Смотрите [Руководство](guide.md) §16.
+
 ## 4. DI, бюджеты и durable-эффекты
 
 Внедряйте зависимости через FastAPI-style `Depends` вместо глобальных

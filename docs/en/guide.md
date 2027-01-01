@@ -696,8 +696,8 @@ session_id=None)` lists unresolved questions from `ChatSessionStore.list_pending
 with thread/session/kind/request/message/created_at.
 
 Frontends live in each example (`StaticFiles(...)`); the framework does not
-impose a UI. See `examples/support_chat` and `examples/devops` for complete
-FastAPI apps.
+impose a UI. See `examples/support` (flagship), `examples/support_chat` and
+`examples/devops` for complete FastAPI apps.
 
 ### Turning a trace into an eval case
 
@@ -1005,3 +1005,114 @@ to resume and receive the final `reply`. The graph keeps its checkpointer and
 native interrupt semantics. When embedding in an existing ASGI host, mount
 `server.streamable_http_app()` together with its lifespan; core imports stay
 free of `mcp` until one of these methods is called.
+
+## 16. Composable state schemas (`compose_state`, `agent_state`)
+
+LangGraph state stays a native `TypedDict` with `Annotated` reducers.
+`compose_state(...)` and `agent_state(...)` are composition helpers: they merge
+your base schema with reusable `StateExtension` objects (including plugin state
+schemas) and return a normal `TypedDict` usable with `TypedGraph`, `typed_node`,
+checkpointers, Studio and LangChain middleware.
+
+```python
+from typing import TypedDict
+
+from langtyped import (
+    StateExtension,
+    StateFieldSpec,
+    append_reducer,
+    compose_state,
+    outbox,
+    provenance,
+)
+
+
+class ChatState(TypedDict, total=False):
+    question: Question
+    answer: Answer
+
+
+class TodoExtension(StateExtension):
+    namespace = "todo"
+
+    def fields(self):
+        return {
+            "items": StateFieldSpec(list[str], metadata=(append_reducer,)),
+            "active": StateFieldSpec(bool),
+        }
+
+
+State = compose_state(
+    ChatState,
+    provenance(limit=20),
+    outbox(),
+    TodoExtension(),
+)
+tg = TypedGraph(State)
+```
+
+- `StateExtension.fields()` returns `{field_name: StateFieldSpec}` (a plain
+  annotation value is also accepted). `StateFieldSpec(annotation, required=...,
+  metadata=(...))`; `required` defaults to `False` (optional extension field),
+  `True` makes it required, `None` follows the base TypedDict `total=`.
+- `namespace = "todo"` prefixes fields as `todo__items` / `todo__active`.
+- Base fields, `total`, `Required`/`NotRequired`, module/name/docstring and
+  reducer metadata are preserved. Duplicate field names with identical
+  definitions are idempotent; differing definitions raise `ContractError`.
+  Invalid names/namespaces raise `ContractError`; non-TypedDict bases raise
+  `TypeError`.
+- A plugin TypedDict state schema can be passed directly
+  (`compose_state(ChatState, PluginState)`) or as
+  `TypedDictExtension(PluginState, namespace="plugin")`; its required/optional
+  metadata and reducers are preserved.
+- Built-in extension factories:
+  - `provenance(mode=True | "inline" | "sidecar", *, limit=100, reducer=None, store=None)`
+    — same semantics as `@assistant_state` provenance; sidecar mode opens the
+    store at composition time;
+  - `outbox(enabled=True, *, limit=None)` — hidden outbox channel, optional
+    bounded dispatched tombstones via `limit=N`.
+- `@assistant_state(...)` remains a convenience wrapper over
+  `ProvenanceExtension`/`OutboxExtension`; it still replaces/drops reserved
+  internal channels and preserves existing behavior. `compose_state` keeps
+  conflicts strict instead of silently replacing fields.
+- Hidden built-in channels carry `SkipJsonSchema` and stay out of generated
+  JSON input/output schemas while remaining in state/checkpoints for
+  provenance/outbox queries.
+
+### LangChain `create_agent` integration
+
+`agent_state(...)` starts from LangChain's `AgentState` (preserving `messages`,
+`jump_to`, `structured_response` and their reducers), optionally merges an
+explicit `base=` user TypedDict (base fields win conflicts against
+`AgentState`), applies extensions, and optionally specializes
+`structured_response` with `response_format=`:
+
+```python
+from langchain.agents import create_agent
+from langgraph.checkpoint.memory import InMemorySaver
+from langtyped import agent_state, outbox, provenance
+
+State = agent_state(
+    provenance(limit=20),
+    outbox(),
+    TodoExtension(),
+    response_format=Reply,
+    name="SupportAgentState",
+)
+graph = create_agent(
+    model,
+    tools=[...],
+    state_schema=State,
+    response_format=Reply,
+    checkpointer=InMemorySaver(),
+    middleware=[...],
+)
+```
+
+- Extensions can be positional or passed as `extensions=[...]` (not both).
+- `create_agent` still merges middleware `state_schema` fields (for example
+  `TodoListMiddleware` adds `todos`); LangGraph checkpointing, native
+  `Command`/`interrupt` and structured output remain unchanged.
+- Hidden langtyped channels stay hidden from the compiled graph's input/output
+  JSON schema; plugin extension fields and reducers work in middleware hooks.
+- `agent_state` imports LangChain lazily and requires the `langchain` extra.

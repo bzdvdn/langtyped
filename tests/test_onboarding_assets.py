@@ -5,6 +5,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 RECIPES = (
     "typed_node",
+    "compose_state",
+    "agent_state",
     "LangtypedIntegration",
     "HumanInTheLoopMiddleware",
     "langtyped check",
@@ -31,6 +33,7 @@ def test_bilingual_docs_document_mcp_and_agent_scaffold() -> None:
     for lang in ("en", "ru"):
         guide = (ROOT / "docs" / lang / "guide.md").read_text()
         assert "## 15." in guide
+        assert "## 16." in guide
         assert "assistant.mcp()" in guide
         assert "tg.mcp(" in guide
         assert "AGENTS.md" in guide

@@ -281,6 +281,32 @@ graph = builder.compile()
 Use `@assistant_state(provenance_limit=20, outbox=True)` on `State` for
 provenance/outbox; use `typed_router` for typed conditional edges.
 
+## State schemas (compose_state / agent_state)
+
+Keep native LangGraph `TypedDict` state. Compose langtyped channels or plugin
+state schemas instead of hand-editing state classes:
+
+```python
+from langtyped import (
+    StateExtension,
+    StateFieldSpec,
+    agent_state,
+    append_reducer,
+    compose_state,
+    outbox,
+    provenance,
+)
+
+State = compose_state(MyState, provenance(limit=20), outbox(), PluginSchema)
+AgentState = agent_state(provenance(limit=20), outbox(), response_format=Reply)
+graph = create_agent(model, tools=[...], state_schema=AgentState, response_format=Reply)
+```
+
+Plugin `TypedDict` schemas can be passed directly or via
+`TypedDictExtension(schema, namespace=...)`; different definitions of the same
+field raise `ContractError`. `@assistant_state` remains available as a
+convenience wrapper over `provenance()`/`outbox()`.
+
 ## HITL approvals
 
 Gate sensitive tools with LangChain's middleware:

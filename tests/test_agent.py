@@ -333,6 +333,8 @@ def test_cli_new_demo_doctor_and_agent_scaffold(
     for marker in (
         "create_agent",
         "typed_node",
+        "compose_state",
+        "agent_state",
         "HumanInTheLoopMiddleware",
         "LangtypedIntegration",
         "Scenario",

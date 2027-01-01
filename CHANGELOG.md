@@ -39,6 +39,17 @@ Initial public release.
     provenance/outbox channels with reducers while preserving fields, `total`,
     `Required`/`NotRequired`, class name/module/docstring; supports bounded or
     unbounded provenance, custom provenance reducers, and `outbox=True/False`.
+  - Composable state schemas: `compose_state(base, *extensions)` and
+    `agent_state(*extensions, base=, response_format=)` merge native
+    `TypedDict`/LangChain `AgentState` schemas with `StateExtension` /
+    `StateFieldSpec` fields, reducers, required/optional metadata and optional
+    namespace prefixes; plugin `TypedDict` schemas compose directly or via
+    `TypedDictExtension(..., namespace=...)`. Built-in `provenance()`/`outbox()`
+    extensions back `@assistant_state`; duplicate identical definitions are
+    idempotent, differing definitions raise `ContractError`, hidden channels
+    remain `SkipJsonSchema`. `agent_state` works with
+    `create_agent(state_schema=...)`, structured output and middleware
+    `state_schema` fields.
   - Python 3.11 compatibility with Pydantic 2.14: `typing.TypedDict` state
     classes are recognized by both typing implementations, `@assistant_state`
     emits `typing_extensions.TypedDict` on 3.11, and state coercion/contract
@@ -322,6 +333,15 @@ Initial public release.
   - `ask` typed `interrupt()` and `emit`/`parse_event` custom stream events.
 
 - **Examples**
+  - `examples/support` (flagship Northstar Support): parallel `TypedGraph`
+    fan-out for order + traced `KnowledgeBase` policy retrieval, deterministic
+    refund decisions with content-hashed `decision_hash` and stable
+    `refund:<order_id>` key, decision-bound/TTL manager approvals with
+    `stale`/`expired`/`rejected` states, idempotent outbox `RefundLedger`,
+    `SupportAssistant` audit receipts (`/api/support/receipt/...`), guarded
+    optional LLM reply polish (fact-token validation/fallback), custom trace
+    columns, web console, CLI demo and `Scenario` gate; tests cover approval
+    binding, ledger idempotency, guarded polish and FastAPI endpoints.
   - `examples/support_chat`: FastAPI support chat, typed refund workflow, HITL
     manager approval, `@assistant_state`, `typed_router`, provenance, trace
     dashboard.

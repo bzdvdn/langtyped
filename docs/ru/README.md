@@ -19,7 +19,7 @@ Studio/Server остаются нативными.
 | --- | --- |
 | [Tour](tour.md) | Пошаговый путь от 15-строчного `create_agent`-приложения до `TypedGraph`, ToolCatalog, DI, бюджетов, трейсов/evals и встраивания в FastAPI |
 | [Быстрый старт](quickstart.md) | Установка, первый граф с `typed_node`, `TypedGraph`, `@assistant_state`, provenance, outbox, tracing, evals, FastAPI-чат и Knowledge/RAG |
-| [Руководство](guide.md) | Полный справочник по `typed_node`, `TypedGraph`, `typed_router`, `@assistant_state`, DI, каналам, provenance, хэшированию, replay, outbox, `ChatAssistant`/web-роутерам, ToolCatalog и MCP |
+| [Руководство](guide.md) | Полный справочник по `typed_node`, `TypedGraph`, `typed_router`, `@assistant_state`, композиции state (`compose_state`/`agent_state`), DI, каналам, provenance, хэшированию, replay, outbox, `ChatAssistant`/web-роутерам, ToolCatalog и MCP |
 | [Эксплуатация](operations.md) | Tracing (SQLite/PostgreSQL), FastAPI trace/knowledge dashboards, OTLP, evals/gates, CLI, безопасность и границы доверия |
 | [Knowledge / RAG](knowledge.md) | `KnowledgeBase`, документы/чанкеры, коннекторы GitLab/S3/Confluence/filesystem/HTTP + retry/синхронизация, PDF/Office extractors, LangChain embeddings + кэш, SQLite/in-memory + LangChain vector store индексы, MMR/rerank, оценка retrieval + RAG, журнал sync-задач, `/knowledge` UI, пример ассистента, tracing |
 | [Миграция](migration.md) | Пошаговая миграция с обычных узлов `StateGraph` на `typed_node` |

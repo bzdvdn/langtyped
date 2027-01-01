@@ -691,7 +691,7 @@ HITL-инбокс: `ChatAssistant.pending_questions(session_id=None)` отдаё
 request/message/created_at.
 
 Фронтенд находится в каждом примере (`StaticFiles(...)`); фреймворк не
-навязывает UI. Полные FastAPI-приложения — в `examples/support_chat` и
+навязывает UI. Полные FastAPI-приложения — в `examples/support` (флагман), `examples/support_chat` и
 `examples/devops`.
 
 ### Превращение трейса в eval-кейс
@@ -1004,3 +1004,115 @@ HITL по MCP — это два вызова: `chat` возвращает `statu
 checkpointer и нативную семантику `interrupt`. При встраивании в существующий
 ASGI-хост монтируйте `server.streamable_http_app()` вместе с его lifespan;
 core-импорты не тянут `mcp`, пока не вызван один из этих методов.
+
+## 16. Композируемые state-схемы (`compose_state`, `agent_state`)
+
+Состояние LangGraph остаётся нативным `TypedDict` с `Annotated`-reducer'ами.
+`compose_state(...)` и `agent_state(...)` — хелперы композиции: они объединяют
+базовую схему с переиспользуемыми `StateExtension` (включая state-схемы
+плагинов) и возвращают обычный `TypedDict`, пригодный для `TypedGraph`,
+`typed_node`, checkpointer'ов, Studio и middleware LangChain.
+
+```python
+from typing import TypedDict
+
+from langtyped import (
+    StateExtension,
+    StateFieldSpec,
+    append_reducer,
+    compose_state,
+    outbox,
+    provenance,
+)
+
+
+class ChatState(TypedDict, total=False):
+    question: Question
+    answer: Answer
+
+
+class TodoExtension(StateExtension):
+    namespace = "todo"
+
+    def fields(self):
+        return {
+            "items": StateFieldSpec(list[str], metadata=(append_reducer,)),
+            "active": StateFieldSpec(bool),
+        }
+
+
+State = compose_state(
+    ChatState,
+    provenance(limit=20),
+    outbox(),
+    TodoExtension(),
+)
+tg = TypedGraph(State)
+```
+
+- `StateExtension.fields()` возвращает `{field_name: StateFieldSpec}` (простое
+  значение-аннотация тоже допускается). `StateFieldSpec(annotation,
+  required=..., metadata=(...))`; `required` по умолчанию `False` (опциональное
+  поле расширения), `True` делает поле обязательным, `None` следует `total=`
+  базового TypedDict.
+- `namespace = "todo"` добавляет префикс полям: `todo__items` / `todo__active`.
+- Поля базы, `total`, `Required`/`NotRequired`, module/name/docstring и
+  метаданные reducer'ов сохраняются. Дубли одного поля с одинаковым
+  определением идемпотентны; разные определения дают `ContractError`.
+  Некорректные имена/namespace — `ContractError`; база не TypedDict — `TypeError`.
+- TypedDict-схему плагина можно передать напрямую
+  (`compose_state(ChatState, PluginState)`) или через
+  `TypedDictExtension(PluginState, namespace="plugin")`; обязательность полей и
+  reducer'ы сохраняются.
+- Встроенные фабрики-расширения:
+  - `provenance(mode=True | "inline" | "sidecar", *, limit=100, reducer=None, store=None)`
+    — та же семантика, что у provenance в `@assistant_state`; sidecar-режим
+    открывает store во время композиции;
+  - `outbox(enabled=True, *, limit=None)` — скрытый outbox-канал, опционально с
+    ограниченным числом dispatched-tombstone'ов через `limit=N`.
+- `@assistant_state(...)` остаётся удобной обёрткой над
+  `ProvenanceExtension`/`OutboxExtension`: он по-прежнему заменяет/удаляет
+  зарезервированные внутренние каналы и сохраняет прежнее поведение.
+  `compose_state` обрабатывает конфликты строго и не перезаписывает поля молча.
+- Скрытые встроенные каналы несут `SkipJsonSchema` и не попадают в
+  сгенерированные JSON input/output-схемы, но остаются в state/checkpoints для
+  provenance/outbox-запросов.
+
+### Интеграция с LangChain `create_agent`
+
+`agent_state(...)` начинает с LangChain `AgentState` (сохраняет `messages`,
+`jump_to`, `structured_response` и их reducer'ы), опционально объединяет явную
+пользовательскую TypedDict-базу `base=` (поля базы выигрывают конфликты у
+`AgentState`), применяет расширения и опционально типизирует
+`structured_response` через `response_format=`:
+
+```python
+from langchain.agents import create_agent
+from langgraph.checkpoint.memory import InMemorySaver
+from langtyped import agent_state, outbox, provenance
+
+State = agent_state(
+    provenance(limit=20),
+    outbox(),
+    TodoExtension(),
+    response_format=Reply,
+    name="SupportAgentState",
+)
+graph = create_agent(
+    model,
+    tools=[...],
+    state_schema=State,
+    response_format=Reply,
+    checkpointer=InMemorySaver(),
+    middleware=[...],
+)
+```
+
+- Расширения передаются позиционно или через `extensions=[...]` (не одновременно).
+- `create_agent` по-прежнему сам объединяет `state_schema` middleware (например,
+  `TodoListMiddleware` добавляет `todos`); checkpointing LangGraph, нативные
+  `Command`/`interrupt` и structured output не меняются.
+- Скрытые каналы langtyped не видны во входной/выходной JSON-схеме
+  скомпилированного графа; поля и reducer'ы расширений-плагинов работают в
+  middleware-хуках.
+- `agent_state` лениво импортирует LangChain и требует extra `langchain`.

@@ -50,9 +50,19 @@ LangGraph-графов.** Основная единица авторского A
   авто-`path_map`/валидацией маршрутов из `Literal`/str `Enum`) +
   `tg.chain(...)`, нативные делегаты `add_edge`, `add_conditional_edges`,
   `compile`, `contracts()`/`contracts_json()`, `chat()`, `fastapi()`, `mcp()`,
-  `test_client()`. Outbox-диспетчеры регистрируются по
+  `test_client()`.
+  Outbox-диспетчеры регистрируются по
   `action.kind` с опциональным default; `dispatch`, `drain_outbox[_sync]`,
   `retry_failed` делегируют outbox-хелперам.
+- **Композиция состояния.** `compose_state(base, *extensions)` и
+  `agent_state(*extensions, base=, response_format=)` объединяют нативные
+  TypedDict-схемы с `StateExtension.fields()/StateFieldSpec` (и
+  `TypedDictExtension` для TypedDict-схем плагинов), сохраняя total/required,
+  reducer'ы и скрытые `SkipJsonSchema`-каналы. Одинаковые дубли полей
+  идемпотентны, разные определения дают `ContractError`. `@assistant_state` —
+  обёртка над встроенными `ProvenanceExtension`/`OutboxExtension`;
+  `agent_state` строится поверх LangChain `AgentState`, а `create_agent`
+  объединяет его со state-схемами middleware.
 - **Provenance opt-in.** `@assistant_state(provenance_limit=n)` на `TypedDict`
   (или ручное поле
   `__langtyped_provenance__: Annotated[list[dict[str, Any]], provenance_reducer]`)
@@ -123,6 +133,11 @@ src/langtyped/
   hashing.py           канонический JSON, content/domain-хэши, transient-поля
   injection/           registry, фабрики, per-run scope, context lookup
   state/               channels/reducers, provenance graph/report,
+                       provenance_store.py / provenance_postgres.py sidecar-
+                       stores; compose.py: StateExtension/StateFieldSpec/
+                       TypedDictExtension/compose_state; extensions.py:
+                       ProvenanceExtension/OutboxExtension + фабрики provenance/
+                       outbox; agent.py: agent_state поверх LangChain AgentState;
                        schema.py: декоратор @assistant_state для TypedDict
   graph/
     typed_graph.py     фасад композиции TypedGraph

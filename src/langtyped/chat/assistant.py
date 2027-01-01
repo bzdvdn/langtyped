@@ -6,7 +6,7 @@ import threading
 import uuid
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Self
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langgraph.types import Command
@@ -189,7 +189,7 @@ class ChatAssistant:
         budget: RunBudget | None = None,
         pricing: Pricing | None = None,
         reply_extractor: Callable[[Mapping[str, Any]], Any] | None = None,
-    ) -> ChatAssistant:
+    ) -> Self:
         """Build a ChatAssistant from a ``TypedGraph`` without manual boilerplate.
 
         Compiles the graph with ``checkpointer`` (defaults to an ephemeral
@@ -271,7 +271,7 @@ class ChatAssistant:
         session_store: ChatSessionStore | str | None = None,
         budget: RunBudget | None = None,
         pricing: Pricing | None = None,
-    ) -> ChatAssistant:
+    ) -> Self:
         """Build an assistant around a LangChain ``create_agent`` graph.
 
         Supplies message-based ``input_builder`` and final-AI/structured

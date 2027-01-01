@@ -137,6 +137,26 @@ app = tg.fastapi(input_model=Question, output_field="answer", title="Typed app")
 Open `/contracts/` to inspect state fields, node inputs/outputs, edges,
 resources and clickable type structures (`Fields` / `JSON Schema` / `Used by`).
 
+### Composing state with plugins and extensions
+
+Keep the state a native `TypedDict`; merge reusable extensions or plugin state
+schemas instead of hand-editing or replacing it:
+
+```python
+from langtyped import agent_state, compose_state, outbox, provenance
+
+State = compose_state(
+    State,
+    provenance(limit=20),
+    outbox(),
+    PluginState,  # TypedDict plugin schema or StateExtension
+)
+# For create_agent(..., state_schema=...):
+AgentState = agent_state(provenance(limit=20), outbox(), PluginState)
+```
+
+See [Guide](guide.md) §16.
+
 ## 4. Add DI, budgets and durable effects
 
 Inject collaborators with FastAPI-style `Depends` instead of passing globals:

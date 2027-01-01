@@ -42,6 +42,7 @@ Run locally with `langtyped dev main:assistant`, create a project with
 
 - **typed_node**: compile typed handlers into native LangGraph nodes with Pydantic boundary coercion, DI (`Depends`, `ResourceRegistry`), `Channel`/`Relate`, `typed_router`, provenance/outbox via `@assistant_state`. See [Guide §1–8](docs/en/guide.md).
 - **Existing FastAPI**: mount `LangtypedIntegration(assistant, contracts=tg, chat_prefix=..., admin_prefix=...)` and `app.include_router(integration.router)` with `compose_lifespan(host_lifespan, integration)`. See [Tour §7](docs/en/tour.md) and [examples/existing_fastapi](examples/existing_fastapi/README.md).
+- **State composition**: keep native `TypedDict`/`AgentState`; `compose_state(MyState, provenance(limit=20), outbox(), MyExtension(), PluginSchema)` and `agent_state(..., base=, response_format=)` merge `StateExtension.fields()/StateFieldSpec` fields, reducers, required/optional metadata, namespaces and plugin `TypedDict` schemas; duplicate identical fields are idempotent, conflicts raise `ContractError`, hidden channels stay `SkipJsonSchema`. See [Guide §16](docs/en/guide.md).
 - **HITL**: use `HumanInTheLoopMiddleware(interrupt_on=...)` with `create_agent` or `ask(..., kind="approval"|"clarify")` in typed nodes; resume with `assistant.answer(thread_id, approved=...)` or `Command(resume=...)`. HTTP endpoints: `/api/chat`, `/api/answer`, `/api/hitl`.
 - **Scenarios, evals and check**: define `langtyped.testing.Scenario(...)`, run suites with `run_scenarios` / `arun_scenarios`, gate everything with `langtyped check main:tg --scenarios main:scenarios --evals evals/qa.json --overall 0.8`. See [Tour §6](docs/en/tour.md) and [examples/eval_config.json](examples/eval_config.json).
 - **ToolCatalog**: base tools stay visible, `DeferredToolGroup` groups stay lazy; built-ins `search_tools`/`load_tools`/`invoke_tool`; `catalog.middleware()` refreshes tools for `create_agent`; direct `search`/`load`/`ainvoke_tool`/`fork`/`render_prompt` helpers. See [Guide §14](docs/en/guide.md).
@@ -66,6 +67,7 @@ Run locally with `langtyped dev main:assistant`, create a project with
 
 - [Tour stages 01–08](examples/tour/README.md): runnable offline path covering create_agent, HITL/structured output, typed graph/contracts/artifact flow, ToolCatalog, DI/budgets, traces/evals, existing FastAPI embedding.
 - [DevOps example](examples/devops/README.md)
+- [Northstar Support flagship](examples/support/README.md): parallel knowledge retrieval, bound/TTL approval, idempotent outbox ledger, audit receipts, guarded LLM polish, FastAPI console + scenarios gate.
 - [Agent quickstart](examples/agent_quickstart/README.md)
 - [Existing FastAPI embedding](examples/existing_fastapi/README.md)
 - [Knowledge/RAG](examples/knowledge_rag/README.md)

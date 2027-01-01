@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .agent import agent_state
 from .channels import (
     DEFAULT_RELATION,
     PROVENANCE_CHANNEL,
@@ -19,6 +20,13 @@ from .channels import (
     sidecar_provenance_reducer,
     snake_case,
     type_label,
+)
+from .compose import StateExtension, StateFieldSpec, TypedDictExtension, compose_state
+from .extensions import (
+    OutboxExtension,
+    ProvenanceExtension,
+    ProvenanceReducer,
+    outbox,
 )
 from .provenance import (
     ArtifactRef,
@@ -40,11 +48,16 @@ from .provenance_store import (
     load_sidecar_records,
     open_provenance_store,
 )
-from .schema import ProvenanceReducer, assistant_state
+from .schema import assistant_state
 
 __all__ = [
     "ArtifactRef",
+    "OutboxExtension",
+    "ProvenanceExtension",
     "ProvenanceReducer",
+    "StateExtension",
+    "StateFieldSpec",
+    "TypedDictExtension",
     "ProvenanceEntry",
     "ProvenanceReport",
     "ReportEdge",
@@ -61,8 +74,10 @@ __all__ = [
     "ProvenanceStore",
     "SqliteProvenanceStore",
     "append_reducer",
+    "agent_state",
     "assistant_state",
     "bounded_provenance_reducer",
+    "compose_state",
     "as_items",
     "build_provenance_graph",
     "canonical_hash",
@@ -71,6 +86,7 @@ __all__ = [
     "load_sidecar_records",
     "make_ref",
     "open_provenance_store",
+    "outbox",
     "provenance_reducer",
     "sidecar_heads",
     "sidecar_ledger",

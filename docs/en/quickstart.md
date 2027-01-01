@@ -219,7 +219,8 @@ and CI gate examples.
 
 ```bash
 uv sync --all-extras   # or: pip install 'langtyped[web]'
-uv run python -m examples.support_chat   # http://127.0.0.1:8000
+uv run python -m examples.support        # flagship support console
+uv run python -m examples.support_chat   # minimal support chat
 uv run python -m examples.devops         # http://127.0.0.1:8000
 ```
 
@@ -245,7 +246,16 @@ use a real DeepSeek or OpenRouter LLM: copy `examples/devops/.env.example` to
 `.env`, set `DEEPSEEK_API_KEY` or `OPENROUTER_API_KEY`, and restart the app (see
 its [README](../../examples/devops/README.md) for all variables).
 
+The flagship [`examples/support`](../../examples/support/README.md) app adds
+parallel knowledge retrieval, decision-hash/TTL-bound approvals, an idempotent
+outbox refund ledger, audit receipts and guarded optional LLM polish on top of
+the same `ChatAssistant`/FastAPI pieces. Run its offline CLI walkthrough with
+`uv run python -m examples.support.demo`; run the contracts/scenarios gate with
+`uv run python -m langtyped.cli check examples.support.scenarios:graph
+--scenarios examples.support.scenarios:SCENARIOS`.
+
 See [Guide](guide.md) §9, [Operations](operations.md), and the
+[`examples/support`](../../examples/support/README.md) /
 [`examples/support_chat`](../../examples/support_chat/README.md) /
 [`examples/devops`](../../examples/devops/README.md) /
 [`examples/langchain_agent`](../../examples/langchain_agent/README.md) apps.
@@ -267,7 +277,25 @@ filesystem, HTTP), extractors, `LangChainVectorStoreIndex`, rerankers,
 `evaluate_rag`, the `/knowledge` dashboard page and the
 [`examples/knowledge_rag`](../../examples/knowledge_rag/README.md) assistant.
 
-## 8. MCP server (`mcp` extra)
+## 8. Composable state (`compose_state` / `agent_state`)
+
+Merge langtyped channels, plugin state schemas and reusable extensions while
+keeping a native LangGraph `TypedDict`:
+
+```python
+from langtyped import agent_state, compose_state, outbox, provenance
+
+State = compose_state(ChatState, provenance(limit=20), outbox(), PluginState)
+AgentState = agent_state(provenance(limit=20), outbox(), response_format=Reply)
+```
+
+`State` works with `TypedGraph`/`typed_node`; pass `AgentState` to
+`create_agent(..., state_schema=AgentState)`. Custom plugins implement
+`StateExtension.fields()` and `StateFieldSpec`; existing plugin TypedDicts can
+be passed directly or via `TypedDictExtension(..., namespace=...)`. See
+[Guide](guide.md) §16.
+
+## 9. MCP server (`mcp` extra)
 
 The same assistant or `TypedGraph` can be exposed over MCP without replacing
 HTTP routers:

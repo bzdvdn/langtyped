@@ -219,7 +219,8 @@ OTLP, evals, `Gate`/`BaselineGate` и CLI.
 
 ```bash
 uv sync --all-extras   # или: pip install 'langtyped[web]'
-uv run python -m examples.support_chat   # http://127.0.0.1:8000
+uv run python -m examples.support        # flagship support console
+uv run python -m examples.support_chat   # minimal support chat
 uv run python -m examples.devops         # http://127.0.0.1:8000
 ```
 
@@ -246,7 +247,16 @@ app.mount("/", StaticFiles(directory="web", html=True), name="web")
 `OPENROUTER_API_KEY` и перезапустите приложение (все переменные — в его
 [README](../../examples/devops/README.md)).
 
+Флагманский пример [`examples/support`](../../examples/support/README.md)
+добавляет параллельный retrieval политики, approval с привязкой к hash/TTL,
+идемпотентный outbox-ledger возвратов, audit receipts и опциональный LLM-полиш с
+проверкой фактов поверх тех же `ChatAssistant`/FastAPI-частей. Офлайн CLI-прогон:
+`uv run python -m examples.support.demo`; contracts/scenarios gate:
+`uv run python -m langtyped.cli check examples.support.scenarios:graph
+--scenarios examples.support.scenarios:SCENARIOS`.
+
 Подробнее: [Руководство](guide.md) §9, [Эксплуатация](operations.md) и примеры
+[`examples/support`](../../examples/support/README.md),
 [`examples/support_chat`](../../examples/support_chat/README.md),
 [`examples/devops`](../../examples/devops/README.md),
 [`examples/langchain_agent`](../../examples/langchain_agent/README.md).
@@ -268,7 +278,25 @@ Confluence, filesystem, HTTP), extractors, `LangChainVectorStoreIndex`,
 реранкеры, `evaluate_rag`, страница `/knowledge` и
 [`examples/knowledge_rag`](../../examples/knowledge_rag/README.md).
 
-## 8. MCP-сервер (extra `mcp`)
+## 8. Композируемое состояние (`compose_state` / `agent_state`)
+
+Объединяйте каналы langtyped, state-схемы плагинов и переиспользуемые
+расширения, сохраняя нативный `TypedDict` LangGraph:
+
+```python
+from langtyped import agent_state, compose_state, outbox, provenance
+
+State = compose_state(ChatState, provenance(limit=20), outbox(), PluginState)
+AgentState = agent_state(provenance(limit=20), outbox(), response_format=Reply)
+```
+
+`State` работает с `TypedGraph`/`typed_node`; передавайте `AgentState` в
+`create_agent(..., state_schema=AgentState)`. Плагины реализуют
+`StateExtension.fields()` и `StateFieldSpec`; существующие TypedDict-схемы
+плагинов можно передать напрямую или через
+`TypedDictExtension(..., namespace=...)`. Смотрите [Руководство](guide.md) §16.
+
+## 9. MCP-сервер (extra `mcp`)
 
 Тот же ассистент или `TypedGraph` можно отдать по MCP, не заменяя HTTP-
 роутеры:

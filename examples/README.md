@@ -25,13 +25,27 @@ uv run python -m examples.tour --list
 uv run python -m examples.tour --web        # built-in browser demo on :8000
 ```
 
+## Flagship examples
+
+- [`support`](support/README.md) — **Northstar Support** (recommended flagship
+  reference): parallel order + traced knowledge policy retrieval, deterministic
+  refund decision, bound/TTL manager approvals (`stale`/`expired`), idempotent
+  outbox refund ledger, audit receipts, guarded optional LLM polish, custom
+  trace columns/UI, scenarios gate and API routes.
+
+```bash
+uv run python -m examples.support          # web console http://127.0.0.1:8000
+uv run python -m examples.support.demo     # CLI walkthrough + seeds traces
+```
+
 ## Examples map
 
 | Example | Run | Key | Shows |
 | --- | --- | --- | --- |
 | [tour](tour/README.md) | `uv run python -m examples.tour` | no | 8 runnable stages from `create_agent` to FastAPI + MCP |
 | [agent_quickstart](agent_quickstart/README.md) | `uv run python -m examples.agent_quickstart.demo` | no | offline `create_agent` + `@tool` + `HumanInTheLoopMiddleware` + `ChatAssistant.from_agent` |
-| [support_chat](support_chat/README.md) | `uv run python -m examples.support_chat` | no | typed refund graph, HITL, provenance, trace dashboard |
+| [support](support/README.md) | `uv run python -m examples.support` | optional | **flagship** Northstar Support: parallel knowledge retrieval, bound approval/TTL, outbox ledger, audit receipts, guarded LLM polish, scenarios gate, full web API/UI |
+| [support_chat](support_chat/README.md) | `uv run python -m examples.support_chat` | no | minimal typed refund graph, HITL, provenance, trace dashboard |
 | [devops](devops/README.md) | `uv run python -m examples.devops` | optional | multi-branch ops assistant, RBAC, guardrails, outbox memory, branch-specific responses |
 | [existing_fastapi](existing_fastapi/README.md) | `uv run python -m examples.existing_fastapi.app` | no | embedding chat/contracts/traces/HITL into an existing FastAPI app |
 | [knowledge_rag](knowledge_rag/README.md) | `uv run python -m examples.knowledge_rag --web` | optional | RAG ingestion/search/citations, evals and `/knowledge` UI |

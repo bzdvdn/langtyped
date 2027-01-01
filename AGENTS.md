@@ -101,6 +101,60 @@ graph = builder.compile()
 - Run `langtyped contracts module:tg --json` or `tg.contracts()` to inspect
   state fields, node I/O, edges, resources and nested types.
 
+## Recipe: compose state schemas (`compose_state` / `agent_state`)
+
+Keep LangGraph state a native `TypedDict` (or LangChain `AgentState`). Compose
+langtyped channels, plugin state schemas and reusable extensions instead of
+editing state classes by hand or introducing a custom state runtime.
+
+```python
+from langtyped import (
+    StateExtension,
+    StateFieldSpec,
+    agent_state,
+    append_reducer,
+    compose_state,
+    outbox,
+    provenance,
+)
+
+class TodoExtension(StateExtension):
+    namespace = "todo"
+    def fields(self):
+        return {"items": StateFieldSpec(list[str], metadata=(append_reducer,))}
+
+State = compose_state(
+    MyState,
+    provenance(limit=20),
+    outbox(),
+    TodoExtension(),
+    PluginSchema,  # plugin TypedDict or TypedDictExtension(..., namespace="plugin")
+)
+
+AgentState = agent_state(
+    provenance(limit=20),
+    outbox(),
+    PluginSchema,
+    response_format=Reply,
+    name="SupportAgentState",
+)
+graph = create_agent(..., state_schema=AgentState, response_format=Reply)
+```
+
+- `StateExtension.fields()` returns `{name: StateFieldSpec(annotation,
+  required=..., metadata=(...))}`; `namespace` prefixes as `namespace__field`.
+- `@assistant_state` is a convenience wrapper over built-in
+  `provenance()`/`outbox()` extensions; `compose_state` keeps conflicts strict
+  (`ContractError`), while identical duplicate definitions are idempotent.
+- Plugin TypedDict schemas can be passed directly or via
+  `TypedDictExtension(schema, namespace=...)`.
+- `agent_state` starts from LangChain `AgentState`, preserves
+  `messages`/`jump_to`/`structured_response`, accepts `base=` user TypedDict and
+  `response_format=`, and still works with middleware `state_schema` fields.
+- Hidden provenance/outbox channels stay hidden from JSON schemas; result state
+  remains native LangGraph/TypedDict-compatible.
+- See `docs/en/guide.md` §16 and `tests/test_state_compose.py`.
+
 ## Recipe: embed in an existing FastAPI app
 
 Never replace the host app. Mount composable langtyped routers under your own

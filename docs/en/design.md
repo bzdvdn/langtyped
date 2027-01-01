@@ -51,6 +51,15 @@ replacement graph engine.
   Outbox dispatchers are
   registered by `action.kind` with optional default; `dispatch`,
   `drain_outbox[_sync]`, `retry_failed` delegate to outbox helpers.
+- **State composition.** `compose_state(base, *extensions)` and
+  `agent_state(*extensions, base=, response_format=)` merge native TypedDict
+  schemas with `StateExtension.fields()/StateFieldSpec` (plus pipeline
+  `TypedDictExtension` for plugin TypedDicts) while preserving total/required
+  metadata, reducers and `SkipJsonSchema` hidden channels. Duplicate identical
+  fields are idempotent; differing definitions raise `ContractError`.
+  `@assistant_state` is a wrapper over built-in `ProvenanceExtension`/
+  `OutboxExtension`; `agent_state` composes on LangChain `AgentState` and is
+  merged by `create_agent` with middleware state schemas.
 - **Provenance opt-in.** `@assistant_state(provenance_limit=n)` on a
   `TypedDict` (or manually declaring
   `__langtyped_provenance__: Annotated[list[dict[str, Any]], provenance_reducer]`)
@@ -124,7 +133,11 @@ src/langtyped/
   injection/           registry, factories, per-run scope, context lookup
   state/               channels/reducers, provenance graph/report,
                        provenance_store.py / provenance_postgres.py sidecar
-                       stores, schema.py: @assistant_state TypedDict decorator
+                       stores; compose.py: StateExtension/StateFieldSpec/
+                       TypedDictExtension/compose_state; extensions.py:
+                       ProvenanceExtension/OutboxExtension + provenance/outbox
+                       factories; agent.py: agent_state over LangChain AgentState;
+                       schema.py: @assistant_state TypedDict decorator
   graph/
     typed_graph.py     TypedGraph composition facade
     typed_node.py      thin public typed_node facade + query re-exports
