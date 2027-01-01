@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from langtyped import (
     ChatAssistant,
+    PostgresKnowledgeState,
     PostgresProvenanceStore,
     PostgresSessionStore,
     PostgresTraceStore,
@@ -122,6 +123,41 @@ def test_postgres_provenance_store_and_sidecar(schema: str) -> None:
         assert store.prune(max_age_days=30) >= 0
     finally:
         store.close()
+
+
+def test_postgres_knowledge_state_contract(schema: str) -> None:
+    from langtyped import SyncJob
+
+    state = PostgresKnowledgeState(DSN, schema=schema, table_prefix="kb_")
+    try:
+        state.set_metadata({"embedder": "hash:8"})
+        assert state.metadata() == {"embedder": "hash:8"}
+        state.delete_metadata(["embedder"])
+        assert state.metadata() == {}
+        state.set_listing_fingerprints("docs", {"a.md": "fp-a", "b.md": "fp-b"})
+        assert state.listing_fingerprints("docs") == {"a.md": "fp-a", "b.md": "fp-b"}
+        assert state.source_ids() == ["docs"]
+        job = SyncJob(
+            job_id="job-1",
+            source_id="docs",
+            connector="MemoryConnector",
+            status="success",
+            started_at="2026-01-01T00:00:00+00:00",
+            finished_at="2026-01-01T00:00:01+00:00",
+            duration_ms=1.0,
+            documents=2,
+            chunks=2,
+        )
+        state.record_job(job)
+        assert [item.job_id for item in state.list_jobs("docs")] == ["job-1"]
+        state.delete_source("docs")
+        assert state.listing_fingerprints("docs") == {}
+        assert state.list_jobs("docs") == []
+        state.set_metadata({"x": "y"})
+        state.reset()
+        assert state.metadata() == {}
+    finally:
+        state.close()
 
 
 def test_postgres_trace_store_contract(schema: str) -> None:
