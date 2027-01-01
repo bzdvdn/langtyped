@@ -510,3 +510,31 @@ run untrusted eval configs in privileged CI.
   parallel reducer ordering remain the application's responsibility.
 
 See also `../../SECURITY.md` in the repository root.
+
+## 6. Production logging, metrics and tracing limits
+
+- `configure_app_logging(level="INFO", json=True, service=..., environment=...,
+  version=..., stream=...)` installs one root handler (JSON Serilog-style
+  levels or human format), routes `langtyped`/`uvicorn` loggers to it and is
+  idempotent; `off`/`none`/empty leaves logging untouched. Use
+  `bind_request_fields(...)`/`bind(...)` or
+  `langtyped.web.RequestContextMiddleware` to attach `request_id`, `trace_id`,
+  `uid`, user-agent/client version to every record.
+- `Metrics` + `MetricsTracer` + `CompositeTracer` produce Prometheus counters/
+  histograms (`langtyped_traces_total`, `langtyped_spans_total`,
+  `langtyped_tool_calls_total`, `langtyped_llm_calls_total`, durations and
+  custom metrics); `create_metrics_router(metrics)` serves `/metrics`.
+  `create_chat_app(..., metrics=metrics)` mounts it, and readiness is available
+  at `/api/ready` (active-run count, never user data).
+- `TraceLimits` caps spans/LLM calls/payload characters and sets
+  `metadata.trace_truncated`; `Tracer(background=True)` buffers writes on a
+  worker thread — always call `tracer.flush()` / `await tracer.aclose()` on
+  shutdown (lifespans should flush tracers before closing the store).
+- `Tracer(scope=...)` + `TraceStore(scope=...)`/`query_traces(scope=...)`
+  separate deployment contours (for example `inner`/`outer` or `mcp:*`) in one
+  shared store. `TraceStore(max_runs=..., max_session_runs=...,
+  column_scan_limit=...)` applies retention/scan limits.
+- `ChatAssistant.turn_timeout` / `RunBudget.max_seconds` enforce hard
+  deadlines; `active_runs()`, `cancel_run(...)`, `shutdown(timeout)` and
+  `drain_in_flight_turns(...)` support readiness, cancellation and graceful
+  shutdown. In-flight errors are isolated and returned as error events.

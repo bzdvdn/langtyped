@@ -341,6 +341,60 @@ Initial public release.
 - **Interaction and streaming helpers**
   - `ask` typed `interrupt()` and `emit`/`parse_event` custom stream events.
 
+- **Production parity (sessions, observability, tools, MCP, knowledge, evals)**
+  - `ChatAssistant`: opt-in `thread_mode="session"` (stable thread id, per-session
+    lock, pending-question guard, prior `turn.state`/`turn.history`, `clear`/
+    `aclear`), request redaction/filtering (`request_filter=`,
+    `exclude_request_keys=`, `persist_context=False`), `reply_metadata_builder`,
+    custom `emit` event preservation, awaited async outbox dispatchers and
+    `outbox_drainer=`, hard `turn_timeout`/`RunBudget.max_seconds` deadlines,
+    `ActiveRun` registry (`active_runs()`, `cancel_run()`, `shutdown()`) and
+    `drain_in_flight_turns()`.
+  - Web transport hooks: JSON chat endpoint (`ChatRoutes.chat`), distinct
+    `message_field`/`chat_message_field`/`stream_message_field`,
+    `sse_encoder` (`SseFrame` named/multi frames), `json_builder`,
+    `history_projector`, `RequestContextMiddleware`, optional readiness router
+    and `metrics=` mounting in `create_chat_app`.
+  - Tool DI: injected parameters (`Inject`/`Depends`/`ResourceKey`/plain classes
+    with `inject_plain_classes=True`) stay hidden from model schemas; sync/async
+    provider cleanup; tool metadata properties (`title`/`group`/`keywords`/
+    `when_to_use`/`mutating`/`requires_approval`/`schema_version`/
+    `max_observation_chars`/`keep_recent_observations`); `use_resources(...)`
+    and `resources=` on `TypedTool`/`ToolCatalog`/`ChatAssistant`. Added
+    `ToolLoopMiddleware` for observation caps/folding/forced final answer.
+  - Observability: dependency-free Prometheus `Metrics` (`counter`/`gauge`/
+    `histogram` + dynamic `increment`/`observe`/`render`),
+    `MetricsTracer`/`create_metrics_router`; `langtyped.logging`
+    (`configure_logging`, `configure_app_logging` with JSON/Serilog levels,
+    `get_logger`, request/turn correlation context, `JSONFormatter`,
+    `ContextFilter`).
+  - Tracing parity: `TraceLimits` enforcement (`max_spans`,
+    `max_llm_calls_per_span`, `max_data_chars`, `trace_truncated`), background
+    `Tracer` writer with `flush()`/`aclose()`, `CompositeTracer` fan-out hooks
+    and observer delivery, `scope` metadata/filtering on stores and web routes,
+    store retention/scan args, and reactifact-compatible `TraceColumn`
+    aliases (`agent=`, `type=`, `direction="read"|"write"`, `scope="run"`) with
+    typed `reads`/`writes` artifact extraction.
+  - Generic MCP: `create_mcp_server` accepts tool sequences and/or assistants,
+    preserves schemas, supports tool DI and `ToolError` mapping;
+    `McpAuthMiddleware`/`McpPrincipal`/`current_mcp_*`/`bind_mcp_principal`
+    generic Bearer auth; `MCPTraceConfig`/`build_mcp_trace_config`/`McpToolCall`/
+    `mcp_columns`/`build_mcp_http_app` standalone tracing with redaction,
+    bounded payloads, `McpToolCall` writes artifacts and JSON error
+    classification.
+  - Knowledge: `DocumentArchive` (`Sqlite`/`Postgres`/`InMemory`) +
+    `ArchiveDocumentStore`, `KnowledgeBase(archive=...)`, `EmbeddingSpec` +
+    `ProviderEmbedder` + `FileEmbeddingCache`, `QdrantIndex` (dense + BM25 +
+    reconcile), `KnowledgeRefresher`/`KnowledgeResources` single-flight shared
+    state.
+  - Testing/evals: `ScenarioLab` (record/replay chat-model wrapping, resource/
+    tool faults and stubs, tracing/tool-call capture, isolated errors,
+    checkpoint-sharing multi-turn sessions), `@scenario`/`collect` registry,
+    `mode_from_env`; dataset-eval compatibility API (`Example`, `Dataset`,
+    `EvalInput`, `Feedback`, `Evaluator`, `aevaluate`/`evaluate_dataset`,
+    `summary_pass_rate`/`summary_mean`, `from_metric`, `assert_eval`).
+  - Docs EN/RU updated for all new public APIs.
+
 - **Examples**
   - `examples/support` (flagship Northstar Support): parallel `TypedGraph`
     fan-out for order + traced `KnowledgeBase` policy retrieval, deterministic

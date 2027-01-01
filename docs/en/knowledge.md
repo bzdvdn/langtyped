@@ -406,3 +406,29 @@ in threads); PDF/Office extraction needs optional extras or a custom
 manual/API/CLI-driven, traced and recorded in the sync job ledger). Custom
 connectors, LangChain provider packages and LangChain vector stores plug in
 without core dependency changes.
+
+## Archive, Qdrant, embedding specs and background refresh
+
+- `DocumentArchive` implementations (`SqliteDocumentArchive`,
+  `PostgresDocumentArchive`, `InMemoryDocumentArchive`) persist complete
+  `Document`s (sections + metadata) by `(source_id, uri)`. Pass
+  `archive=`/`archive_store=` to `KnowledgeBase` to write changed documents
+  during ingestion and reconcile stale URIs; `DocumentArchiveStore`/`Document`
+  expose async `get_document`/`list_documents` and `.id`/`.content` helpers.
+  `build_document_archive(settings_or_kwargs, path=..., dsn=...)` picks
+  Postgres when a DSN is configured, SQLite otherwise.
+- `EmbeddingSpec` (OpenAI-compatible/custom/local or optional LangChain
+  providers) offers `from_mapping`/`from_env`/`build`/`build_required`/
+  `describe`, retries/backoff/pacing and `allow_anonymous` for self-hosted
+  endpoints. `ProviderEmbedder` wraps any embedder with batching and dimension
+  validation; `FileEmbeddingCache` is a persistent shelf cache (alongside
+  `SqliteEmbeddingCache`).
+- `QdrantIndex(url, collection, dimensions=..., api_token=...)` implements the
+  `Indexer` protocol over Qdrant REST: auto-creates the collection, upserts
+  points with source/URI/hash payload fields, supports dense search, BM25
+  keyword search over payloads, `reconcile`, `delete_source`, `document_hashes`
+  and `count`. Drop it into `KnowledgeBase(index=QdrantIndex(...))`.
+- `KnowledgeRefresher(refresh_fn, interval_seconds=..., run_on_start=...)`
+  runs startup/periodic refreshes with a single in-flight lock (`running`,
+  `scheduled`, `last_result`, `last_error`, `aclose()`), suitable for wiring
+  into FastAPI lifespan alongside `/knowledge` sync endpoints.

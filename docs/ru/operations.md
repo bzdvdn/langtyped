@@ -515,3 +515,32 @@ inline report), `baseline_gate`. Коды выхода: `0` успех, `1` пр
   приложения.
 
 См. также `../../SECURITY.md` в корне репозитория.
+
+## 6. Production-логи, метрики и лимиты трассировки
+
+- `configure_app_logging(level="INFO", json=True, service=..., environment=...,
+  version=..., stream=...)` ставит один root-handler (JSON с уровнями в стиле
+  Serilog или человекочитаемый формат), направляет в него `langtyped`/`uvicorn`
+  и идемпотентен; `off`/`none`/пусто оставляет логирование нетронутым.
+  `bind_request_fields(...)`/`bind(...)` или
+  `langtyped.web.RequestContextMiddleware` добавляют в каждую запись
+  `request_id`, `trace_id`, `uid`, user-agent/версию клиента.
+- `Metrics` + `MetricsTracer` + `CompositeTracer` дают Prometheus counters/
+  histograms (`langtyped_traces_total`, `langtyped_spans_total`,
+  `langtyped_tool_calls_total`, `langtyped_llm_calls_total`, длительности и
+  кастомные метрики); `create_metrics_router(metrics)` отдаёт `/metrics`.
+  `create_chat_app(..., metrics=metrics)` монтирует его, readiness доступен на
+  `/api/ready` (число активных ходов без пользовательских данных).
+- `TraceLimits` ограничивает спаны/LLM-вызовы/размер payload и ставит
+  `metadata.trace_truncated`; `Tracer(background=True)` буферизует записи в
+  воркер-потоке — обязательно вызывайте `tracer.flush()` / `await
+  tracer.aclose()` при остановке (lifespan должен сбросить tracer до закрытия
+  store).
+- `Tracer(scope=...)` + `TraceStore(...)`/`query_traces(scope=...)` разделяют
+  контуры развёртывания (например `inner`/`outer` или `mcp:*`) в общем хранилище.
+  `TraceStore(max_runs=..., max_session_runs=..., column_scan_limit=...)` задаёт
+  retention/лимиты сканирования.
+- `ChatAssistant.turn_timeout` / `RunBudget.max_seconds` обеспечивают жёсткие
+  дедлайны; `active_runs()`, `cancel_run(...)`, `shutdown(timeout)` и
+  `drain_in_flight_turns(...)` поддерживают readiness, отмену и graceful
+  shutdown. Ошибки хода изолируются и возвращаются error-событием.

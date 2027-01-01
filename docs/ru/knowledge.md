@@ -407,3 +407,29 @@ uv run python -m examples.knowledge_rag.assistant  # вывод CLI-демо
 вручную/через API/CLI, трассируется и пишется в журнал sync-задач). Кастомные
 коннекторы, LangChain-провайдеры и LangChain vector stores подключаются без
 изменения core-зависимостей.
+
+## Архив, Qdrant, embedding specs и фоновое обновление
+
+- Реализации `DocumentArchive` (`SqliteDocumentArchive`,
+  `PostgresDocumentArchive`, `InMemoryDocumentArchive`) хранят полные
+  `Document` (секции + metadata) по `(source_id, uri)`. Передайте
+  `archive=`/`archive_store=` в `KnowledgeBase`, чтобы записывать изменённые
+  документы при ингестии и удалять устаревшие URI; `DocumentArchiveStore`/
+  `Document` дают async `get_document`/`list_documents` и `.id`/`.content`.
+  `build_document_archive(settings_or_kwargs, path=..., dsn=...)` выбирает
+  Postgres при заданном DSN, иначе SQLite.
+- `EmbeddingSpec` (OpenAI-совместимый/custom/local или опциональные
+  LangChain-провайдеры) поддерживает `from_mapping`/`from_env`/`build`/
+  `build_required`/`describe`, retry/backoff/pacing и `allow_anonymous` для
+  локальных endpoint'ов. `ProviderEmbedder` добавляет батчинг и проверку
+  размерности; `FileEmbeddingCache` — персистентный shelf-кэш (в дополнение к
+  `SqliteEmbeddingCache`).
+- `QdrantIndex(url, collection, dimensions=..., api_token=...)` реализует
+  протокол `Indexer` поверх Qdrant REST: автосоздание коллекции, upsert точек
+  с payload source/URI/hash, dense-поиск, BM25 keyword-поиск по payload,
+  `reconcile`, `delete_source`, `document_hashes`, `count`. Подключается как
+  `KnowledgeBase(index=QdrantIndex(...))`.
+- `KnowledgeRefresher(refresh_fn, interval_seconds=..., run_on_start=...)`
+  запускает стартовое/периодическое обновление с single-flight lock'ом
+  (`running`, `scheduled`, `last_result`, `last_error`, `aclose()`); удобно
+  подключать в FastAPI lifespan рядом с `/knowledge`.
