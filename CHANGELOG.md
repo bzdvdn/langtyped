@@ -393,6 +393,23 @@ Initial public release.
     `mode_from_env`; dataset-eval compatibility API (`Example`, `Dataset`,
     `EvalInput`, `Feedback`, `Evaluator`, `aevaluate`/`evaluate_dataset`,
     `summary_pass_rate`/`summary_mean`, `from_metric`, `assert_eval`).
+  - Production hardening sprint: async-native `KnowledgeBase.aingest`/
+    `aingest_connector` (connector/embedder/index/archive awaited without sync
+    fallback), concurrent `ProviderEmbedder` batches (`max_concurrency` for sync
+    thread pool and async semaphore), `QdrantIndex` memory/SQLite sidecar state
+    (metadata, listing fingerprints, sync jobs), ACL `principals=` filtering
+    and server-side text-index keyword candidates with bounded fallback;
+    `ScenarioLab` real tool stubs/faults on compiled `create_agent` ToolNodes
+    and closure chat-model record/replay without a `ResourceRegistry`;
+    `ChatAssistant` history retention (`session_history_limit`), pending HITL
+    TTL/prune (`pending_ttl_seconds`, `prune_pending()`), unified
+    cancel/timeout terminal event fields and `cancelled`/`timeout` trace
+    statuses; FastMCP context/request metadata propagation
+    (`current_mcp_context`, `current_mcp_request_info`, `bind_mcp_context`)
+    and non-mutating HTTP app construction; enforced `TraceLimits`
+    `max_refs_per_span`/`max_operations_per_span`/`max_decisions`; extended
+    metrics for LLM tokens/cost/errors, tool errors, chat outcomes,
+    budget/timeouts/cancellations, active runs and outbox drains/actions.
   - Docs EN/RU updated for all new public APIs.
 
 - **Examples**

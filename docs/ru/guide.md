@@ -1144,11 +1144,19 @@ graph = create_agent(
   `json_builder`, `history_projector` настраивают SSE-кадры (один или несколько
   именованных `SseFrame`), JSON-ответ и историю. `create_chat_app`/роутер также
   подключают readiness (`/api/ready`) и metrics (`/metrics` при `metrics=`).
+- `ChatAssistant(..., session_history_limit=N)` ограничивает хранимую историю
+  сессии для стандартного/PostgreSQL session store; `pending_ttl_seconds=`
+  истекает устаревшие HITL-вопросы, а `assistant.prune_pending()` удаляет их
+  явно (`InMemorySessionStore`/`PostgresSessionStore` также принимают оба
+  параметра и имеют `prune_pending()`).
 - `ChatAssistant(..., turn_timeout=секунды)` (или `RunBudget.max_seconds`)
   задаёт жёсткий дедлайн: `asyncio.timeout` отменяет поток графа и отдаёт
-  error-событие. `assistant.active_runs()`,
-  `assistant.cancel_run(run_id|session_id|thread_id)` и
-  `await assistant.shutdown(timeout)` открывают реестр активных ходов для
+  error-событие с `data={"timeout": true, "cancelled": false, ...}`. Отмена
+  через `cancel_run(...)` даёт тот же терминальный контракт с
+  `data={"cancelled": true, "cancel_reason": ...}` и статусом трассы
+  `cancelled`; таймаут пишет статус трассы `timeout` и `metadata.timeout=True`.
+  `assistant.active_runs()`, `assistant.cancel_run(run_id|session_id|thread_id)`
+  и `await assistant.shutdown(timeout)` открывают реестр активных ходов для
   readiness/отмены/graceful shutdown. Отдельный помощник —
   `drain_in_flight_turns(assistant, timeout=...)`.
 - Async-outbox dispatcher'ы дожидаются завершения в ходе `ChatAssistant`;
@@ -1176,9 +1184,14 @@ get_logger("worker").info("ready")
 - `Metrics` поддерживает типизированные `counter`/`gauge`/`histogram` и
   динамические `increment`/`observe`/`render`/`reset`; `render_prometheus()`
   отдаёт Prometheus text 0.0.4, `snapshot()` — JSON-safe значения.
-  `MetricsTracer` считает трассы/спаны/инструменты/LLM и длительности, имеет
-  `record_trace`/`on_trace` для `CompositeTracer`. `create_metrics_router`
-  отдаёт `/metrics` без auth; политику доступа задаёт приложение.
+  `MetricsTracer` считает трассы/спаны/инструменты/LLM и длительности, токены
+  LLM (`prompt`/`completion`/`total`) и `cost_usd`, ошибки LLM/инструментов и
+  имеет `record_trace`/`on_trace` для `CompositeTracer`.
+  `ChatAssistant(..., metrics=metrics)` также пишет `chat_turns_total`,
+  `active_runs`, `budget_exceeded_total`, `chat_timeouts_total`,
+  `chat_cancellations_total`, `outbox_drains_total` и `outbox_actions_total`.
+  `create_metrics_router` отдаёт `/metrics` без auth; политику доступа задаёт
+  приложение.
 - `langtyped.logging` даёт `configure_logging(...)`,
   `configure_app_logging(settings_or_kwargs, stream=...)`,
   `get_logger(name)`, `JSONFormatter`/`SerilogJSONFormatter` (уровни в стиле
@@ -1193,7 +1206,9 @@ get_logger("worker").info("ready")
 - `TraceLimits(max_spans=..., max_refs_per_span=..., max_llm_calls_per_span=...,
   max_operations_per_span=..., max_data_chars=..., max_decisions=...)` ограничивает
   трассу; при срабатывании ставится `metadata.trace_truncated=True`, payload'ы
-  обрезаются до `max_data_chars`.
+  обрезаются до `max_data_chars`. Списки `reads`/`writes` спана ограничиваются
+  `max_refs_per_span`, `operations` — `max_operations_per_span`, а `decisions` —
+  `max_decisions` (в спанах и metadata трассы).
 - `Tracer(store, limits=..., background=True, scope="stage:inner")`: фоновые
   записи идут через daemon-воркер (`flush()`, `await aclose()`).
   `CompositeTracer` раздаёт lifecycle-хуки всем sink'ам
@@ -1254,7 +1269,12 @@ app = build_mcp_http_app(server, auth=verifier)  # или McpAuthMiddleware
 - `create_mcp_server` принимает `ChatAssistant`, последовательность
   LangChain/typed-инструментов или оба варианта; схемы инструментов
   сохраняются, DI/ресурсы работают, исключения превращаются в `ToolError`;
-  `build_mcp_http_app(..., auth=...)` собирает streamable HTTP ASGI-приложение.
+  `build_mcp_http_app(..., auth=...)` собирает streamable HTTP ASGI-приложение
+  (не мутируя настройки сервера). Metadata FastMCP `Context` пробрасывается в
+  тело инструмента через `current_mcp_context()`/`current_mcp_request_info()`
+  (и `bind_mcp_context(...)` для тестов), а request id/transport/протокол/
+  клиент/сессия попадают в MCP-трассы. Реальный streamable HTTP endpoint
+  работает end-to-end с `McpAuthMiddleware`/`auth=` и `MCPTraceConfig`.
 - `McpAuthMiddleware(app, verifier=..., required=True, allow_anonymous=False)`
   извлекает `Authorization: Bearer`, принимает sync/async verifier,
   возвращающий `McpPrincipal`/claims mapping/truthy, отвечает 401/403 JSON и
@@ -1277,11 +1297,20 @@ app = build_mcp_http_app(server, auth=verifier)  # или McpAuthMiddleware
 - `EmbeddingSpec` собирает OpenAI-совместимый или опциональный
   LangChain-провайдер (retry/backoff/pacing/анонимный локальный endpoint,
   `from_mapping`, `from_env`, `build`, `build_required`, `describe`);
-  `ProviderEmbedder` добавляет батчинг/проверку размерности;
-  `FileEmbeddingCache` — персистентный shelf-кэш.
-- `QdrantIndex(url, collection, dimensions=..., api_token=...)` реализует sync
-  контракт `Indexer` поверх Qdrant REST (автосоздание коллекции, dense-поиск,
-  keyword BM25 по payload, reconcile, delete, `document_hashes`, `count`);
+  `ProviderEmbedder` добавляет конкурентный батчинг (`max_concurrency`,
+  thread pool для sync и semaphore для async провайдеров) и проверку
+  размерности; `FileEmbeddingCache` — персистентный shelf-кэш.
+- `KnowledgeBase.aingest(...)`/`aingest_connector(...)` нативно асинхронные:
+  listing/fetch коннектора, async embedder, `a*` методы индекса и запись в
+  архив ожидаются без блокировки event loop и без fallback в sync `ingest`.
+- `QdrantIndex(url, collection, dimensions=..., api_token=..., state_path=...)`
+  реализует sync контракт `Indexer` поверх Qdrant REST (автосоздание
+  коллекции, dense-поиск, keyword-поиск через серверный text-index с bounded
+  fallback, reconcile, delete, `document_hashes`, `count`,
+  `source_ids`/`source_counts`). Боковое хранилище memory/SQLite
+  (`state_path=`/`state_index=`) хранит metadata/сигнатуры, listing
+  fingerprints и журнал sync-задач; `acl` в metadata чанка фильтруется через
+  `principals=` в `search`/`keyword_search`.
   `KnowledgeBase(index=QdrantIndex(...))` работает напрямую.
 - `KnowledgeRefresher(refresh_fn, interval_seconds=..., run_on_start=...)`
   сериализует обновления одним asyncio-lock, отдаёт `running`/`scheduled`/
@@ -1315,8 +1344,12 @@ report.assert_passed({"correctness": 1.0})
   record/replay обёрткой chat-моделей (`mode="record"|"replay"`),
   `fail`/`fail_tool`/`stub_tool`, `fail_resource`/`stub_resource` (метод/
   times/when/delay), `run`/`run_sync` и многоходовым `scenario().turn(...)` с
-  общим checkpointer. `@scenario(name=...)`/`collect(modules)` регистрируют
-  сценарии; `mode_from_env()` читает `LANGTYPED_SCENARIO_MODE`/`SCENARIO_MODE`.
+  общим checkpointer. Stub/fault инструментов оборачивает реальные tool-объекты
+  в `ToolNode` скомпилированных `create_agent`-графов (stub text реально
+  возвращается), а record/replay оборачивает chat-модели из замыканий графа
+  даже без `ResourceRegistry`, восстанавливая оригиналы после запуска.
+  `@scenario(name=...)`/`collect(modules)` регистрируют сценарии;
+  `mode_from_env()` читает `LANGTYPED_SCENARIO_MODE`/`SCENARIO_MODE`.
 - Датасетная совместимость `langtyped.evals`: `Example`, `Dataset`
   (`from_list`/`from_file`), `EvalInput`, `Feedback`, `Evaluator`,
   `aevaluate`/`evaluate_dataset`, `summary_pass_rate`/`summary_mean`,

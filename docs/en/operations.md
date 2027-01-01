@@ -522,12 +522,18 @@ See also `../../SECURITY.md` in the repository root.
   `uid`, user-agent/client version to every record.
 - `Metrics` + `MetricsTracer` + `CompositeTracer` produce Prometheus counters/
   histograms (`langtyped_traces_total`, `langtyped_spans_total`,
-  `langtyped_tool_calls_total`, `langtyped_llm_calls_total`, durations and
-  custom metrics); `create_metrics_router(metrics)` serves `/metrics`.
-  `create_chat_app(..., metrics=metrics)` mounts it, and readiness is available
-  at `/api/ready` (active-run count, never user data).
-- `TraceLimits` caps spans/LLM calls/payload characters and sets
-  `metadata.trace_truncated`; `Tracer(background=True)` buffers writes on a
+  `langtyped_tool_calls_total`, `langtyped_llm_calls_total`,
+  `langtyped_llm_tokens_total`, `langtyped_llm_cost_total`,
+  `langtyped_llm_errors_total`, `langtyped_tool_errors_total`, durations and
+  custom metrics); `ChatAssistant` also exports `langtyped_active_runs`,
+  `chat_turns_total`, `budget_exceeded_total`, `chat_timeouts_total`,
+  `chat_cancellations_total`, `outbox_drains_total` and `outbox_actions_total`.
+  `create_metrics_router(metrics)` serves `/metrics`. `create_chat_app(...,
+  metrics=metrics)` mounts it, and readiness is available at `/api/ready`
+  (active-run count, never user data).
+- `TraceLimits` caps spans/LLM calls/payload characters plus per-span
+  `reads`/`writes` refs, `operations` and `decisions` lists (setting
+  `metadata.trace_truncated`); `Tracer(background=True)` buffers writes on a
   worker thread — always call `tracer.flush()` / `await tracer.aclose()` on
   shutdown (lifespans should flush tracers before closing the store).
 - `Tracer(scope=...)` + `TraceStore(scope=...)`/`query_traces(scope=...)`
@@ -535,6 +541,10 @@ See also `../../SECURITY.md` in the repository root.
   shared store. `TraceStore(max_runs=..., max_session_runs=...,
   column_scan_limit=...)` applies retention/scan limits.
 - `ChatAssistant.turn_timeout` / `RunBudget.max_seconds` enforce hard
-  deadlines; `active_runs()`, `cancel_run(...)`, `shutdown(timeout)` and
-  `drain_in_flight_turns(...)` support readiness, cancellation and graceful
+  deadlines; terminal error events carry `timeout=true`/`cancelled=true`
+  (plus `cancel_reason`/`timeout_seconds`) and traces record `timeout` /
+  `cancelled` status. `active_runs()`, `cancel_run(...)`, `shutdown(timeout)`
+  and `drain_in_flight_turns(...)` support readiness, cancellation and graceful
   shutdown. In-flight errors are isolated and returned as error events.
+  `session_history_limit=` bounds stored chat history and
+  `pending_ttl_seconds=`/`prune_pending()` expire stale HITL questions.

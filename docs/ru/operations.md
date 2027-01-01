@@ -527,12 +527,18 @@ inline report), `baseline_gate`. Коды выхода: `0` успех, `1` пр
   `request_id`, `trace_id`, `uid`, user-agent/версию клиента.
 - `Metrics` + `MetricsTracer` + `CompositeTracer` дают Prometheus counters/
   histograms (`langtyped_traces_total`, `langtyped_spans_total`,
-  `langtyped_tool_calls_total`, `langtyped_llm_calls_total`, длительности и
-  кастомные метрики); `create_metrics_router(metrics)` отдаёт `/metrics`.
+  `langtyped_tool_calls_total`, `langtyped_llm_calls_total`,
+  `langtyped_llm_tokens_total`, `langtyped_llm_cost_total`,
+  `langtyped_llm_errors_total`, `langtyped_tool_errors_total`, длительности и
+  кастомные метрики); `ChatAssistant` также отдаёт `langtyped_active_runs`,
+  `chat_turns_total`, `budget_exceeded_total`, `chat_timeouts_total`,
+  `chat_cancellations_total`, `outbox_drains_total` и `outbox_actions_total`.
+  `create_metrics_router(metrics)` отдаёт `/metrics`.
   `create_chat_app(..., metrics=metrics)` монтирует его, readiness доступен на
   `/api/ready` (число активных ходов без пользовательских данных).
-- `TraceLimits` ограничивает спаны/LLM-вызовы/размер payload и ставит
-  `metadata.trace_truncated`; `Tracer(background=True)` буферизует записи в
+- `TraceLimits` ограничивает спаны/LLM-вызовы/размер payload, а также списки
+  `reads`/`writes`, `operations` и `decisions` (ставит
+  `metadata.trace_truncated`); `Tracer(background=True)` буферизует записи в
   воркер-потоке — обязательно вызывайте `tracer.flush()` / `await
   tracer.aclose()` при остановке (lifespan должен сбросить tracer до закрытия
   store).
@@ -541,6 +547,10 @@ inline report), `baseline_gate`. Коды выхода: `0` успех, `1` пр
   `TraceStore(max_runs=..., max_session_runs=..., column_scan_limit=...)` задаёт
   retention/лимиты сканирования.
 - `ChatAssistant.turn_timeout` / `RunBudget.max_seconds` обеспечивают жёсткие
-  дедлайны; `active_runs()`, `cancel_run(...)`, `shutdown(timeout)` и
+  дедлайны; терминальные error-события содержат `timeout=true`/`cancelled=true`
+  (плюс `cancel_reason`/`timeout_seconds`), а трассы пишут статусы `timeout` /
+  `cancelled`. `active_runs()`, `cancel_run(...)`, `shutdown(timeout)` и
   `drain_in_flight_turns(...)` поддерживают readiness, отмену и graceful
   shutdown. Ошибки хода изолируются и возвращаются error-событием.
+  `session_history_limit=` ограничивает историю чата, а
+  `pending_ttl_seconds=`/`prune_pending()` удаляют устаревшие HITL-вопросы.

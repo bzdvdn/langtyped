@@ -1146,9 +1146,19 @@ layer over LangGraph/LangChain; all old defaults stay compatible.
   `SseFrame`s), terminal JSON shape and history shape. `create_chat_app` / the
   router also mount optional readiness (`/api/ready`) and metrics (`/metrics`
   via `metrics=`) routes.
+- `ChatAssistant(..., session_history_limit=N)` bounds stored history per
+  session for the default/PostgreSQL session stores; `pending_ttl_seconds=`
+  expires stale HITL questions and `assistant.prune_pending()` removes them
+  explicitly (`InMemorySessionStore`/`PostgresSessionStore` also accept both
+  options and expose `prune_pending()`).
 - `ChatAssistant(..., turn_timeout=seconds)` (or `RunBudget.max_seconds`)
   enforces a hard deadline; `asyncio.timeout` cancels the in-flight graph
-  stream and yields an error event. `assistant.active_runs()`,
+  stream and yields an error event with
+  `data={"timeout": true, "cancelled": false, ...}`. Cancellation through
+  `cancel_run(...)` yields the same terminal error contract with
+  `data={"cancelled": true, "cancel_reason": ...}` and stores trace status
+  `cancelled`; timeouts store trace status `timeout` with
+  `metadata.timeout=True`. `assistant.active_runs()`,
   `assistant.cancel_run(run_id|session_id|thread_id)` and
   `await assistant.shutdown(timeout)` expose the process-local registry for
   readiness/cancel/graceful shutdown. `drain_in_flight_turns(assistant,
@@ -1178,9 +1188,14 @@ get_logger("worker").info("ready")
 - `Metrics` supports typed `counter`/`gauge`/`histogram` and dynamic
   `increment`/`observe`/`render`/`reset`; `render_prometheus()` emits
   Prometheus text (0.0.4) and `snapshot()` returns JSON-safe values.
-  `MetricsTracer` records trace/span/tool/LLM counters and durations and
-  implements `record_trace`/`on_trace` for `CompositeTracer`. `create_metrics_router`
-  serves `/metrics` without auth; expose it on your own router/auth policy.
+  `MetricsTracer` records trace/span/tool/LLM counters and durations, LLM token
+  usage (`prompt`/`completion`/`total`) and `cost_usd`, LLM/tool errors, and
+  implements `record_trace`/`on_trace` for `CompositeTracer`.
+  `ChatAssistant(..., metrics=metrics)` also records `chat_turns_total`,
+  `active_runs`, `budget_exceeded_total`, `chat_timeouts_total`,
+  `chat_cancellations_total`, `outbox_drains_total` and `outbox_actions_total`.
+  `create_metrics_router` serves `/metrics` without auth; expose it on your own
+  router/auth policy.
 - `langtyped.logging` provides `configure_logging(...)`,
   `configure_app_logging(settings_or_kwargs, stream=...)`,
   `get_logger(name)`, `JSONFormatter`/`SerilogJSONFormatter` (Serilog level
@@ -1195,7 +1210,9 @@ get_logger("worker").info("ready")
 - `TraceLimits(max_spans=..., max_refs_per_span=..., max_llm_calls_per_span=...,
   max_operations_per_span=..., max_data_chars=..., max_decisions=...)` caps a
   trace; dropped spans/data mark `metadata.trace_truncated=True` and payloads
-  are clipped to `max_data_chars`.
+  are clipped to `max_data_chars`. Span `reads`/`writes` lists are capped by
+  `max_refs_per_span`, `operations` by `max_operations_per_span`, and
+  `decisions` lists by `max_decisions` (on spans and trace metadata).
 - `Tracer(store, limits=..., background=True, scope="stage:inner")`; background
   writes use a daemon worker (`flush()`, `await aclose()`). `CompositeTracer`
   fans out lifecycle hooks (`on_generation_start`, `on_llm_delta`,
@@ -1257,7 +1274,12 @@ app = build_mcp_http_app(server, auth=verifier)  # or wrap with McpAuthMiddlewar
 - `create_mcp_server` accepts a `ChatAssistant`, a sequence of LangChain/typed
   tools, or both; tool schemas are preserved, DI/resource resolution works,
   exceptions become clean `ToolError`s, and `build_mcp_http_app(..., auth=...)`
-  builds the streamable HTTP ASGI app.
+  builds the streamable HTTP ASGI app (without mutating the server's settings).
+  FastMCP `Context` metadata is propagated to tool bodies through
+  `current_mcp_context()`/`current_mcp_request_info()` (and
+  `bind_mcp_context(...)` for tests), and request id/transport/protocol/client/
+  session metadata is written into MCP traces. The real streamable HTTP
+  endpoint works end-to-end with `McpAuthMiddleware`/`auth=` and `MCPTraceConfig`.
 - `McpAuthMiddleware(app, verifier=..., required=True, allow_anonymous=False)`
   extracts `Authorization: Bearer`, accepts sync/async verifiers returning a
   `McpPrincipal`/claims mapping/truthy value, returns 401/403 JSON, and binds
@@ -1280,12 +1302,22 @@ app = build_mcp_http_app(server, auth=verifier)  # or wrap with McpAuthMiddlewar
 - `EmbeddingSpec` builds OpenAI-compatible or optional LangChain provider
   embedders (retries/backoff/pacing/anonymous local endpoints, `from_mapping`,
   `from_env`, `build`, `build_required`, `describe`); `ProviderEmbedder` adds
-  batching/dimension validation; `FileEmbeddingCache` is a persistent shelf
-  cache.
-- `QdrantIndex(url, collection, dimensions=..., api_token=...)` implements the
-  sync `Indexer` contract over Qdrant REST (collection auto-create, dense
-  search, keyword BM25 over payloads, reconcile, delete, `document_hashes`,
-  `count`); `KnowledgeBase(index=QdrantIndex(...))` works directly.
+  concurrent batch embedding (`max_concurrency`, thread pool for sync
+  providers and a semaphore for async ones) and dimension validation;
+  `FileEmbeddingCache` is a persistent shelf cache.
+- `KnowledgeBase.aingest(...)`/`aingest_connector(...)` are async-native:
+  connector fetch/listing, async embedders, index `a*` methods and archive
+  writes are awaited without blocking the event loop or falling back to sync
+  `ingest`.
+- `QdrantIndex(url, collection, dimensions=..., api_token=..., state_path=...)`
+  implements the sync `Indexer` contract over Qdrant REST (collection
+  auto-create, dense search, server-side text-index candidate keyword search
+  with bounded fallback, reconcile, delete, `document_hashes`, `count`,
+  `source_ids`/`source_counts`). A memory/SQLite sidecar (`state_path=` /
+  `state_index=`) persists metadata/signatures, listing fingerprints and the
+  sync-job journal; chunk metadata `acl` is filtered by
+  `principals=` on `search`/`keyword_search`. `KnowledgeBase(index=QdrantIndex(...))`
+  works directly.
 - `KnowledgeRefresher(refresh_fn, interval_seconds=..., run_on_start=...)`
   serializes refreshes with one asyncio lock, exposes `running`/`scheduled`/
   `last_result`/`last_error`, and handles cancellation on `aclose()`.
@@ -1316,9 +1348,12 @@ report.assert_passed({"correctness": 1.0})
   with isolated errors, trace capture/tool calls, `mode="record"|"replay"` chat
   model wrapping, `fail`/`fail_tool`/`stub_tool`, `fail_resource`/
   `stub_resource` (per-method/times/when/delay), `run`/`run_sync` and
-  checkpoint-sharing multi-turn `scenario().turn(...)`. `@scenario(name=...)`/
-  `collect(modules)` register scenario functions; `mode_from_env()` reads
-  `LANGTYPED_SCENARIO_MODE`/`SCENARIO_MODE`.
+  checkpoint-sharing multi-turn `scenario().turn(...)`. Tool stubs/faults wrap
+  real tool objects in `ToolNode`s of compiled `create_agent` graphs (stub text
+  is actually returned), and record/replay wraps chat models captured in graph
+  closures even without a `ResourceRegistry`, restoring originals after each
+  run. `@scenario(name=...)`/`collect(modules)` register scenario functions;
+  `mode_from_env()` reads `LANGTYPED_SCENARIO_MODE`/`SCENARIO_MODE`.
 - `langtyped.evals` dataset compatibility adds `Example`, `Dataset`
   (`from_list`/`from_file`), `EvalInput`, `Feedback`, `Evaluator`,
   `aevaluate`/`evaluate_dataset`, `summary_pass_rate`/`summary_mean`,

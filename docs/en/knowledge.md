@@ -180,8 +180,11 @@ report = kb.ingest_connector(gitlab, replace=True, incremental=True)
 print(report)  # documents / chunks / changed / skipped / deleted
 ```
 
-Inside an async app use `await kb.aingest_connector(gitlab)`; the sync method
-raises `ConfigError` if called from a running event loop.
+Inside an async app use `await kb.aingest_connector(gitlab)` (and
+`await kb.aingest(documents)`): both are async-native, awaiting connector
+listing/fetch, async embedders, index `a*` methods and archive writes without
+blocking the event loop or falling back to sync `ingest`. The sync method raises
+`ConfigError` if called from a running event loop.
 
 ```python
 from langtyped import ConfluenceConnector, S3Connector
@@ -420,14 +423,20 @@ without core dependency changes.
 - `EmbeddingSpec` (OpenAI-compatible/custom/local or optional LangChain
   providers) offers `from_mapping`/`from_env`/`build`/`build_required`/
   `describe`, retries/backoff/pacing and `allow_anonymous` for self-hosted
-  endpoints. `ProviderEmbedder` wraps any embedder with batching and dimension
-  validation; `FileEmbeddingCache` is a persistent shelf cache (alongside
-  `SqliteEmbeddingCache`).
-- `QdrantIndex(url, collection, dimensions=..., api_token=...)` implements the
-  `Indexer` protocol over Qdrant REST: auto-creates the collection, upserts
-  points with source/URI/hash payload fields, supports dense search, BM25
-  keyword search over payloads, `reconcile`, `delete_source`, `document_hashes`
-  and `count`. Drop it into `KnowledgeBase(index=QdrantIndex(...))`.
+  endpoints. `ProviderEmbedder` wraps any embedder with concurrent batching
+  (`max_concurrency`; thread pool for sync providers, semaphore for async) and
+  dimension validation; `FileEmbeddingCache` is a persistent shelf cache
+  (alongside `SqliteEmbeddingCache`).
+- `QdrantIndex(url, collection, dimensions=..., api_token=..., state_path=...)`
+  implements the `Indexer` protocol over Qdrant REST: auto-creates the
+  collection, upserts points with source/URI/hash payload fields, supports dense
+  search, server text-index keyword candidates with bounded payload fallback,
+  `reconcile`, `delete_source`, `document_hashes`, `count` and
+  `source_ids`/`source_counts`. Chunk metadata `acl` (string or list) is
+  enforced by `principals=` on `search`/`keyword_search`. The optional
+  memory/SQLite sidecar (`state_path=`/`state_index=`) persists metadata,
+  listing fingerprints and sync jobs across restarts. Drop it into
+  `KnowledgeBase(index=QdrantIndex(...))`.
 - `KnowledgeRefresher(refresh_fn, interval_seconds=..., run_on_start=...)`
   runs startup/periodic refreshes with a single in-flight lock (`running`,
   `scheduled`, `last_result`, `last_error`, `aclose()`), suitable for wiring

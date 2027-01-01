@@ -181,8 +181,11 @@ report = kb.ingest_connector(gitlab, replace=True, incremental=True)
 print(report)  # documents / chunks / changed / skipped / deleted
 ```
 
-В async-приложении используйте `await kb.aingest_connector(gitlab)`; sync-метод
-бросает `ConfigError` при вызове из работающего event loop.
+В async-приложении используйте `await kb.aingest_connector(gitlab)` (и
+`await kb.aingest(documents)`): оба нативно асинхронные — ожидают listing/fetch
+коннектора, async embedder, `a*` методы индекса и запись в архив без блокировки
+event loop и без fallback в sync `ingest`. Sync-метод бросает `ConfigError` при
+вызове из работающего event loop.
 
 ```python
 from langtyped import ConfluenceConnector, S3Connector
@@ -421,13 +424,19 @@ uv run python -m examples.knowledge_rag.assistant  # вывод CLI-демо
 - `EmbeddingSpec` (OpenAI-совместимый/custom/local или опциональные
   LangChain-провайдеры) поддерживает `from_mapping`/`from_env`/`build`/
   `build_required`/`describe`, retry/backoff/pacing и `allow_anonymous` для
-  локальных endpoint'ов. `ProviderEmbedder` добавляет батчинг и проверку
-  размерности; `FileEmbeddingCache` — персистентный shelf-кэш (в дополнение к
-  `SqliteEmbeddingCache`).
-- `QdrantIndex(url, collection, dimensions=..., api_token=...)` реализует
-  протокол `Indexer` поверх Qdrant REST: автосоздание коллекции, upsert точек
-  с payload source/URI/hash, dense-поиск, BM25 keyword-поиск по payload,
-  `reconcile`, `delete_source`, `document_hashes`, `count`. Подключается как
+  локальных endpoint'ов. `ProviderEmbedder` добавляет конкурентный батчинг
+  (`max_concurrency`; thread pool для sync-провайдеров, semaphore для async) и
+  проверку размерности; `FileEmbeddingCache` — персистентный shelf-кэш (в
+  дополнение к `SqliteEmbeddingCache`).
+- `QdrantIndex(url, collection, dimensions=..., api_token=..., state_path=...)`
+  реализует протокол `Indexer` поверх Qdrant REST: автосоздание коллекции,
+  upsert точек с payload source/URI/hash, dense-поиск, keyword-кандидаты через
+  серверный text-index с bounded fallback по payload, `reconcile`,
+  `delete_source`, `document_hashes`, `count`, `source_ids`/`source_counts`.
+  `acl` в metadata чанка (строка или список) проверяется через `principals=` в
+  `search`/`keyword_search`. Опциональное memory/SQLite-хранилище
+  (`state_path=`/`state_index=`) переживает рестарт и хранит metadata,
+  listing fingerprints и sync-задачи. Подключается как
   `KnowledgeBase(index=QdrantIndex(...))`.
 - `KnowledgeRefresher(refresh_fn, interval_seconds=..., run_on_start=...)`
   запускает стартовое/периодическое обновление с single-flight lock'ом
