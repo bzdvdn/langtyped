@@ -1,7 +1,44 @@
-"""Optional MCP adapter: expose a ChatAssistant (or TypedGraph) as MCP tools."""
+"""MCP integration: serve tools/assistants over the optional ``mcp`` extra."""
 
 from __future__ import annotations
 
-from .server import create_mcp_server
+from .auth import (
+    McpAuthMiddleware,
+    McpPrincipal,
+    bearer_token_from_header,
+    bind_mcp_principal,
+    current_mcp_claims,
+    current_mcp_principal,
+    current_mcp_token,
+)
+from .server import build_mcp_http_app, create_mcp_server
+from .tracing import (
+    MCPRequestInfo,
+    McpToolCall,
+    McpToolOutput,
+    MCPTraceConfig,
+    MCPTraceContext,
+    build_mcp_trace_config,
+    classify_mcp_error,
+    mcp_columns,
+)
 
-__all__ = ["create_mcp_server"]
+__all__ = [
+    "MCPRequestInfo",
+    "MCPTraceConfig",
+    "MCPTraceContext",
+    "McpAuthMiddleware",
+    "McpPrincipal",
+    "McpToolCall",
+    "McpToolOutput",
+    "bearer_token_from_header",
+    "bind_mcp_principal",
+    "build_mcp_http_app",
+    "build_mcp_trace_config",
+    "classify_mcp_error",
+    "create_mcp_server",
+    "current_mcp_claims",
+    "current_mcp_principal",
+    "current_mcp_token",
+    "mcp_columns",
+]
