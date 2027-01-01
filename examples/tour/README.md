@@ -1,6 +1,6 @@
 # Runnable tour
 
-Seven small runnable stages. Each works offline with a scripted model or pure
+Eight small runnable stages. Each works offline with a scripted model or pure
 Python, prints what it demonstrates and returns a result dict.
 
 ```bash
@@ -20,6 +20,7 @@ uv run python -m examples.tour --web        # offline chat/traces/contracts app
 | 05 | `stage_05_di_budgets.py` | `Depends(provider)`, `RunBudget`, provenance/state hash |
 | 06 | `stage_06_traces_evals.py` | trace store, artifact flow, `Scenario`, trace→eval case |
 | 07 | `stage_07_existing_fastapi.py` | `LangtypedIntegration` + `compose_lifespan` in a host FastAPI app |
+| 08 | `stage_08_mcp.py` | `tg.mcp()` FastMCP server: `chat` tool + `langtyped://contracts` resource |
 
 Each stage can also be run directly as a module:
 

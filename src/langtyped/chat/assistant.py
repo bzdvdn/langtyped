@@ -586,6 +586,18 @@ class ChatAssistant:
             return ChatEvent(kind="error", message="assistant produced no events")
         return last
 
+    def mcp(self, **kwargs: Any) -> Any:
+        """Expose this assistant as an MCP server (requires ``mcp`` extra).
+
+        Returns a FastMCP server with ``chat`` + ``answer`` tools and a
+        ``langtyped://contracts`` resource when backed by a ``TypedGraph``.
+        Keyword arguments are forwarded to
+        :func:`langtyped.mcp.create_mcp_server`.
+        """
+        from ..mcp import create_mcp_server
+
+        return create_mcp_server(self, **kwargs)
+
     # ------------------------------------------------------------ internals
     def _build_context(self, turn: ChatTurn) -> Any:
         if self.context_builder is None:

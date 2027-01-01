@@ -7,7 +7,8 @@ dashboard; `langchain` for the `create_agent` example and embedding providers;
 `knowledge` (`httpx`), `knowledge-pdf`/`knowledge-office` extractors plus
 `knowledge-s3`/`knowledge-gcs`/`knowledge-azure` for remote source connectors;
 `postgres` (`psycopg`, `langgraph-checkpoint-postgres`) for PostgreSQL tracing,
-chat sessions and LangGraph checkpointers.
+chat sessions and LangGraph checkpointers; `mcp` (`mcp`) for the optional
+FastMCP adapter (`ChatAssistant.mcp()` / `TypedGraph.mcp()`).
 
 ## 1. Product boundary
 
@@ -46,7 +47,7 @@ replacement graph engine.
   `@tg.typed_router`/`@tg.router` (typed conditional-edge path with auto
   `path_map`/route validation from `Literal`/str `Enum`) + `tg.chain(...)`,
   native delegates `add_edge`, `add_conditional_edges`, `compile`,
-  `contracts()`/`contracts_json()`, `chat()`, `fastapi()`, `test_client()`.
+  `contracts()`/`contracts_json()`, `chat()`, `fastapi()`, `mcp()`, `test_client()`.
   Outbox dispatchers are
   registered by `action.kind` with optional default; `dispatch`,
   `drain_outbox[_sync]`, `retry_failed` delegate to outbox helpers.
@@ -159,6 +160,9 @@ src/langtyped/
   tools/               typed_tool.py: @typed_tool/@tool -> TypedTool (LangChain StructuredTool + record/replay)
                        catalog.py: ToolCatalog/DeferredToolGroup/ToolFilter lazy tools, search/load/invoke
                        middleware.py: LangChain AgentMiddleware refreshing visible catalog tools
+  mcp/                 lazy MCP boundary (optional ``mcp`` extra): server.py:
+                       create_mcp_server -> FastMCP with chat/answer tools and
+                       langtyped://contracts resource; ChatAssistant.mcp()/TypedGraph.mcp()
   tracing/
     columns.py         TraceColumn: configurable trace/span field columns
     store.py           SQLite TraceStore + open_trace_store (path/Postgres DSN)
@@ -227,6 +231,11 @@ No module in `state/`, `injection/` or `hashing.py` imports the graph wrappers.
   FastAPI + `StaticFiles` with their own frontends; the framework owns no
   frontend. `create_dashboard_app` is the standalone/CLI wrapper and accepts an
   optional `knowledge=kb` router.
+- MCP adapter: `langtyped.mcp` imports the `mcp` SDK lazily inside
+  `create_mcp_server`. It exposes `ChatAssistant` as FastMCP `chat`/`answer`
+  tools (HITL via `thread_id` + `Command(resume=...)`) and, when backed by a
+  `TypedGraph`, `langtyped://contracts` as a read-only resource. It is a
+  transport beside HTTP routers, not a new runtime.
 - OTLP export builds `ExportTraceServiceRequest` JSON with resource/service
   attributes, parent span links, GenAI model/token attributes, status and cost;
   `export_otlp` POSTs with configurable timeout/headers and closes a store it

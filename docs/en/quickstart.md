@@ -266,3 +266,25 @@ See [Knowledge / RAG](knowledge.md) for connectors (GitLab, S3, Confluence,
 filesystem, HTTP), extractors, `LangChainVectorStoreIndex`, rerankers,
 `evaluate_rag`, the `/knowledge` dashboard page and the
 [`examples/knowledge_rag`](../../examples/knowledge_rag/README.md) assistant.
+
+## 8. MCP server (`mcp` extra)
+
+The same assistant or `TypedGraph` can be exposed over MCP without replacing
+HTTP routers:
+
+```bash
+pip install 'langtyped[mcp]'
+```
+
+```python
+server = assistant.mcp()       # tools: chat, answer; run with server.run()
+# or: server = tg.mcp(input_model=Question, output_field="answer")
+server.run(transport="stdio")  # or "streamable-http"
+```
+
+`chat` returns `status="reply"` or `"approval"`/`"question"` with `thread_id`;
+resume HITL with the `answer` tool (`approved=`, `note=`, `text=` or `value=`).
+See [Guide](guide.md) §15. `langtyped new agent` also creates a project
+`AGENTS.md`; repo-level agent context lives in
+[`AGENTS.md`](../../AGENTS.md), [`llms.txt`](../../llms.txt) and
+[`skills/langtyped/SKILL.md`](../../skills/langtyped/SKILL.md).

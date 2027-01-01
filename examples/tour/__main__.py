@@ -19,6 +19,7 @@ STAGES: tuple[tuple[str, str, str], ...] = (
     ("05", "stage_05_di_budgets", "Depends DI + RunBudget + provenance"),
     ("06", "stage_06_traces_evals", "traces, Scenario and trace→eval case"),
     ("07", "stage_07_existing_fastapi", "embedding into an existing FastAPI app"),
+    ("08", "stage_08_mcp", "MCP server for the same graph/assistant"),
 )
 
 

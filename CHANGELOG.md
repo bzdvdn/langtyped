@@ -204,14 +204,26 @@ Initial public release.
     interrupts (maps them to `approval` events and LangChain `decisions`
     resume payloads, including `approved=False, note=...` and raw
     `value={"decisions": [...]}`).
+  - Optional MCP adapter (`mcp` extra): `ChatAssistant.mcp()` and `tg.mcp()`
+    return a FastMCP server exposing `chat` (reply or `approval`/`question`
+    status with `thread_id`) and `answer` (HITL resume via native
+    `Command(resume=...)`) tools; `TypedGraph`-backed assistants also expose a
+    read-only `langtyped://contracts` JSON resource. The same assistant can
+    serve HTTP routers and MCP simultaneously; `create_mcp_server` is exported
+    from `langtyped` and imports `mcp` lazily behind the extra.
+  - Agent/LLM onboarding: root `AGENTS.md` (repo rules + recipes for
+    `typed_node`, FastAPI embedding, HITL, scenarios/evals + `langtyped check`,
+    `ToolCatalog`, MCP), `CLAUDE.md` pointer, `llms.txt` documentation map and
+    `skills/langtyped/SKILL.md`; `langtyped new agent` writes a tailored
+    project `AGENTS.md`.
   - `@tool` as a friendly drop-in alias for `typed_tool` (tools stay normal
     LangChain `StructuredTool` objects; no langtyped-specific approval flag).
   - `langtyped` CLI adds `new` (`new agent <dir>` / `new <dir>` scaffold with
     `pyproject.toml`, `main.py` using `create_agent` +
     `ChatAssistant.from_agent`, `tools.py`, tests, `.env.example`, Dockerfile,
-    README), offline `demo` (`ScriptedAgentModel`, no API key), and `doctor`
-    (Python, extras and provider env checks); `dev` supports `ChatAssistant`
-    targets (including `main:assistant`).
+    README and project `AGENTS.md`), offline `demo` (`ScriptedAgentModel`, no
+    API key), and `doctor` (Python, extras and provider env checks); `dev`
+    supports `ChatAssistant` targets (including `main:assistant`).
   - `langtyped.testing` adds `ScriptedAgentModel`/`scripted_agent_model` for
     deterministic tool-calling `create_agent` tests and demos.
   - `examples/agent_quickstart` and README quickstart show standard LangChain
@@ -230,7 +242,7 @@ Initial public release.
     with human/JSON output and proper exit codes.
   - Guided `docs/en|ru/tour.md` path from a 15-line `create_agent` app to
     `TypedGraph`, DI, budgets, tracing/evals and FastAPI embedding.
-  - Runnable offline tour inside the repo: `examples/tour/` stages 01–07
+  - Runnable offline tour inside the repo: `examples/tour/` stages 01–08
     (`create_agent`, HITL, typed graph/contracts/artifact flow, ToolCatalog,
     DI/budgets, traces/evals, existing FastAPI embedding), runnable via
     `uv run python -m examples.tour` / `--web` and indexed by

@@ -7,7 +7,8 @@ tracing core, evals и OTLP используют только стандартн
 провайдеров; `knowledge` (`httpx`), extractors `knowledge-pdf`/`knowledge-office` и
 `knowledge-s3`/`knowledge-gcs`/`knowledge-azure` для удалённых коннекторов;
 `postgres` (`psycopg`, `langgraph-checkpoint-postgres`) для PostgreSQL tracing,
-чат-сессий и checkpointer'ов LangGraph.
+чат-сессий и checkpointer'ов LangGraph; `mcp` (`mcp`) для опционального
+FastMCP-адаптера (`ChatAssistant.mcp()` / `TypedGraph.mcp()`).
 
 ## 1. Продуктовая граница
 
@@ -48,7 +49,7 @@ LangGraph-графов.** Основная единица авторского A
   `@tg.typed_router`/`@tg.router` (типизированный path условного ребра с
   авто-`path_map`/валидацией маршрутов из `Literal`/str `Enum`) +
   `tg.chain(...)`, нативные делегаты `add_edge`, `add_conditional_edges`,
-  `compile`, `contracts()`/`contracts_json()`, `chat()`, `fastapi()`,
+  `compile`, `contracts()`/`contracts_json()`, `chat()`, `fastapi()`, `mcp()`,
   `test_client()`. Outbox-диспетчеры регистрируются по
   `action.kind` с опциональным default; `dispatch`, `drain_outbox[_sync]`,
   `retry_failed` делегируют outbox-хелперам.
@@ -158,6 +159,9 @@ src/langtyped/
   tools/               typed_tool.py: @typed_tool/@tool -> TypedTool (LangChain StructuredTool + record/replay)
                        catalog.py: ToolCatalog/DeferredToolGroup/ToolFilter, search/load/invoke
                        middleware.py: LangChain AgentMiddleware для видимых tools каталога
+  mcp/                 lazy MCP-граница (опциональный ``mcp`` extra): server.py:
+                       create_mcp_server -> FastMCP с tools chat/answer и ресурсом
+                       langtyped://contracts; ChatAssistant.mcp()/TypedGraph.mcp()
   tracing/
     columns.py         TraceColumn: настраиваемые поля trace/span
     store.py           SQLite TraceStore + open_trace_store (путь/Postgres DSN)
@@ -224,6 +228,11 @@ tracing-хелперы; `replay` использует `state_hash` и hashing; o
   Примеры сами собирают FastAPI + `StaticFiles` со своим фронтендом; фреймворк
   UI не навязывает. `create_dashboard_app` — отдельная обёртка для CLI с
   опциональным `knowledge=kb`.
+- MCP-адаптер: `langtyped.mcp` лениво импортирует `mcp` SDK внутри
+  `create_mcp_server`. Он отдаёт `ChatAssistant` как FastMCP tools `chat`/`answer`
+  (HITL через `thread_id` + `Command(resume=...)`) и, если ассистент построен на
+  `TypedGraph`, ресурс `langtyped://contracts`. Это транспорт рядом с HTTP-
+  роутерами, а не новый runtime.
 - OTLP export строит JSON `ExportTraceServiceRequest` с resource/service
   атрибутами, parent links, GenAI model/token атрибутами, статусом и
   стоимостью; `export_otlp` отправляет POST с timeout/headers и закрывает

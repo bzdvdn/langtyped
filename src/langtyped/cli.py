@@ -210,12 +210,175 @@ uv run langtyped dev main:assistant --port 8000
 - Chat UI/API: `/`, `/api/chat`, `/api/answer`, `/api/history`
 - Traces: `/traces`
 - Contracts: `/contracts/`
+- Agent guide for coding assistants: `AGENTS.md`
 
 Try the offline built-in demo without a key:
 
 ```bash
 uv run langtyped demo --web
 ```
+""",
+    "AGENTS.md": """# AGENTS.md
+
+Instructions for coding agents working on this langtyped project.
+
+## Project shape
+
+- `main.py` builds a standard LangChain `create_agent` graph with a
+  checkpointer and connects it to `ChatAssistant.from_agent(...)`.
+- `tools.py` contains LangChain `@tool` functions (normal `StructuredTool`s).
+- `tests/` has deterministic tests; use `scripted_agent_model([...])` from
+  `langtyped.testing` for agent/tool-calling tests without API keys.
+- Keep LangGraph/LangChain native: do not add a replacement runtime or an
+  `Agent`/`App` facade. Use `create_agent` + `ChatAssistant.from_agent`;
+  for existing graphs use `typed_node`/`TypedGraph`; for existing FastAPI apps
+  use `LangtypedIntegration`.
+
+## Commands
+
+```bash
+uv sync
+cp .env.example .env   # set OPENAI_API_KEY
+uv run langtyped dev main:assistant --port 8000
+uv run pytest
+uv run langtyped check main:assistant --evals evals/qa.json --overall 0.8
+```
+
+## Add a typed_node (for deterministic/existing graph steps)
+
+Keep the state `TypedDict` and compile a normal LangGraph graph:
+
+```python
+from typing import TypedDict
+from langgraph.graph import END, START, StateGraph
+from pydantic import BaseModel
+from langtyped import typed_node
+
+
+class Question(BaseModel):
+    text: str
+
+
+class Answer(BaseModel):
+    text: str
+
+
+class State(TypedDict, total=False):
+    question: Question
+    answer: Answer
+
+
+def answer(question: Question) -> Answer:
+    return Answer(text="A:" + question.text)
+
+
+builder = StateGraph(State)
+builder.add_node("answer", typed_node(answer, state_schema=State))
+builder.add_edge(START, "answer").add_edge("answer", END)
+graph = builder.compile()
+```
+
+Use `@assistant_state(provenance_limit=20, outbox=True)` on `State` for
+provenance/outbox; use `typed_router` for typed conditional edges.
+
+## HITL approvals
+
+Gate sensitive tools with LangChain's middleware:
+
+```python
+from langchain.agents.middleware import HumanInTheLoopMiddleware
+
+graph = create_agent(
+    model,
+    tools=[lookup_order, issue_refund],
+    middleware=[HumanInTheLoopMiddleware(interrupt_on={"issue_refund": True})],
+    checkpointer=InMemorySaver(),
+)
+```
+
+`assistant.invoke("Refund ORD-7", "s1")` returns an `approval` event with
+`data["thread_id"]`; resume with
+`assistant.answer(thread_id, approved=True, note=...)` (HTTP: `/api/chat` +
+`/api/answer`; pending items are listed at `/api/hitl`). In typed graph nodes use
+`ask(request, response_model=..., kind="approval"|"clarify")` instead of raw
+`interrupt()`.
+
+## Scenarios, evals and `langtyped check`
+
+```python
+from langtyped.testing import Scenario
+
+scenarios = [
+    Scenario(
+        "basic",
+        input={"question": {"text": "hi"}},
+        expect={"answer": Answer(text="A:hi")},
+    ),
+]
+```
+
+```bash
+uv run langtyped check main:tg \\
+  --scenarios main:scenarios \\
+  --evals evals/qa.json \\
+  --overall 0.8
+```
+
+`langtyped check` gates contracts + scenarios + eval configs. Eval config format
+matches `examples/eval_config.json` in the langtyped repository; convert saved
+traces with `trace_to_case(trace)` / `langtyped-eval case-from-trace`.
+
+## ToolCatalog (many or deferred tools)
+
+```python
+from langtyped import DeferredToolGroup, ToolCatalog, tool
+
+catalog = ToolCatalog(
+    tools=[lookup_order],
+    groups=[DeferredToolGroup(
+        group_id="billing",
+        description="Refunds and billing changes",
+        tool_names=["issue_refund"],
+        loader=lambda: [issue_refund],
+        tags=("mutating",),
+    )],
+)
+graph = create_agent(
+    model,
+    tools=list(catalog.visible_tools().values()),
+    middleware=[catalog.middleware()],
+    system_prompt="Use tools carefully.\\n\\n" + catalog.render_prompt(),
+    checkpointer=InMemorySaver(),
+)
+```
+
+Use tool metadata (`tags`, `keywords`, `when_to_use`, `mutating`,
+`requires_approval`) for compact `search_tools` results; keep mutating tools in
+deferred groups and approval-gated.
+
+## Embed in an existing FastAPI app
+
+Do not replace the host app; mount langtyped routers and keep auth/lifespan:
+
+```python
+from langtyped.web import LangtypedIntegration, compose_lifespan
+
+integration = LangtypedIntegration(
+    assistant,
+    contracts=tg,  # optional TypedGraph
+    chat_prefix="/api/support",
+    admin_prefix="/ops/langtyped",
+)
+app = FastAPI(lifespan=compose_lifespan(host_lifespan, integration))
+app.include_router(integration.router)
+```
+
+## Optional MCP server
+
+Install `langtyped[mcp]`; `assistant.mcp()` exposes `chat` and `answer` tools
+(and `langtyped://contracts` when backed by `TypedGraph`). `tg.mcp(input_model=
+Question, output_field="answer")` does the same for a typed graph. Run with
+`server.run(transport="stdio")` or `"streamable-http"`.
 """,
 }
 
@@ -354,6 +517,7 @@ def _cmd_doctor(_args: argparse.Namespace) -> int:
         ("langchain", "LangChain create_agent", "langchain"),
         ("langchain_openai", "LangChain OpenAI", "langchain"),
         ("psycopg", "PostgreSQL", "postgres"),
+        ("mcp", "MCP server", "mcp"),
         ("pypdf", "PDF extraction", "knowledge-pdf"),
         ("docx", "DOCX extraction", "knowledge-office"),
         ("openpyxl", "XLSX extraction", "knowledge-office"),

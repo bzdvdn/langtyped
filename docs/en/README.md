@@ -19,7 +19,7 @@ Studio/Server compatibility stay native.
 | --- | --- |
 | [Tour](tour.md) | Guided path from a 15-line `create_agent` app to `TypedGraph`, ToolCatalog, DI, budgets, tracing/evals and FastAPI embedding |
 | [Quickstart](quickstart.md) | Install, first `typed_node` graph, `TypedGraph`, `@assistant_state`, provenance, outbox, tracing, evals, FastAPI chat and Knowledge/RAG |
-| [Guide](guide.md) | Complete reference for `typed_node`, `TypedGraph`, `typed_router`, `@assistant_state`, DI, channels, provenance, hashing, replay, outbox and `ChatAssistant`/web routers |
+| [Guide](guide.md) | Complete reference for `typed_node`, `TypedGraph`, `typed_router`, `@assistant_state`, DI, channels, provenance, hashing, replay, outbox, `ChatAssistant`/web routers, ToolCatalog and MCP |
 | [Operations](operations.md) | Tracing (SQLite/PostgreSQL), FastAPI trace/knowledge dashboards, OTLP, evals/gates, CLI, security and trust boundaries |
 | [Knowledge / RAG](knowledge.md) | `KnowledgeBase`, documents/chunkers, GitLab/S3/Confluence/filesystem/HTTP connectors + retry/sync, PDF/Office extractors, LangChain embeddings + cache, SQLite/in-memory + LangChain vector store indexes, MMR/rerank, retrieval + RAG evals, sync job ledger, `/knowledge` UI, assistant example, tracing |
 | [Migration](migration.md) | Incremental migration from plain `StateGraph` nodes to `typed_node` |
@@ -80,9 +80,13 @@ python-docx/openpyxl/python-pptx, and `knowledge-s3`/`knowledge-gcs`/
 `knowledge-azure` add their cloud SDKs; `postgres` adds `psycopg` +
 `langgraph-checkpoint-postgres` for `PostgresTraceStore`,
 `PostgresSessionStore`, `PostgresProvenanceStore` and PostgreSQL LangGraph
-checkpointers. LangChain vector-store providers
+checkpointers; `mcp` adds `mcp` for `assistant.mcp()` / `tg.mcp()` FastMCP
+servers. LangChain vector-store providers
 (e.g. `langchain-qdrant`, `langchain-chroma`, `langchain-postgres`) are
 installed separately and plug into `LangChainVectorStoreIndex`.
+
+Agent/LLM context: [`AGENTS.md`](../../AGENTS.md), [`llms.txt`](../../llms.txt)
+and [`skills/langtyped/SKILL.md`](../../skills/langtyped/SKILL.md).
 
 See the root [README](../../README.md) for install commands and the project
 checklist.

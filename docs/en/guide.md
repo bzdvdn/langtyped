@@ -862,7 +862,7 @@ app = create_chat_app(assistant)  # chat SSE + /traces + /hitl
   tests and the offline `langtyped demo` without API keys.
 - `langtyped new agent my-agent` scaffolds `pyproject.toml`, `main.py`
   (`create_agent` + `ChatAssistant.from_agent`), `tools.py`, `tests/`,
-  `.env.example`, `Dockerfile`, README; `langtyped doctor` checks installed
+  `.env.example`, `Dockerfile`, README, `AGENTS.md`; `langtyped doctor` checks installed
   extras and provider env vars; `langtyped demo` shows an offline tool call +
   trace.
 
@@ -932,3 +932,76 @@ graph = create_agent(
   `tags`, `keywords`, `when_to_use`, `mutating`, `requires_approval`,
   `visible_to_llm`. `ToolFilter(groups=..., include_tags=..., exclude_tags=...,
   include=..., exclude=...)` controls visibility; built-ins stay visible.
+
+## 15. MCP adapter (`mcp` extra)
+
+The optional `mcp` extra exposes the same assistant or graph over the Model
+Context Protocol without replacing the HTTP routers: `assistant.mcp()` wraps an
+existing `ChatAssistant`, and `tg.mcp(...)` builds one from a `TypedGraph`
+using the same input/session/trace options as `tg.fastapi()`.
+
+```bash
+pip install 'langtyped[mcp]'
+```
+
+```python
+from langtyped import ChatAssistant
+
+assistant = ChatAssistant.from_agent(graph, trace_store="traces.db")
+
+# Same assistant can back HTTP routers and MCP:
+# app = create_chat_app(assistant)
+server = assistant.mcp(
+    name="support-mcp",
+    tool_name="chat",
+    answer_tool_name="answer",
+    session_id="default",
+)
+server.run(transport="stdio")          # or "streamable-http"
+```
+
+From a `TypedGraph`:
+
+```python
+server = tg.mcp(
+    input_model=Question,
+    output_field="answer",
+    trace_name="support",
+    port=8765,
+)
+server.run(transport="streamable-http")
+```
+
+The returned FastMCP server registers:
+
+- `chat(message, session_id="default")` — sends one user message through
+  `ChatAssistant.invoke(...)` and returns a JSON-safe dict with `status`
+  (`"reply"`, `"approval"` or `"question"`), `message`, `session_id`,
+  `thread_id`, `trace_id` and the reply payload; failures become MCP tool errors.
+- `answer(thread_id, approved=None, text="", note="", value=None)` — resumes a
+  pending HITL approval (`approved=True/False`, optional `note`) or
+  clarification (`text` or raw `value`) with native LangGraph `Command(resume=...)`.
+- `langtyped://contracts` (read-only JSON resource) — when the assistant is
+  backed by a `TypedGraph` (or `contracts=provider` is passed), returning
+  `provider.contracts()` including schemas, nodes, edges and the type inspector.
+
+Options:
+
+- `name=` defaults to `assistant.trace_name`; `instructions=` defaults to a
+  short usage hint.
+- `tool_name=` / `answer_tool_name=` rename tools; `session_id=` changes the
+  default session.
+- `contracts=` overrides the contracts provider; extra keyword arguments (`host`,
+  `port`, `streamable_http_path`, `stateless_http`, ...) are forwarded to
+  FastMCP.
+- `tg.mcp(...)` accepts the same conversation options as `tg.fastapi()`
+  (`input_builder`/`input_model`/`input_field`, `output_field`, `checkpointer`,
+  `trace_store`, `trace_name`, `session_store`, `budget`, `pricing`) plus
+  server arguments.
+
+HITL over MCP is a two-call flow: `chat` returns `status="approval"` (or
+`"question"`) with `thread_id` and `request`; pass that `thread_id` to `answer`
+to resume and receive the final `reply`. The graph keeps its checkpointer and
+native interrupt semantics. When embedding in an existing ASGI host, mount
+`server.streamable_http_app()` together with its lifespan; core imports stay
+free of `mcp` until one of these methods is called.

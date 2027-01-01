@@ -327,7 +327,20 @@ def test_cli_new_demo_doctor_and_agent_scaffold(
     readme = (project / "README.md").read_text()
     assert "Traces" in readme
     assert "langtyped dev main:assistant" in readme
+    assert "AGENTS.md" in readme
     assert "main:agent" not in readme
+    agents_md = (project / "AGENTS.md").read_text()
+    for marker in (
+        "create_agent",
+        "typed_node",
+        "HumanInTheLoopMiddleware",
+        "LangtypedIntegration",
+        "Scenario",
+        "langtyped check",
+        "ToolCatalog",
+        "assistant.mcp",
+    ):
+        assert marker in agents_md
     dockerfile = (project / "Dockerfile").read_text()
     assert "main:assistant" in dockerfile
     assert (project / "tests" / "test_tools.py").is_file()

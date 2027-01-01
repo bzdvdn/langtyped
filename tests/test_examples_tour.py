@@ -61,6 +61,14 @@ def test_all_tour_stages_run_offline(capsys: Any) -> None:
     assert fastapi["chat_health"] == {"ok": True}
     assert fastapi["contracts"] == "State"
     assert fastapi["reply_present"] is True
+
+    mcp = results["stage_08_mcp"]
+    assert mcp["server"] == "tour-mcp"
+    assert mcp["status"] == "reply"
+    assert mcp["reply"] == "A:hello MCP"
+    assert mcp["session_id"] == "tour-8"
+    assert mcp["thread_id"]
+    assert mcp["contracts"] == "State"
     assert capsys.readouterr().out
 
 
@@ -69,7 +77,7 @@ def test_tour_cli_list_selected_invalid_and_web(
 ) -> None:
     assert main(["--list"]) == 0
     listed = capsys.readouterr().out
-    assert "stage_01_agent" in listed and "stage_07_existing_fastapi" in listed
+    assert "stage_01_agent" in listed and "stage_08_mcp" in listed
 
     assert main(["01", "stage_04_tool_catalog"]) == 0
     selected = capsys.readouterr().out

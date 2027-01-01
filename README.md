@@ -19,6 +19,7 @@ uv add langtyped
 
 # optional integrations
 pip install 'langtyped[web,langchain,knowledge]'
+pip install 'langtyped[mcp]'          # MCP server for an assistant/graph
 # development checkout
 uv sync --all-extras
 ```
@@ -36,6 +37,7 @@ uv sync --all-extras
 | `knowledge-gcs` | `google-cloud-storage` | GCS connector |
 | `knowledge-azure` | `azure-storage-blob` | Azure Blob connector |
 | `postgres` | `psycopg[binary]`, `psycopg-pool`, `langgraph-checkpoint-postgres` | PostgreSQL trace store, chat session store, sidecar provenance store and LangGraph checkpointer |
+| `mcp` | `mcp` | `assistant.mcp()` / `tg.mcp()` MCP server (`chat` + `answer` tools, contracts resource) |
 
 LangChain vector-store providers (`langchain-qdrant`, `langchain-chroma`,
 `langchain-postgres`, ...) are installed separately and plug into
@@ -82,6 +84,25 @@ surface as typed `approval` events and resume through
 `create_agent` for structured output. State dicts and native
 LangGraph/`StateGraph` remain first-class; nothing requires rewriting existing
 graphs.
+
+### Same assistant over MCP (optional)
+
+```bash
+pip install 'langtyped[mcp]'
+```
+
+```python
+server = assistant.mcp()      # tools: chat, answer (+ langtyped://contracts resource)
+server.run(transport="stdio") # or "streamable-http"
+```
+
+`tg.mcp(input_model=Question, output_field="answer")` exposes a `TypedGraph` the
+same way (building a `ChatAssistant` via `tg.chat(...)`). The same assistant can
+serve HTTP routers and MCP at the same time; HITL events surface as
+`status="approval"|"question"` and resume with the `answer` tool.
+`langtyped new agent` also writes a project `AGENTS.md`; repository-level agent
+docs live in [`AGENTS.md`](AGENTS.md), [`skills/langtyped/SKILL.md`](skills/langtyped/SKILL.md)
+and [`llms.txt`](llms.txt).
 
 ## Quick example: `typed_node` in an existing graph
 
@@ -231,7 +252,7 @@ GitLab/S3/Confluence/filesystem/HTTP connectors sync incrementally through
 | **Reproducibility** | Canonical domain-separated hashing, LangChain model/tool record-replay, `@typed_tool` decorator, `ReplayMiss`, `verify_run`, lazy-hashed read-only checkpoint reconstruction |
 | **Outbox** | Atomic side-effect intents in state, deterministic dedupe, kind-routed dispatchers, fail-loud drain, explicit retry, at-least-once contract, `outbox_limit` bounded reducer + `compact_outbox` payload/tombstone compaction |
 | **Tracing** | SQLite `TraceStore` or `PostgresTraceStore` (DSN), FastAPI trace dashboard (pagination/stats/export/tags/sessions/live, configurable `TraceColumn` columns, optional Work `timeline` toggle), typed artifact flow (who produced/consumed each state artifact), FTS5/Postgres full-text search, keyset cursor pagination, facets/saved-views/compare APIs, LangChain callback spans, embeddings/vector-store wrappers, redaction, pricing, OTLP export |
-| **Chat & FastAPI web** | `ChatAssistant` (SSE events, sessions, HITL resume, traces, pluggable `session_store`), `ChatAssistant.from_typed_graph`, `ChatAssistant.from_agent`, `tg.chat()`, `tg.fastapi()`, `create_chat_app` helper with built-in dev chat UI + pluggable `create_chat_router`, `create_trace_router` (typed trace UI, `/contracts/` + `/api/contracts`, `/api/hitl`), `create_knowledge_router` (optional `web` extra); OpenAPI tags/schemas; `langtyped dev` / `demo --web` / `new` / `contracts` / `check` CLI; PostgreSQL tracing/sessions/checkpointer via `postgres` extra |
+| **Chat & FastAPI web** | `ChatAssistant` (SSE events, sessions, HITL resume, traces, pluggable `session_store`), `ChatAssistant.from_typed_graph`, `ChatAssistant.from_agent`, `tg.chat()`, `tg.fastapi()`, `assistant.mcp()` / `tg.mcp()` (optional `mcp` extra: `chat` + `answer` MCP tools, `langtyped://contracts` resource), `create_chat_app` helper with built-in dev chat UI + pluggable `create_chat_router`, `create_trace_router` (typed trace UI, `/contracts/` + `/api/contracts`, `/api/hitl`), `create_knowledge_router` (optional `web` extra); OpenAPI tags/schemas; `langtyped dev` / `demo --web` / `new` / `contracts` / `check` CLI; PostgreSQL tracing/sessions/checkpointer via `postgres` extra |
 | **Knowledge & RAG** | `KnowledgeBase` ingestion/chunking/sync, connectors (GitLab, S3, Confluence, filesystem, HTTP, memory, GCS/Azure) with retry/backoff, PDF/Office extractors, LangChain embeddings + `SqliteEmbeddingCache`, SQLite/in-memory + `LangChainVectorStoreIndex`, hybrid RRF, MMR/`LangChainReranker`, `format_context`, `@typed_tool`, retrieval + LLM-judge RAG evals, persistent sync job ledger, `/knowledge` dashboard page/router |
 | **Evals & gates** | Deterministic metrics, LLM judge with cache/budget, sync/async runners, JSON/HTML reports, baseline regression gates, config CLI, `langtyped-eval case-from-trace` trace→eval conversion |
 | **Testing & budgets** | `langtyped.testing` scenarios with DI overrides + fault injection (`faulty_chat_model`, `faulty_tool`, `scripted_chat_model`), `tg.test_client()` (`GraphTestClient`); `RunBudget`/`BudgetGuard` cost/token/time/call limits via callbacks; `ChatAssistant` per-turn budgets |
@@ -248,6 +269,7 @@ GitLab/S3/Confluence/filesystem/HTTP connectors sync incrementally through
 | Knowledge / RAG | [docs/en/knowledge.md](docs/en/knowledge.md) | [docs/ru/knowledge.md](docs/ru/knowledge.md) |
 | Migration from LangGraph | [docs/en/migration.md](docs/en/migration.md) | [docs/ru/migration.md](docs/ru/migration.md) |
 | Design & architecture | [docs/en/design.md](docs/en/design.md) | [docs/ru/design.md](docs/ru/design.md) |
+| LLM/agent context | [AGENTS.md](AGENTS.md), [llms.txt](llms.txt), [skills/langtyped/SKILL.md](skills/langtyped/SKILL.md) | [AGENTS.md](AGENTS.md), [llms.txt](llms.txt) |
 
 ## Development
 
@@ -278,7 +300,7 @@ uv run python -m examples.tour --web
 
 | Example | What it shows |
 | --- | --- |
-| [`examples/tour`](examples/tour/README.md) | 7 runnable stages: `create_agent`, HITL, `TypedGraph`/contracts/artifact flow, `ToolCatalog`, DI/budgets, traces/evals, existing FastAPI embedding |
+| [`examples/tour`](examples/tour/README.md) | 8 runnable stages: `create_agent`, HITL, `TypedGraph`/contracts/artifact flow, `ToolCatalog`, DI/budgets, traces/evals, existing FastAPI embedding, MCP |
 | [`examples/agent_quickstart`](examples/agent_quickstart/README.md) | Offline LangChain `create_agent` + `@tool` + `HumanInTheLoopMiddleware` + `ChatAssistant.from_agent` quickstart using a scripted LangChain model |
 | [`examples/existing_fastapi`](examples/existing_fastapi/README.md) | Embedding langtyped chat, contracts, traces and HITL into an existing FastAPI app with host auth, lifespan and per-request `Depends` overrides |
 | [`examples/support_chat`](examples/support_chat/README.md) | FastAPI web chat, typed refund workflow, HITL manager approval, `@assistant_state`, `typed_router`, provenance, trace dashboard |

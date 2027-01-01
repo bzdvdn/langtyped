@@ -258,6 +258,33 @@ app.include_router(integration.router)
 `create_trace_router` и `create_contracts_router` по отдельности. Смотрите
 [`examples/existing_fastapi`](../../examples/existing_fastapi/README.md).
 
+## 8. Отдать тот же ассистент по MCP (опционально)
+
+Установите опциональный extra и откройте тот же `ChatAssistant` или
+`TypedGraph` как MCP-сервер рядом с HTTP-приложением:
+
+```bash
+pip install 'langtyped[mcp]'
+```
+
+```python
+# Один и тот же ассистент может обслуживать create_chat_app(assistant) и MCP.
+server = assistant.mcp()          # tools: chat, answer
+server.run(transport="stdio")     # или "streamable-http"
+
+# Или откройте TypedGraph напрямую:
+server = tg.mcp(
+    input_model=Question,
+    output_field="answer",
+    trace_name="support",
+)
+```
+
+`chat` возвращает `{status, message, thread_id, ...}`; если `status` —
+`approval`/`question`, вызовите `answer(thread_id, approved=...)` или
+`answer(..., text=...)` для продолжения. Ассистент на базе `TypedGraph` также
+отдаёт `langtyped://contracts` как read-only ресурс.
+
 ## Какую точку входа выбрать?
 
 | Что у вас есть | С чего начать |
@@ -268,6 +295,7 @@ app.include_router(integration.router)
 | Нужны сессии, HITL, трейсы, бюджеты | `ChatAssistant` + `create_chat_app` |
 | Нужны provenance, outbox, replay, evals | `@assistant_state`, `RunBudget`, `langtyped check` |
 | Много tools / отложенные группы | `ToolCatalog` + `DeferredToolGroup` |
+| Отдать по MCP | `assistant.mcp()` / `tg.mcp()` (extra `mcp`) |
 
 Остановиться можно на любом этапе. Ни один из них не требует переписывать
 существующий `StateGraph`, state dict, checkpointer или менять

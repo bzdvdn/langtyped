@@ -1,7 +1,11 @@
 include CHANGELOG.md
 include CONTRIBUTING.md
+include AGENTS.md
+include CLAUDE.md
+include llms.txt
 include SECURITY.md
 recursive-include docs *.md
 recursive-include examples *.py *.md *.json *.html
 recursive-include benchmarks *.py *.md
 include examples/devops/.env.example
+recursive-include skills *.md

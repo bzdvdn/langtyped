@@ -267,3 +267,25 @@ context = format_context(hits)
 Confluence, filesystem, HTTP), extractors, `LangChainVectorStoreIndex`,
 реранкеры, `evaluate_rag`, страница `/knowledge` и
 [`examples/knowledge_rag`](../../examples/knowledge_rag/README.md).
+
+## 8. MCP-сервер (extra `mcp`)
+
+Тот же ассистент или `TypedGraph` можно отдать по MCP, не заменяя HTTP-
+роутеры:
+
+```bash
+pip install 'langtyped[mcp]'
+```
+
+```python
+server = assistant.mcp()       # tools: chat, answer; запуск через server.run()
+# или: server = tg.mcp(input_model=Question, output_field="answer")
+server.run(transport="stdio")  # или "streamable-http"
+```
+
+`chat` возвращает `status="reply"` или `"approval"`/`"question"` с `thread_id`;
+продолжайте HITL через tool `answer` (`approved=`, `note=`, `text=` или
+`value=`). Смотрите [Руководство](guide.md) §15. `langtyped new agent` также
+создаёт проектный `AGENTS.md`; контекст для агентов репозитория —
+[`AGENTS.md`](../../AGENTS.md), [`llms.txt`](../../llms.txt) и
+[`skills/langtyped/SKILL.md`](../../skills/langtyped/SKILL.md).

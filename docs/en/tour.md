@@ -257,6 +257,33 @@ For more control, mount `create_chat_router`, `create_trace_router` and
 `create_contracts_router` individually. See
 [`examples/existing_fastapi`](../../examples/existing_fastapi/README.md).
 
+## 8. Serve the same assistant over MCP (optional)
+
+Install the optional extra and expose the same `ChatAssistant` or `TypedGraph`
+as an MCP server beside your HTTP app:
+
+```bash
+pip install 'langtyped[mcp]'
+```
+
+```python
+# Same assistant can back create_chat_app(assistant) and MCP.
+server = assistant.mcp()          # tools: chat, answer
+server.run(transport="stdio")     # or "streamable-http"
+
+# Or expose a TypedGraph directly:
+server = tg.mcp(
+    input_model=Question,
+    output_field="answer",
+    trace_name="support",
+)
+```
+
+`chat` returns `{status, message, thread_id, ...}`; when `status` is
+`approval`/`question`, call `answer(thread_id, approved=...)` or `answer(...,
+text=...)` to resume. A `TypedGraph`-backed assistant also exposes
+`langtyped://contracts` as a read-only resource.
+
 ## Which entry point should I use?
 
 | What you have | Start with |
@@ -267,6 +294,7 @@ For more control, mount `create_chat_router`, `create_trace_router` and
 | Need sessions, HITL, traces, budgets | `ChatAssistant` + `create_chat_app` |
 | Need provenance, outbox, replay, evals | `@assistant_state`, `RunBudget`, `langtyped check` |
 | Many tools / deferred tool groups | `ToolCatalog` + `DeferredToolGroup` |
+| Expose over MCP | `assistant.mcp()` / `tg.mcp()` (`mcp` extra) |
 
 Stop at any stage. Nothing here requires rewriting your existing `StateGraph`,
 state dict, checkpointer or LangGraph mental model.

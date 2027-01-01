@@ -154,6 +154,7 @@ from .knowledge import (
     init_embedder,
 )
 from .knowledge import query as knowledge_query
+from .mcp import create_mcp_server
 from .outbox import (
     OUTBOX_CHANNEL,
     Dispatcher,
@@ -414,6 +415,7 @@ __all__ = [
     "compact_outbox_actions",
     "compare_reports",
     "contains",
+    "create_mcp_server",
     "content_hash",
     "current_trace",
     "current_trace_id",

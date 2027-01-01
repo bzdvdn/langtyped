@@ -546,6 +546,44 @@ class TypedGraph:
         )
         return create_chat_app(assistant, title=title, **app_kwargs)
 
+    def mcp(
+        self,
+        *,
+        input_builder: Callable[[Any], Any] | None = None,
+        input_model: type[Any] | None = None,
+        input_field: str | None = None,
+        output_field: str = "reply",
+        checkpointer: Any | None = None,
+        trace_store: Any = ":memory:",
+        trace_name: str = "chat",
+        session_store: Any | None = None,
+        budget: Any | None = None,
+        pricing: Any | None = None,
+        **server_kwargs: Any,
+    ) -> Any:
+        """Expose this graph as an MCP server (requires ``mcp`` extra).
+
+        Builds a :class:`ChatAssistant` via :meth:`chat` with the same input,
+        session and trace options as :meth:`fastapi`, then returns a FastMCP
+        server. Server keyword arguments are forwarded to
+        :func:`langtyped.mcp.create_mcp_server`.
+        """
+        from ..mcp import create_mcp_server
+
+        assistant = self.chat(
+            input_builder=input_builder,
+            input_model=input_model,
+            input_field=input_field,
+            output_field=output_field,
+            checkpointer=checkpointer,
+            trace_store=trace_store,
+            trace_name=trace_name,
+            session_store=session_store,
+            budget=budget,
+            pricing=pricing,
+        )
+        return create_mcp_server(assistant, **server_kwargs)
+
     def test_client(
         self,
         *,

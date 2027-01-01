@@ -8,7 +8,7 @@ git clone https://github.com/bzdvdn/langtyped.git
 cd langtyped
 uv sync --all-extras
 
-uv run python -m examples.tour            # guided tour, stages 01–07
+uv run python -m examples.tour            # guided tour, stages 01–08
 uv run python -m examples.tour --web      # offline chat + /traces + /contracts/
 ```
 
@@ -29,7 +29,7 @@ uv run python -m examples.tour --web        # built-in browser demo on :8000
 
 | Example | Run | Key | Shows |
 | --- | --- | --- | --- |
-| [tour](tour/README.md) | `uv run python -m examples.tour` | no | 7 runnable stages from `create_agent` to FastAPI embedding |
+| [tour](tour/README.md) | `uv run python -m examples.tour` | no | 8 runnable stages from `create_agent` to FastAPI + MCP |
 | [agent_quickstart](agent_quickstart/README.md) | `uv run python -m examples.agent_quickstart.demo` | no | offline `create_agent` + `@tool` + `HumanInTheLoopMiddleware` + `ChatAssistant.from_agent` |
 | [support_chat](support_chat/README.md) | `uv run python -m examples.support_chat` | no | typed refund graph, HITL, provenance, trace dashboard |
 | [devops](devops/README.md) | `uv run python -m examples.devops` | optional | multi-branch ops assistant, RBAC, guardrails, outbox memory, branch-specific responses |

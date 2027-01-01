@@ -858,7 +858,7 @@ app = create_chat_app(assistant)  # chat SSE + /traces + /hitl
   tool-calling агентов и запускать офлайн `langtyped demo` без API-ключей.
 - `langtyped new agent my-agent` создаёт `pyproject.toml`, `main.py`
   (`create_agent` + `ChatAssistant.from_agent`), `tools.py`, `tests/`,
-  `.env.example`, `Dockerfile`, README; `langtyped doctor` проверяет экстрасы и
+  `.env.example`, `Dockerfile`, README, `AGENTS.md`; `langtyped doctor` проверяет экстрасы и
   env-переменные провайдеров; `langtyped demo` показывает офлайн tool-call и
   трейс.
 
@@ -929,3 +929,78 @@ graph = create_agent(
   `tags`, `keywords`, `when_to_use`, `mutating`, `requires_approval`,
   `visible_to_llm`. `ToolFilter(groups=..., include_tags=..., exclude_tags=...,
   include=..., exclude=...)` управляет видимостью; built-ins остаются видны.
+
+## 15. MCP-адаптер (extra `mcp`)
+
+Опциональный extra `mcp` открывает тот же ассистент или граф по Model Context
+Protocol, не заменяя HTTP-роутеры: `assistant.mcp()` оборачивает существующий
+`ChatAssistant`, а `tg.mcp(...)` собирает его из `TypedGraph` с теми же
+опциями входа/сессий/трейсов, что и `tg.fastapi()`.
+
+```bash
+pip install 'langtyped[mcp]'
+```
+
+```python
+from langtyped import ChatAssistant
+
+assistant = ChatAssistant.from_agent(graph, trace_store="traces.db")
+
+# Один и тот же ассистент может обслуживать HTTP-роутеры и MCP:
+# app = create_chat_app(assistant)
+server = assistant.mcp(
+    name="support-mcp",
+    tool_name="chat",
+    answer_tool_name="answer",
+    session_id="default",
+)
+server.run(transport="stdio")          # или "streamable-http"
+```
+
+Из `TypedGraph`:
+
+```python
+server = tg.mcp(
+    input_model=Question,
+    output_field="answer",
+    trace_name="support",
+    port=8765,
+)
+server.run(transport="streamable-http")
+```
+
+Возвращаемый FastMCP-сервер регистрирует:
+
+- `chat(message, session_id="default")` — отправляет сообщение через
+  `ChatAssistant.invoke(...)` и возвращает JSON-безопасный dict со `status`
+  (`"reply"`, `"approval"` или `"question"`), `message`, `session_id`,
+  `thread_id`, `trace_id` и payload ответа; ошибки превращаются в MCP tool
+  errors.
+- `answer(thread_id, approved=None, text="", note="", value=None)` — продолжает
+  ожидающий HITL approval (`approved=True/False`, опционально `note`) или
+  clarification (`text` либо сырой `value`) через нативный LangGraph
+  `Command(resume=...)`.
+- `langtyped://contracts` (read-only JSON-ресурс) — если ассистент построен на
+  `TypedGraph` (или передан `contracts=provider`), возвращает
+  `provider.contracts()` со схемами, узлами, рёбрами и type inspector.
+
+Опции:
+
+- `name=` по умолчанию берётся из `assistant.trace_name`; `instructions=` по
+  умолчанию — короткая подсказка по использованию.
+- `tool_name=` / `answer_tool_name=` переименовывают tools; `session_id=`
+  меняет сессию по умолчанию.
+- `contracts=` переопределяет провайдера контрактов; дополнительные keyword-
+  аргументы (`host`, `port`, `streamable_http_path`, `stateless_http`, ...)
+  передаются в FastMCP.
+- `tg.mcp(...)` принимает те же параметры диалога, что и `tg.fastapi()`
+  (`input_builder`/`input_model`/`input_field`, `output_field`, `checkpointer`,
+  `trace_store`, `trace_name`, `session_store`, `budget`, `pricing`), плюс
+  аргументы сервера.
+
+HITL по MCP — это два вызова: `chat` возвращает `status="approval"` (или
+`"question"`) с `thread_id` и `request`; передайте этот `thread_id` в `answer`,
+чтобы продолжить и получить финальный `reply`. Граф сохраняет свой
+checkpointer и нативную семантику `interrupt`. При встраивании в существующий
+ASGI-хост монтируйте `server.streamable_http_app()` вместе с его lifespan;
+core-импорты не тянут `mcp`, пока не вызван один из этих методов.

@@ -1,0 +1,80 @@
+# langtyped
+
+> Thin, typed production layer over LangGraph: typed nodes, dependency injection, provenance, deterministic replay, durable outbox, tracing, evals, RAG/knowledge, lazy ToolCatalog, FastAPI embedding and an optional MCP adapter. It does not replace LangGraph; state dicts, reducers, checkpointers, `Command`/`Send`, `interrupt`, streaming and Studio/Server compatibility stay native.
+
+## Core rules
+
+- Core dependencies: `langgraph>=1.0,<2` and `pydantic>=2.10`; all other features are optional extras.
+- New agents: LangChain `create_agent` + `ChatAssistant.from_agent(...)`.
+- Existing LangGraph graphs: `typed_node` / `TypedGraph`; existing FastAPI apps: `LangtypedIntegration`.
+- No separate `Agent`/`App`/`Flow` facade or replacement runtime.
+- HITL uses native LangGraph interrupts (LangChain `HumanInTheLoopMiddleware` for `create_agent`; `ask(...)` in typed nodes).
+- Optional extras: `web`, `langchain`, `knowledge`, `knowledge-pdf`, `knowledge-office`, `knowledge-s3`, `knowledge-gcs`, `knowledge-azure`, `postgres`, `mcp`.
+
+## Quick start
+
+```python
+from langchain.agents import create_agent
+from langgraph.checkpoint.memory import InMemorySaver
+from langtyped import ChatAssistant, tool
+from langtyped.web import create_chat_app
+
+@tool
+def lookup_order(order_id: str) -> str:
+    """Look up an order by id."""
+    return f"{order_id}: delivered"
+
+graph = create_agent(
+    "openai:gpt-4.1-mini",
+    tools=[lookup_order],
+    system_prompt="You are a support agent.",
+    checkpointer=InMemorySaver(),
+)
+assistant = ChatAssistant.from_agent(graph, trace_store="traces.db")
+app = create_chat_app(assistant)
+```
+
+Run locally with `langtyped dev main:assistant`, create a project with
+`langtyped new agent my-agent`, or try the offline demo with
+`langtyped demo --web`.
+
+## Recipes
+
+- **typed_node**: compile typed handlers into native LangGraph nodes with Pydantic boundary coercion, DI (`Depends`, `ResourceRegistry`), `Channel`/`Relate`, `typed_router`, provenance/outbox via `@assistant_state`. See [Guide §1–8](docs/en/guide.md).
+- **Existing FastAPI**: mount `LangtypedIntegration(assistant, contracts=tg, chat_prefix=..., admin_prefix=...)` and `app.include_router(integration.router)` with `compose_lifespan(host_lifespan, integration)`. See [Tour §7](docs/en/tour.md) and [examples/existing_fastapi](examples/existing_fastapi/README.md).
+- **HITL**: use `HumanInTheLoopMiddleware(interrupt_on=...)` with `create_agent` or `ask(..., kind="approval"|"clarify")` in typed nodes; resume with `assistant.answer(thread_id, approved=...)` or `Command(resume=...)`. HTTP endpoints: `/api/chat`, `/api/answer`, `/api/hitl`.
+- **Scenarios, evals and check**: define `langtyped.testing.Scenario(...)`, run suites with `run_scenarios` / `arun_scenarios`, gate everything with `langtyped check main:tg --scenarios main:scenarios --evals evals/qa.json --overall 0.8`. See [Tour §6](docs/en/tour.md) and [examples/eval_config.json](examples/eval_config.json).
+- **ToolCatalog**: base tools stay visible, `DeferredToolGroup` groups stay lazy; built-ins `search_tools`/`load_tools`/`invoke_tool`; `catalog.middleware()` refreshes tools for `create_agent`; direct `search`/`load`/`ainvoke_tool`/`fork`/`render_prompt` helpers. See [Guide §14](docs/en/guide.md).
+- **MCP** (`mcp` extra): `assistant.mcp()` or `tg.mcp(input_model=...)` returns a FastMCP server with `chat` + `answer` tools and a `langtyped://contracts` resource; run with `server.run(transport="stdio"|"streamable-http")`. See [Guide §15](docs/en/guide.md).
+
+## Documentation
+
+- [English documentation hub](docs/en/README.md)
+- [Russian documentation hub](docs/ru/README.md)
+- [Guided tour EN](docs/en/tour.md) / [Tour RU](docs/ru/tour.md)
+- [Quickstart EN](docs/en/quickstart.md) / [Quickstart RU](docs/ru/quickstart.md)
+- [Complete guide EN](docs/en/guide.md) / [Guide RU](docs/ru/guide.md)
+- [Operations: tracing, dashboard, evals, security](docs/en/operations.md)
+- [Knowledge / RAG](docs/en/knowledge.md)
+- [Migration from LangGraph](docs/en/migration.md)
+- [Design and architecture](docs/en/design.md)
+- [Runnable examples tour](examples/README.md)
+- [Repository agent instructions](AGENTS.md)
+- [Skill](skills/langtyped/SKILL.md)
+
+## Examples
+
+- [Tour stages 01–08](examples/tour/README.md): runnable offline path covering create_agent, HITL/structured output, typed graph/contracts/artifact flow, ToolCatalog, DI/budgets, traces/evals, existing FastAPI embedding.
+- [DevOps example](examples/devops/README.md)
+- [Agent quickstart](examples/agent_quickstart/README.md)
+- [Existing FastAPI embedding](examples/existing_fastapi/README.md)
+- [Knowledge/RAG](examples/knowledge_rag/README.md)
+
+## CLI
+
+- `langtyped dev module:assistant` — run chat/traces/contracts dev server
+- `langtyped new agent DIRECTORY` — scaffold a `create_agent` project (includes `AGENTS.md`)
+- `langtyped demo [--web]` — offline CLI/web demo
+- `langtyped check TARGET [--scenarios ref] [--evals config] [--overall N] [--json]` — contracts + scenarios + eval gate
+- `langtyped contracts TARGET [--json]` — print graph contracts/type inspector
+- `langtyped doctor` — check Python, extras and provider env vars
