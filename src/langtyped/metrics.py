@@ -478,6 +478,18 @@ class MetricsTracer:
         self.llm_calls = metrics.counter(
             "llm_calls_total", "LLM calls", labelnames=("model",)
         )
+        self.llm_tokens = metrics.counter(
+            "llm_tokens_total", "LLM tokens", labelnames=("model", "kind")
+        )
+        self.llm_cost = metrics.counter(
+            "llm_cost_total", "LLM cost", labelnames=("model",)
+        )
+        self.llm_errors = metrics.counter(
+            "llm_errors_total", "LLM calls that failed", labelnames=("model",)
+        )
+        self.tool_errors = metrics.counter(
+            "tool_errors_total", "Tool calls that failed", labelnames=("tool",)
+        )
 
     def record_trace(self, detail: Mapping[str, Any]) -> None:
         name = str(detail.get("name") or "unknown")
@@ -494,16 +506,43 @@ class MetricsTracer:
             span_ms = float(span.get("duration_ms") or 0.0)
             self.spans.inc(kind=kind, status=span_status)
             self.span_duration.observe(span_ms / 1000.0, kind=kind, name=span_name)
+            metadata = span.get("metadata")
+            meta = metadata if isinstance(metadata, Mapping) else {}
             if kind == "tool":
                 self.tool_calls.inc(tool=span_name, status=span_status)
+                if span_status == "error":
+                    self.tool_errors.inc(tool=span_name)
             elif kind == "llm":
-                metadata = span.get("metadata")
-                model = (
-                    str(metadata.get("model") or span_name)
-                    if isinstance(metadata, Mapping)
-                    else span_name
-                )
+                model = str(meta.get("model") or span_name)
                 self.llm_calls.inc(model=model)
+                if span_status == "error":
+                    self.llm_errors.inc(model=model)
+                usage_raw = meta.get("token_usage")
+                usage = usage_raw if isinstance(usage_raw, Mapping) else {}
+                prompt = (
+                    usage.get("prompt_tokens")
+                    if usage.get("prompt_tokens") is not None
+                    else usage.get("input_tokens")
+                )
+                completion = (
+                    usage.get("completion_tokens")
+                    if usage.get("completion_tokens") is not None
+                    else usage.get("output_tokens")
+                )
+                total = usage.get("total_tokens")
+                if prompt is not None:
+                    self.llm_tokens.inc(
+                        amount=float(prompt), model=model, kind="prompt"
+                    )
+                if completion is not None:
+                    self.llm_tokens.inc(
+                        amount=float(completion), model=model, kind="completion"
+                    )
+                if prompt is None and completion is None and total is not None:
+                    self.llm_tokens.inc(amount=float(total), model=model, kind="total")
+                cost = meta.get("cost_usd")
+                if isinstance(cost, (int, float)):
+                    self.llm_cost.inc(amount=float(cost), model=model)
 
     # Alias used by generic tracer observers.
     on_trace = record_trace

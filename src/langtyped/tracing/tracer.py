@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextvars
 import logging
 import queue
 import threading
 import time
 import uuid
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -124,6 +125,25 @@ class ActiveTrace:
                 self.llm_count += 1
             return True
 
+    def limit_metadata(self, metadata: Mapping[str, Any] | None) -> dict[str, Any]:
+        """Trim metadata lists to the configured per-span/trace caps."""
+        result = dict(metadata or {})
+        limits = self.limits
+
+        def clamp(key: str, maximum: int | None) -> None:
+            value = result.get(key)
+            if not isinstance(value, list):
+                return
+            if maximum is not None and len(value) > maximum:
+                result[key] = value[:maximum]
+                self.truncated = True
+
+        clamp("reads", limits.max_refs_per_span)
+        clamp("writes", limits.max_refs_per_span)
+        clamp("operations", limits.max_operations_per_span)
+        clamp("decisions", limits.max_decisions)
+        return result
+
     def add_span(self, name: str, **kwargs: Any) -> None:
         writer = self.writer
         if writer is None:
@@ -135,7 +155,7 @@ class ActiveTrace:
 
     def finish(self, **kwargs: Any) -> None:
         writer = self.writer
-        metadata = dict(self.metadata)
+        metadata = self.limit_metadata(self.metadata)
         if self.truncated:
             metadata["trace_truncated"] = True
             kwargs["metadata"] = metadata
@@ -197,6 +217,10 @@ def _is_interrupt(exc: BaseException) -> bool:
     )
 
 
+def _is_cancelled(exc: BaseException) -> bool:
+    return isinstance(exc, asyncio.CancelledError)
+
+
 def current_trace() -> ActiveTrace | None:
     """The active trace for this execution context, if tracing is enabled."""
     return _ACTIVE_TRACE.get()
@@ -253,6 +277,8 @@ def span(
     except BaseException as exc:
         if _is_interrupt(exc):
             handle.status = "interrupted"
+        elif _is_cancelled(exc):
+            handle.status = "cancelled"
         else:
             span_error = format_error(exc, max_chars=active.max_payload_chars)
             handle.status = "error"
@@ -263,7 +289,7 @@ def span(
             error_text = span_error or handle.error
             input_value = None if handle.input is _UNSET else handle.input
             output_value = None if handle.output is _UNSET else handle.output
-            span_metadata = {**base_metadata, **handle.metadata}
+            span_metadata = active.limit_metadata({**base_metadata, **handle.metadata})
             if "input_types" not in span_metadata:
                 input_types = runtime_type_names(input_value)
                 if input_types:
@@ -566,6 +592,10 @@ class Tracer:
             if _is_interrupt(exc):
                 active.status = "interrupted"
                 error: str | None = None
+            elif _is_cancelled(exc):
+                active.status = "cancelled"
+                error = redact_text_value(self.redactor, "cancelled")
+                active.error = error
             else:
                 error = redact_text_value(
                     self.redactor,

@@ -132,6 +132,7 @@ class TracerCallbackHandler(BaseCallbackHandler):
         duration_ms = elapsed_ms(pending.started)
         redacted_input = redact_value(redactor, pending.input)
         redacted_output = redact_value(redactor, output)
+        merged_meta = trace.limit_metadata(merged_meta)
         redacted_metadata = redact_value(redactor, merged_meta)
         trace.add_span(
             pending.name,
