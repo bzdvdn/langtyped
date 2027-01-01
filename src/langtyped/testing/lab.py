@@ -13,6 +13,7 @@ import asyncio
 import contextlib
 import copy
 import inspect
+import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -32,6 +33,18 @@ from ..tracing.tool_runs import collect_tool_runs
 
 Mode = Literal["live", "record", "replay"]
 UNSET = object()
+
+_RUNTIME_LOCKS_GUARD = threading.Lock()
+_RUNTIME_LOCKS: dict[tuple[int, ...], threading.Lock] = {}
+
+
+def _runtime_lock_for(key: tuple[int, ...]) -> threading.Lock:
+    with _RUNTIME_LOCKS_GUARD:
+        lock = _RUNTIME_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _RUNTIME_LOCKS[key] = lock
+        return lock
 
 
 def mode_from_env(default: Mode = "live") -> Mode:
@@ -745,6 +758,21 @@ class ScenarioLab:
             merged["configurable"] = configurable
         return merged
 
+    def _runtime_lock_key(self) -> tuple[int, ...]:
+        ids = {id(self.target)}
+        ids.update(id(graph) for graph in self._runtime_graphs())
+        return tuple(sorted(ids))
+
+    @contextlib.asynccontextmanager
+    async def _runtime_guard(self) -> Any:
+        """Serialize runs that patch shared graph tools/closures in place."""
+        lock = _runtime_lock_for(self._runtime_lock_key())
+        await asyncio.to_thread(lock.acquire)
+        try:
+            yield
+        finally:
+            lock.release()
+
     async def run(
         self,
         *seed: Any,
@@ -754,7 +782,26 @@ class ScenarioLab:
         thread_id: str | None = None,
         request: Mapping[str, Any] | None = None,
     ) -> ScenarioResult:
-        """Run one turn and return a :class:`ScenarioResult`."""
+        """Run one turn (serialized per target/graph) and return a result."""
+        async with self._runtime_guard():
+            return await self._run_locked(
+                *seed,
+                input=input,
+                config=config,
+                overrides=overrides,
+                thread_id=thread_id,
+                request=request,
+            )
+
+    async def _run_locked(
+        self,
+        *seed: Any,
+        input: Any = UNSET,
+        config: Mapping[str, Any] | None = None,
+        overrides: Mapping[Any, Any] | None = None,
+        thread_id: str | None = None,
+        request: Mapping[str, Any] | None = None,
+    ) -> ScenarioResult:
         started = time.perf_counter()
         payload = (
             input
