@@ -174,6 +174,31 @@ Initial public release.
     `Gate`/`BaselineGate`/`compare_reports`, config-driven JSON/TOML runner and
     `langtyped-eval` CLI.
 
+- **Agent quickstart DX (no extra facade)**
+  - `ChatAssistant.from_agent(graph, ...)` bridges a LangChain 1.x
+    `create_agent` graph (compiled with a checkpointer) to langtyped sessions,
+    SSE events, traces, budgets and HITL; supplies message-based
+    `input_builder`, extracts `structured_response` or the final AI message,
+    and accepts `input_builder=`/`reply_extractor=` overrides.
+  - `ChatAssistant` understands LangChain `HumanInTheLoopMiddleware`
+    interrupts (maps them to `approval` events and LangChain `decisions`
+    resume payloads, including `approved=False, note=...` and raw
+    `value={"decisions": [...]}`).
+  - `@tool` as a friendly drop-in alias for `typed_tool` (tools stay normal
+    LangChain `StructuredTool` objects; no langtyped-specific approval flag).
+  - `langtyped` CLI adds `new` (`new agent <dir>` / `new <dir>` scaffold with
+    `pyproject.toml`, `main.py` using `create_agent` +
+    `ChatAssistant.from_agent`, `tools.py`, tests, `.env.example`, Dockerfile,
+    README), offline `demo` (`ScriptedAgentModel`, no API key), and `doctor`
+    (Python, extras and provider env checks); `dev` supports `ChatAssistant`
+    targets (including `main:assistant`).
+  - `langtyped.testing` adds `ScriptedAgentModel`/`scripted_agent_model` for
+    deterministic tool-calling `create_agent` tests and demos.
+  - `examples/agent_quickstart` and README quickstart show standard LangChain
+    `create_agent` + `@tool` + `HumanInTheLoopMiddleware` +
+    `ChatAssistant.from_agent`; migration guide documents progressive adoption
+    levels 0-4 preserving the native state dict and LangGraph mental model.
+
 - **Testing helpers (`langtyped.testing`)**
   - `GraphTestClient` / `tg.test_client()`: ephemeral checkpointer by default,
     DI overrides via `resource_scope`, optional trace store, `invoke`, `stream`,

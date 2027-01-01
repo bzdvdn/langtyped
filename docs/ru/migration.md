@@ -1,5 +1,38 @@
 # Миграция с LangGraph
 
+## 0. Прогрессивные уровни внедрения
+
+Не нужно принимать новый runtime или прятать state dict. Выбирайте уровень,
+который решает сегодняшнюю задачу; каждый следующий опционален и не ломает
+предыдущий код:
+
+| Уровень | Изменение | Что получаете |
+| --- | --- | --- |
+| 0 | Оставить `StateGraph`, обернуть один обработчик в `typed_node` | типизированные входы/выходы, Pydantic-валидация на границе, DI по аннотациям |
+| 1 | `TypedGraph` + `@tg.node`/`@tg.router`/`tg.chain` | общая schema/ресурсы/context, typed-маршруты с авто `path_map`, contracts |
+| 2 | Добавить трейсы: `trace_graph`/`TracedGraph` или `langtyped dev` | локальный trace dashboard с typed I/O и HITL-инбоксом |
+| 3 | Добавить `@assistant_state` (`provenance_limit=...`, `outbox=True`) | provenance, replay-хэши, durable outbox |
+| 4 | `create_agent` + `ChatAssistant.from_agent` для новых агентов или `ChatAssistant`/`LangtypedIntegration` для web | мост к LangChain-агенту, SSE/HITL, бюджеты, evals, sidecar provenance/RAG |
+
+Тот же обработчик, минимальный diff:
+
+```python
+# до: обычный узел StateGraph
+def answer(state: State) -> dict:
+    return {"answer": Answer(text="A:" + state["question"].text)}
+
+# после: одна typed-обёртка, те же State/рёбра/checkpointer
+from langtyped import typed_node
+builder.add_node("answer", typed_node(answer_typed, state_schema=State))
+```
+
+Для новых агентов начинайте с уровня 4: LangChain `create_agent` +
+`ChatAssistant.from_agent` + `langtyped dev`; для существующих графов — с
+уровня 0 и останавливайтесь, когда оставшиеся возможности не нужны. Нативный
+state dict, `Command`/`Send`, `interrupt`, streaming и checkpointer доступны на
+каждом уровне.
+
+
 `langtyped` внедряется инкрементально: переписывать `StateGraph`, схему
 состояния, рёбра, checkpointer и существующие raw-узлы не нужно. Основная
 точка входа — обёртка отдельных обработчиков через `typed_node`.

@@ -1,5 +1,38 @@
 # Migrating from LangGraph
 
+## 0. Progressive adoption levels
+
+You never have to adopt a new runtime or hide your state dict. Pick the level
+that solves today's problem; each next level is optional and keeps the previous
+code working:
+
+| Level | Change | What you get |
+| --- | --- | --- |
+| 0 | Keep `StateGraph`, wrap one handler with `typed_node` | typed inputs/outputs, Pydantic boundary validation, DI by annotation |
+| 1 | Use `TypedGraph` + `@tg.node`/`@tg.router`/`tg.chain` | shared schema/resources/context, typed routes with auto `path_map`, contracts |
+| 2 | Add tracing: `trace_graph`/`TracedGraph` or `langtyped dev` | local trace dashboard with typed I/O chips and HITL inbox |
+| 3 | Add `@assistant_state` (`provenance_limit=...`, `outbox=True`) | provenance, replay hashes, durable outbox |
+| 4 | Use `create_agent` + `ChatAssistant.from_agent` for new agents or `ChatAssistant`/`LangtypedIntegration` for web | LangChain agent bridge, SSE/HITL, budgets, evals, sidecar provenance/RAG |
+
+Same handler, minimal diff:
+
+```python
+# before: raw StateGraph node
+def answer(state: State) -> dict:
+    return {"answer": Answer(text="A:" + state["question"].text)}
+
+# after: one-line typed wrapper, same State/edges/checkpointer
+from langtyped import typed_node
+builder.add_node("answer", typed_node(answer_typed, state_schema=State))
+```
+
+For brand-new agents, start at level 4 with LangChain `create_agent` +
+`ChatAssistant.from_agent` and `langtyped dev`; for existing graphs, start at
+level 0 and stop whenever the remaining features are not needed. The native
+state dict, `Command`/`Send`, `interrupt`, streaming and checkpointer remain
+available at every level.
+
+
 `langtyped` is incremental: you do not need to rewrite your `StateGraph`,
 state schema, edges, checkpointer or existing raw nodes. The main entry point
 is wrapping individual handlers with `typed_node`.

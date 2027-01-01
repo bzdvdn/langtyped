@@ -799,3 +799,64 @@ request-scoped DB override, HITL and its own lifespan.
   `Command(resume=value)` on the same thread/checkpointer.
 - `emit(event)` and `parse_event(Event, chunk)` wrap LangGraph custom streaming
   (`stream_mode="custom"`) with typed Pydantic/dataclass events.
+
+## 13. LangChain `create_agent`
+
+`langtyped` does not add another agent facade. Use LangChain 1.x
+`create_agent` for the agent loop and connect the compiled graph to
+`ChatAssistant.from_agent(...)` for sessions, SSE events, traces, budgets and
+HITL:
+
+```python
+from langchain.agents import create_agent
+from langchain.agents.middleware import HumanInTheLoopMiddleware
+from langgraph.checkpoint.memory import InMemorySaver
+
+from langtyped import ChatAssistant, tool
+from langtyped.web import create_chat_app
+
+@tool
+def lookup_order(order_id: str) -> str:
+    """Look up an order by id."""
+    return f"{order_id}: delivered"
+
+@tool
+def issue_refund(order_id: str) -> str:
+    """Issue a refund."""
+    return f"refunded:{order_id}"
+
+graph = create_agent(
+    "openai:gpt-4.1-mini",
+    tools=[lookup_order, issue_refund],
+    system_prompt="Use lookup_order for orders; ask approval before refunds.",
+    middleware=[HumanInTheLoopMiddleware(interrupt_on={"issue_refund": True})],
+    checkpointer=InMemorySaver(),  # use a durable checkpointer in production
+)
+assistant = ChatAssistant.from_agent(graph, trace_store="traces.db")
+app = create_chat_app(assistant)  # chat SSE + /traces + /hitl
+```
+
+- `ChatAssistant.from_agent(graph, ...)` requires a graph compiled with a
+  checkpointer; it supplies message-based `input_builder`, extracts
+  `structured_response` or the final AI message, and accepts custom
+  `input_builder=`/`reply_extractor=` overrides.
+- HITL: LangChain `HumanInTheLoopMiddleware` interrupts become typed
+  `ChatEvent(kind="approval")`; resume with
+  `assistant.answer(thread_id, approved=True)` (or `approved=False, note=...`)
+  or pass raw LangChain `value={"decisions": [...]}`. The underlying graph
+  keeps native `Command(resume=...)` semantics.
+- Structured output: `create_agent(..., response_format=Reply)` exposes
+  `structured_response`; the assistant's reply payload contains its JSON dump
+  and `message` uses its `text` field when present.
+- `@tool` is a friendly drop-in alias for `typed_tool`; tools remain normal
+  LangChain `StructuredTool` objects usable in `create_agent`.
+- `create_chat_app(assistant)` composes chat + traces + HITL;
+  `langtyped dev main:assistant` does the same for a module-level
+  `ChatAssistant`.
+- `scripted_agent_model([...])` in `langtyped.testing` runs tool-calling agent
+  tests and the offline `langtyped demo` without API keys.
+- `langtyped new agent my-agent` scaffolds `pyproject.toml`, `main.py`
+  (`create_agent` + `ChatAssistant.from_agent`), `tools.py`, `tests/`,
+  `.env.example`, `Dockerfile`, README; `langtyped doctor` checks installed
+  extras and provider env vars; `langtyped demo` shows an offline tool call +
+  trace.

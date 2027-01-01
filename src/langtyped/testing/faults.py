@@ -10,7 +10,7 @@ from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.tools import BaseTool
-from pydantic import ConfigDict
+from pydantic import ConfigDict, Field
 
 
 def _resolve_error(
@@ -199,7 +199,67 @@ def faulty_tool(
 __all__ = [
     "FaultyChatModel",
     "FaultyTool",
+    "ScriptedAgentModel",
     "faulty_chat_model",
     "faulty_tool",
+    "scripted_agent_model",
     "scripted_chat_model",
 ]
+
+
+class ScriptedAgentModel(BaseChatModel):
+    """Deterministic tool-calling chat model for ``create_agent`` tests/demos.
+
+    Returns queued ``AIMessage`` objects in order and accepts ``bind_tools``
+    as a no-op, so LangChain ``create_agent`` loops can run offline with
+    prescribed tool calls and final answers.
+    """
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    script: list[AIMessage] = Field(default_factory=list)
+    index: int = 0
+    calls: int = 0
+
+    @property
+    def _llm_type(self) -> str:
+        return "scripted-agent-model"
+
+    def bind_tools(self, tools: Any, **kwargs: Any) -> ScriptedAgentModel:
+        return self
+
+    def _next_message(self) -> AIMessage:
+        self.calls += 1
+        if self.index < len(self.script):
+            message = self.script[self.index]
+            self.index += 1
+            return message
+        return AIMessage(content="done")
+
+    def _generate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: Any = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        return ChatResult(generations=[ChatGeneration(message=self._next_message())])
+
+    async def _agenerate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: Any = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        return ChatResult(generations=[ChatGeneration(message=self._next_message())])
+
+
+def scripted_agent_model(
+    messages: Iterable[str | AIMessage],
+) -> ScriptedAgentModel:
+    """Create a tool-calling scripted model for ``create_agent``."""
+    script = [
+        AIMessage(content=item) if isinstance(item, str) else item for item in messages
+    ]
+    return ScriptedAgentModel(script=script)

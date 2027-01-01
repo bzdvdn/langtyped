@@ -164,4 +164,83 @@ def typed_tool(
     return decorate
 
 
-__all__ = ["ToolFunction", "TypedTool", "typed_tool"]
+@overload
+def tool(
+    func: ToolFunction,
+    /,
+    *,
+    name: str | None = None,
+    description: str | None = None,
+    args_schema: Any = None,
+    return_direct: bool = False,
+    response_format: Literal["content", "content_and_artifact"] = "content",
+    parse_docstring: bool = False,
+    error_on_invalid_docstring: bool = True,
+    tags: list[str] | None = None,
+    metadata: dict[str, Any] | None = None,
+    extras: dict[str, Any] | None = None,
+) -> TypedTool: ...
+
+
+@overload
+def tool(
+    func: None = None,
+    /,
+    *,
+    name: str | None = None,
+    description: str | None = None,
+    args_schema: Any = None,
+    return_direct: bool = False,
+    response_format: Literal["content", "content_and_artifact"] = "content",
+    parse_docstring: bool = False,
+    error_on_invalid_docstring: bool = True,
+    tags: list[str] | None = None,
+    metadata: dict[str, Any] | None = None,
+    extras: dict[str, Any] | None = None,
+) -> Callable[[ToolFunction], TypedTool]: ...
+
+
+def tool(
+    func: ToolFunction | None = None,
+    /,
+    *,
+    name: str | None = None,
+    description: str | None = None,
+    args_schema: Any = None,
+    return_direct: bool = False,
+    response_format: Literal["content", "content_and_artifact"] = "content",
+    parse_docstring: bool = False,
+    error_on_invalid_docstring: bool = True,
+    tags: list[str] | None = None,
+    metadata: dict[str, Any] | None = None,
+    extras: dict[str, Any] | None = None,
+) -> TypedTool | Callable[[ToolFunction], TypedTool]:
+    """Friendly drop-in alias for :func:`typed_tool`.
+
+    ``@tool`` / ``@tool(name=..., description=...)`` behaves like LangChain's
+    decorator and returns a :class:`TypedTool` with recording/replay helpers.
+    """
+
+    def decorate(target: ToolFunction) -> TypedTool:
+        return typed_tool(
+            target,
+            name=name,
+            description=description,
+            args_schema=args_schema,
+            return_direct=return_direct,
+            response_format=response_format,
+            parse_docstring=parse_docstring,
+            error_on_invalid_docstring=error_on_invalid_docstring,
+            tags=tags,
+            metadata=metadata,
+            extras=extras,
+        )
+
+    if func is not None:
+        if not callable(func):
+            raise TypeError("tool expects a callable")
+        return decorate(func)
+    return decorate
+
+
+__all__ = ["ToolFunction", "TypedTool", "tool", "typed_tool"]

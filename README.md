@@ -41,6 +41,47 @@ LangChain vector-store providers (`langchain-qdrant`, `langchain-chroma`,
 `langchain-postgres`, ...) are installed separately and plug into
 `LangChainVectorStoreIndex`.
 
+## Quickstart: a typed agent in 20 lines
+
+```bash
+pip install 'langtyped[langchain,web]'
+uvx langtyped demo              # offline tool-using agent, no API key
+uvx langtyped new agent my-agent
+cd my-agent && uv sync && cp .env.example .env
+uv run langtyped dev main:assistant --port 8000   # chat, /traces, /hitl
+```
+
+```python
+from langchain.agents import create_agent
+from langgraph.checkpoint.memory import InMemorySaver
+
+from langtyped import ChatAssistant, tool
+from langtyped.web import create_chat_app
+
+@tool
+def lookup_order(order_id: str) -> str:
+    """Look up an order by id."""
+    return f"{order_id}: delivered"
+
+graph = create_agent(
+    "openai:gpt-4.1-mini",
+    tools=[lookup_order],
+    system_prompt="You are a support agent. Use lookup_order for order questions.",
+    checkpointer=InMemorySaver(),
+)
+assistant = ChatAssistant.from_agent(graph, trace_store="traces.db")
+app = create_chat_app(assistant)  # chat SSE + /traces + /hitl
+```
+
+The agent loop stays standard LangChain `create_agent`; `ChatAssistant.from_agent`
+only bridges it to langtyped sessions, SSE events, traces, budgets and HITL.
+Sensitive tools use `HumanInTheLoopMiddleware(interrupt_on=...)`; interrupts
+surface as typed `approval` events and resume through
+`assistant.answer(thread_id, approved=True)`. Pass `response_format=Reply` to
+`create_agent` for structured output. State dicts and native
+LangGraph/`StateGraph` remain first-class; nothing requires rewriting existing
+graphs.
+
 ## Quick example: `typed_node` in an existing graph
 
 ```python
@@ -181,13 +222,14 @@ GitLab/S3/Confluence/filesystem/HTTP connectors sync incrementally through
 
 | Area | Highlights |
 | --- | --- |
+| **Agent quickstart** | Standard LangChain `create_agent` connected to `ChatAssistant.from_agent(...)` (SSE chat, sessions, traces, budgets, HITL approvals via `HumanInTheLoopMiddleware`), `@tool` alias for `typed_tool`, `ScriptedAgentModel`/`scripted_agent_model`, `langtyped new agent`, `langtyped demo`, `langtyped doctor` |
 | **Typed nodes** | Signature-based inputs/outputs, Pydantic boundary coercion, explicit `Channel`/`Relate`, `typed_router` for typed conditional edges with auto `path_map`/validation, `@assistant_state` decorator for provenance/outbox channels, raw-node escape hatches; `TypedGraph` aliases `@tg.node`/`@tg.router`, native node options (`metadata`, `retry_policy`, `timeout`, ...), `tg.chain(...)`, `tg.contracts()` |
 | **Dependency injection** | `ResourceRegistry`, values/overrides, run/call-scoped factories, `Injected`, FastAPI-style `Depends(provider)` with nested dependencies, sync/async yield cleanup (`resource_scope`/`aresource_scope`), `ResourceKey`, `context_schema` |
 | **Provenance & audit** | Content-addressed records, `state_provenance`, canonical `provenance_report` (JSON/Markdown), `verify_provenance`, stable `state_hash`; inline bounded journal or `provenance="sidecar"` (`SqliteProvenanceStore` / Postgres) with tiny checked-in head ledger; internal channels hidden from Studio JSON schemas via `SkipJsonSchema`; zero ref-hashing when provenance is off |
 | **Reproducibility** | Canonical domain-separated hashing, LangChain model/tool record-replay, `@typed_tool` decorator, `ReplayMiss`, `verify_run`, lazy-hashed read-only checkpoint reconstruction |
 | **Outbox** | Atomic side-effect intents in state, deterministic dedupe, kind-routed dispatchers, fail-loud drain, explicit retry, at-least-once contract, `outbox_limit` bounded reducer + `compact_outbox` payload/tombstone compaction |
 | **Tracing** | SQLite `TraceStore` or `PostgresTraceStore` (DSN), FastAPI trace dashboard (pagination/stats/export/tags/sessions/live, configurable `TraceColumn` columns), LangChain callback spans, embeddings/vector-store wrappers, redaction, pricing, OTLP export |
-| **Chat & FastAPI web** | `ChatAssistant` (SSE events, sessions, HITL resume, traces, pluggable `session_store`), `ChatAssistant.from_typed_graph`, `tg.chat()`, `tg.fastapi()`, `create_chat_app` helper + pluggable `create_chat_router`, `create_trace_router` (typed trace UI, `/contracts/` + `/api/contracts`, `/api/hitl` + `/hitl` HITL inbox), `create_knowledge_router` (optional `web` extra); `langtyped dev` / `langtyped contracts` CLI; PostgreSQL tracing/sessions/checkpointer via `postgres` extra |
+| **Chat & FastAPI web** | `ChatAssistant` (SSE events, sessions, HITL resume, traces, pluggable `session_store`), `ChatAssistant.from_typed_graph`, `ChatAssistant.from_agent`, `tg.chat()`, `tg.fastapi()`, `create_chat_app` helper + pluggable `create_chat_router`, `create_trace_router` (typed trace UI, `/contracts/` + `/api/contracts`, `/api/hitl` + `/hitl` HITL inbox), `create_knowledge_router` (optional `web` extra); `langtyped dev` / `langtyped contracts` CLI; PostgreSQL tracing/sessions/checkpointer via `postgres` extra |
 | **Knowledge & RAG** | `KnowledgeBase` ingestion/chunking/sync, connectors (GitLab, S3, Confluence, filesystem, HTTP, memory, GCS/Azure) with retry/backoff, PDF/Office extractors, LangChain embeddings + `SqliteEmbeddingCache`, SQLite/in-memory + `LangChainVectorStoreIndex`, hybrid RRF, MMR/`LangChainReranker`, `format_context`, `@typed_tool`, retrieval + LLM-judge RAG evals, persistent sync job ledger, `/knowledge` dashboard page/router |
 | **Evals & gates** | Deterministic metrics, LLM judge with cache/budget, sync/async runners, JSON/HTML reports, baseline regression gates, config CLI, `langtyped-eval case-from-trace` trace→eval conversion |
 | **Testing & budgets** | `langtyped.testing` scenarios with DI overrides + fault injection (`faulty_chat_model`, `faulty_tool`, `scripted_chat_model`), `tg.test_client()` (`GraphTestClient`); `RunBudget`/`BudgetGuard` cost/token/time/call limits via callbacks; `ChatAssistant` per-turn budgets |
@@ -223,6 +265,7 @@ uv build
 
 | Example | What it shows |
 | --- | --- |
+| [`examples/agent_quickstart`](examples/agent_quickstart/README.md) | Offline LangChain `create_agent` + `@tool` + `HumanInTheLoopMiddleware` + `ChatAssistant.from_agent` quickstart using a scripted LangChain model |
 | [`examples/existing_fastapi`](examples/existing_fastapi/README.md) | Embedding langtyped chat, contracts, traces and HITL into an existing FastAPI app with host auth, lifespan and per-request `Depends` overrides |
 | [`examples/support_chat`](examples/support_chat/README.md) | FastAPI web chat, typed refund workflow, HITL manager approval, `@assistant_state`, `typed_router`, provenance, trace dashboard |
 | [`examples/devops`](examples/devops/README.md) | Product-shaped ops assistant: specialist routing, clarify/approval HITL, guardrails, roles, outbox memory, custom frontend, optional DeepSeek/OpenRouter via LangChain `ChatOpenAI` from `.env` |

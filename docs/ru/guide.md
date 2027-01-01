@@ -795,3 +795,64 @@ override, HITL и своим lifespan — в `examples/existing_fastapi`.
 - `emit(event)` и `parse_event(Event, chunk)` оборачивают кастомный стриминг
   LangGraph (`stream_mode="custom"`) типизированными Pydantic/dataclass
   событиями.
+
+## 13. LangChain `create_agent`
+
+`langtyped` не добавляет ещё один агентский фасад. Используйте LangChain 1.x
+`create_agent` для агентского цикла и подключайте собранный граф к
+`ChatAssistant.from_agent(...)` для сессий, SSE-событий, трейсов, бюджетов и
+HITL:
+
+```python
+from langchain.agents import create_agent
+from langchain.agents.middleware import HumanInTheLoopMiddleware
+from langgraph.checkpoint.memory import InMemorySaver
+
+from langtyped import ChatAssistant, tool
+from langtyped.web import create_chat_app
+
+@tool
+def lookup_order(order_id: str) -> str:
+    """Look up an order by id."""
+    return f"{order_id}: delivered"
+
+@tool
+def issue_refund(order_id: str) -> str:
+    """Issue a refund."""
+    return f"refunded:{order_id}"
+
+graph = create_agent(
+    "openai:gpt-4.1-mini",
+    tools=[lookup_order, issue_refund],
+    system_prompt="Use lookup_order for orders; ask approval before refunds.",
+    middleware=[HumanInTheLoopMiddleware(interrupt_on={"issue_refund": True})],
+    checkpointer=InMemorySaver(),  # в production используйте durable checkpointer
+)
+assistant = ChatAssistant.from_agent(graph, trace_store="traces.db")
+app = create_chat_app(assistant)  # chat SSE + /traces + /hitl
+```
+
+- `ChatAssistant.from_agent(graph, ...)` требует граф, собранный с
+  checkpointer'ом; он подставляет message-based `input_builder`, извлекает
+  `structured_response` или последнее AI-сообщение и принимает кастомные
+  `input_builder=`/`reply_extractor=`.
+- HITL: interrupt'ы LangChain `HumanInTheLoopMiddleware` превращаются в typed
+  `ChatEvent(kind="approval")`; ответ —
+  `assistant.answer(thread_id, approved=True)` (или `approved=False, note=...`)
+  либо сырые LangChain-решения через `value={"decisions": [...]}`. Под капотом
+  граф сохраняет нативную семантику `Command(resume=...)`.
+- Structured output: `create_agent(..., response_format=Reply)` даёт
+  `structured_response`; в reply-payload ассистента попадает его JSON, а
+  `message` использует поле `text`, если оно есть.
+- `@tool` — удобный drop-in алиас `typed_tool`; инструменты остаются обычными
+  LangChain `StructuredTool` для `create_agent`.
+- `create_chat_app(assistant)` собирает chat + traces + HITL;
+  `langtyped dev main:assistant` делает то же для `ChatAssistant` на уровне
+  модуля.
+- `scripted_agent_model([...])` в `langtyped.testing` позволяет тестировать
+  tool-calling агентов и запускать офлайн `langtyped demo` без API-ключей.
+- `langtyped new agent my-agent` создаёт `pyproject.toml`, `main.py`
+  (`create_agent` + `ChatAssistant.from_agent`), `tools.py`, `tests/`,
+  `.env.example`, `Dockerfile`, README; `langtyped doctor` проверяет экстрасы и
+  env-переменные провайдеров; `langtyped demo` показывает офлайн tool-call и
+  трейс.

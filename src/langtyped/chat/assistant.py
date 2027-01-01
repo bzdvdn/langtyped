@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import threading
 import uuid
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langgraph.types import Command
 from pydantic import BaseModel, Field
 
@@ -85,6 +86,43 @@ def _ensure_input_field(state_schema: Any, field_name: str) -> None:
         raise ValueError(f"state schema has no field {field_name!r} for input_model")
 
 
+def _message_text(message: Any) -> str:
+    content = getattr(message, "content", None)
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: list[str] = []
+        for block in content:
+            if isinstance(block, str):
+                parts.append(block)
+            elif isinstance(block, Mapping) and isinstance(block.get("text"), str):
+                parts.append(block["text"])
+        return "".join(parts)
+    return "" if content is None else str(content)
+
+
+def _final_agent_text(messages: Sequence[Any]) -> str:
+    for message in reversed(messages):
+        if isinstance(message, AIMessage):
+            text = _message_text(message)
+            if text:
+                return text
+        elif isinstance(message, BaseMessage):
+            text = _message_text(message)
+            if text and getattr(message, "type", "") == "ai":
+                return text
+    return ""
+
+
+def _agent_reply_extractor(values: Mapping[str, Any]) -> Any:
+    structured = values.get("structured_response")
+    if structured is not None:
+        if isinstance(structured, BaseModel):
+            return structured.model_dump(mode="json")
+        return structured
+    return _final_agent_text(values.get("messages") or ())
+
+
 class ChatAssistant:
     """Session, HITL, trace, audit and outbox orchestration for a graph.
 
@@ -108,6 +146,7 @@ class ChatAssistant:
         session_store: ChatSessionStore | str | None = None,
         budget: RunBudget | None = None,
         pricing: Pricing | None = None,
+        reply_extractor: Callable[[Mapping[str, Any]], Any] | None = None,
     ) -> None:
         if state_schema is None and typed_graph is not None:
             derived = getattr(typed_graph, "state_schema", None)
@@ -125,6 +164,7 @@ class ChatAssistant:
         self.session_store = open_session_store(session_store)
         self.budget = budget
         self.pricing = pricing
+        self.reply_extractor = reply_extractor
         self._lock = threading.RLock()
         self._pending: dict[str, _PendingAnswer] = {}
         self._closed = False
@@ -148,6 +188,7 @@ class ChatAssistant:
         session_store: ChatSessionStore | str | None = None,
         budget: RunBudget | None = None,
         pricing: Pricing | None = None,
+        reply_extractor: Callable[[Mapping[str, Any]], Any] | None = None,
     ) -> ChatAssistant:
         """Build a ChatAssistant from a ``TypedGraph`` without manual boilerplate.
 
@@ -210,6 +251,50 @@ class ChatAssistant:
             typed_graph=typed_graph,
             state_schema=resolved_schema,
             output_field=output_field,
+            trace_store=trace_store,
+            trace_name=trace_name,
+            session_store=session_store,
+            budget=budget,
+            pricing=pricing,
+            reply_extractor=reply_extractor,
+        )
+
+    @classmethod
+    def from_agent(
+        cls,
+        graph: Any,
+        *,
+        input_builder: Callable[[ChatTurn], Any] | None = None,
+        reply_extractor: Callable[[Mapping[str, Any]], Any] | None = None,
+        trace_store: TraceStore | PostgresTraceStore | str = ":memory:",
+        trace_name: str = "agent",
+        session_store: ChatSessionStore | str | None = None,
+        budget: RunBudget | None = None,
+        pricing: Pricing | None = None,
+    ) -> ChatAssistant:
+        """Build an assistant around a LangChain ``create_agent`` graph.
+
+        Supplies message-based ``input_builder`` and final-AI/structured
+        ``reply_extractor`` defaults; LangChain HITL middleware interrupts are
+        surfaced as typed ``approval`` events and resumed on ``answer(...)``.
+        The graph must be compiled with a checkpointer (for example
+        ``create_agent(..., checkpointer=InMemorySaver())``) so threads,
+        interrupts and multi-turn message history persist.
+        """
+        if getattr(graph, "checkpointer", None) is None:
+            raise ValueError(
+                "ChatAssistant.from_agent() requires a graph compiled with a "
+                "checkpointer; pass checkpointer=InMemorySaver() to "
+                "create_agent(...) (or a durable checkpointer in production)"
+            )
+        builder = input_builder or (
+            lambda turn: {"messages": [HumanMessage(content=turn.message)]}
+        )
+        extractor = reply_extractor or _agent_reply_extractor
+        return cls(
+            graph,
+            input_builder=builder,
+            reply_extractor=extractor,
             trace_store=trace_store,
             trace_name=trace_name,
             session_store=session_store,
@@ -409,12 +494,38 @@ class ChatAssistant:
         if pending.user_scope and scope != pending.user_scope:
             raise PermissionError(f"thread {thread_id!r} belongs to another user")
         if pending.kind == "approval":
-            if approved is None:
-                raise ValueError("approval answer requires approved=true|false")
-            resume: Any = {"approved": bool(approved), "note": note}
-            label = "Approved" if approved else "Declined"
-            if note:
-                label += f" — {note}"
+            action_requests = (
+                pending.request.get("action_requests")
+                if isinstance(pending.request, Mapping)
+                else None
+            )
+            if isinstance(action_requests, list):
+                if value is not _MISSING:
+                    resume = value
+                    label = text.strip() or "Approval submitted"
+                else:
+                    if approved is None:
+                        raise ValueError("approval answer requires approved=true|false")
+                    decisions: list[dict[str, Any]] = []
+                    for _item in action_requests:
+                        if approved:
+                            decisions.append({"type": "approve"})
+                        else:
+                            decision: dict[str, Any] = {"type": "reject"}
+                            if note:
+                                decision["message"] = note
+                            decisions.append(decision)
+                    resume = {"decisions": decisions}
+                    label = "Approved" if approved else "Declined"
+                    if note:
+                        label += f" — {note}"
+            else:
+                if approved is None:
+                    raise ValueError("approval answer requires approved=true|false")
+                resume = {"approved": bool(approved), "note": note}
+                label = "Approved" if approved else "Declined"
+                if note:
+                    label += f" — {note}"
         elif value is not _MISSING:
             resume = value
             label = text.strip() or "Answer submitted"
@@ -485,6 +596,8 @@ class ChatAssistant:
     def _interrupt_payload(interrupt_item: Any) -> tuple[str, Any]:
         value = getattr(interrupt_item, "value", interrupt_item)
         if isinstance(value, Mapping):
+            if isinstance(value.get("action_requests"), list):
+                return "approval", dict(value)
             kind = str(value.get("kind") or "clarify")
             request = value.get("request", value)
         else:
@@ -611,11 +724,22 @@ class ChatAssistant:
                 active.set_status("interrupted")
                 active.set_output({"status": "waiting", "thread_id": thread_id})
                 if kind == "approval":
-                    title = (
-                        str(request.get("title") or "Approval required")
-                        if isinstance(request, Mapping)
-                        else "Approval required"
-                    )
+                    title = ""
+                    if isinstance(request, Mapping):
+                        raw_title = request.get("title")
+                        if raw_title:
+                            title = str(raw_title)
+                        action_requests = request.get("action_requests")
+                        if not title and isinstance(action_requests, list):
+                            names = [
+                                str(item.get("name") or "")
+                                for item in action_requests
+                                if isinstance(item, Mapping)
+                            ]
+                            names = [name for name in names if name]
+                            if names:
+                                title = "Approve " + ", ".join(names) + "?"
+                    title = title or "Approval required"
                     yield ChatEvent(
                         kind="approval",
                         message=title,
@@ -643,7 +767,10 @@ class ChatAssistant:
                 return
 
             values = dict(snapshot.values or {})
-            raw_reply = values.get(self.output_field)
+            if self.reply_extractor is not None:
+                raw_reply = self.reply_extractor(values)
+            else:
+                raw_reply = values.get(self.output_field)
             if isinstance(raw_reply, BaseModel):
                 reply_payload = raw_reply.model_dump(mode="json")
             elif isinstance(raw_reply, Mapping):

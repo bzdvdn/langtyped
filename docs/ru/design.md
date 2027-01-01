@@ -136,7 +136,8 @@ src/langtyped/
     node.py            compatibility-фасад для внутренних импортов
   replay/              models.py, tools.py, verify.py, checkpoints.py, common.py
   outbox/              model.py, state.py, dispatch.py
-  chat/                assistant.py: ChatAssistant, ChatEvent, ChatTurn, HITL/сессии
+  chat/                assistant.py: ChatAssistant (вкл. from_typed_graph/from_agent),
+                       ChatEvent, ChatTurn, HITL/сессии
                        session.py: ChatSessionStore, InMemory/Postgres session stores
   web/                 lazy FastAPI-граница (опциональный ``web`` extra):
                        integration.py: LangtypedIntegration/compose_lifespan;
