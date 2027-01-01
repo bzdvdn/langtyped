@@ -15,6 +15,7 @@ This module owns the public class surface and delegates the mechanics.
 
 from __future__ import annotations
 
+import logging
 import threading
 import uuid
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
@@ -46,6 +47,8 @@ from .types import ActiveRun, ChatEvent, ChatTurn, PendingAnswer
 
 _MISSING = object()
 _PendingAnswer = PendingAnswer
+_logger = logging.getLogger(__name__)
+HistoryCompactor = Callable[[list[dict[str, Any]]], Sequence[Mapping[str, Any]]]
 
 
 class ChatAssistant:
@@ -86,6 +89,8 @@ class ChatAssistant:
         metrics: Any | None = None,
         session_history_limit: int | None = None,
         pending_ttl_seconds: float | None = None,
+        history_compactor: HistoryCompactor | None = None,
+        history_compact_threshold: int | None = None,
     ) -> None:
         if thread_mode not in ("turn", "session"):
             raise ValueError("thread_mode must be 'turn' or 'session'")
@@ -95,6 +100,14 @@ class ChatAssistant:
             or float(turn_timeout) <= 0
         ):
             raise ValueError("turn_timeout must be a positive number or None")
+        if history_compactor is not None and not callable(history_compactor):
+            raise TypeError("history_compactor must be callable or None")
+        if history_compact_threshold is not None and (
+            isinstance(history_compact_threshold, bool)
+            or not isinstance(history_compact_threshold, int)
+            or history_compact_threshold < 1
+        ):
+            raise ValueError("history_compact_threshold must be >= 1 or None")
         if state_schema is None and typed_graph is not None:
             derived = getattr(typed_graph, "state_schema", None)
             if isinstance(derived, type):
@@ -128,6 +141,8 @@ class ChatAssistant:
         self.metrics = metrics
         self.session_history_limit = session_history_limit
         self.pending_ttl_seconds = pending_ttl_seconds
+        self.history_compactor = history_compactor
+        self.history_compact_threshold = history_compact_threshold
         self.resources = resources
         self._lock = threading.RLock()
         self._sanitizer = PayloadSanitizer(
@@ -240,6 +255,8 @@ class ChatAssistant:
         metrics: Any | None = None,
         session_history_limit: int | None = None,
         pending_ttl_seconds: float | None = None,
+        history_compactor: HistoryCompactor | None = None,
+        history_compact_threshold: int | None = None,
     ) -> Self:
         """Build a ChatAssistant from a ``TypedGraph`` without boilerplate.
 
@@ -291,6 +308,8 @@ class ChatAssistant:
             metrics=metrics,
             session_history_limit=session_history_limit,
             pending_ttl_seconds=pending_ttl_seconds,
+            history_compactor=history_compactor,
+            history_compact_threshold=history_compact_threshold,
         )
 
     @classmethod
@@ -319,6 +338,8 @@ class ChatAssistant:
         metrics: Any | None = None,
         session_history_limit: int | None = None,
         pending_ttl_seconds: float | None = None,
+        history_compactor: HistoryCompactor | None = None,
+        history_compact_threshold: int | None = None,
     ) -> Self:
         """Build an assistant around a LangChain ``create_agent`` graph.
 
@@ -349,6 +370,8 @@ class ChatAssistant:
             metrics=metrics,
             session_history_limit=session_history_limit,
             pending_ttl_seconds=pending_ttl_seconds,
+            history_compactor=history_compactor,
+            history_compact_threshold=history_compact_threshold,
         )
 
     # ------------------------------------------------------------- lifecycle
@@ -411,9 +434,62 @@ class ChatAssistant:
         for thread_id in self._candidate_threads(session_id, request):
             await self._delete_thread_async(self.graph, thread_id)
 
+    def compact_history(
+        self,
+        session_id: str,
+        *,
+        compactor: HistoryCompactor | None = None,
+        threshold: int | None = None,
+    ) -> int:
+        """Compact stored history for one session; returns ``items_before - items_after``.
+
+        A compactor receives a list of history items and returns the replacement
+        list. Stores without ``replace_history`` are left untouched with a warning.
+        """
+        fn = compactor if compactor is not None else self.history_compactor
+        if fn is None:
+            return 0
+        min_items = (
+            threshold if threshold is not None else self.history_compact_threshold
+        )
+        with self._lock:
+            items = self.session_store.history(session_id)
+            if min_items is not None and len(items) < min_items:
+                return 0
+            if not items:
+                return 0
+            try:
+                raw = fn([dict(item) for item in items])
+            except Exception:  # noqa: BLE001 - compaction is best-effort
+                _logger.warning(
+                    "history compactor failed for session %r", session_id, exc_info=True
+                )
+                return 0
+            if isinstance(raw, (str, bytes)) or not isinstance(raw, Sequence):
+                _logger.warning(
+                    "history compactor must return a sequence for session %r",
+                    session_id,
+                )
+                return 0
+            compacted = [dict(item) for item in raw if isinstance(item, Mapping)]
+            if compacted == items:
+                return 0
+            replacer = getattr(self.session_store, "replace_history", None)
+            if not callable(replacer):
+                _logger.warning(
+                    "session store %s does not support replace_history; "
+                    "skipping compaction",
+                    type(self.session_store).__name__,
+                )
+                return 0
+            replacer(session_id, compacted)
+            return len(items) - len(compacted)
+
     def _append(self, session_id: str, item: dict[str, Any]) -> None:
         with self._lock:
             self.session_store.append(session_id, item)
+        if self.history_compactor is not None:
+            self.compact_history(session_id)
 
     # --------------------------------------------------------------- pending
     def _sanitize_mapping(
@@ -697,4 +773,10 @@ class ChatAssistant:
             yield event
 
 
-__all__ = ["ActiveRun", "ChatAssistant", "ChatEvent", "ChatTurn"]
+__all__ = [
+    "ActiveRun",
+    "ChatAssistant",
+    "ChatEvent",
+    "ChatTurn",
+    "HistoryCompactor",
+]

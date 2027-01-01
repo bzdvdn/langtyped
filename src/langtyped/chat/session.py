@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 import threading
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
@@ -67,6 +67,18 @@ class InMemorySessionStore:
     def history(self, session_id: str) -> list[dict[str, Any]]:
         with self._lock:
             return [dict(item) for item in self._messages.get(session_id, [])]
+
+    def replace_history(
+        self, session_id: str, items: Sequence[Mapping[str, Any]]
+    ) -> None:
+        with self._lock:
+            messages = [dict(item) for item in items]
+            if (
+                self.max_history_items is not None
+                and len(messages) > self.max_history_items
+            ):
+                messages = messages[-self.max_history_items :]
+            self._messages[session_id] = messages
 
     def clear(self, session_id: str) -> None:
         with self._lock:
@@ -298,6 +310,32 @@ class PostgresSessionStore:
             if isinstance(item, dict):
                 result.append(dict(item))
         return result
+
+    def replace_history(
+        self, session_id: str, items: Sequence[Mapping[str, Any]]
+    ) -> None:
+        messages = [dict(item) for item in items]
+        if (
+            self.max_history_items is not None
+            and len(messages) > self.max_history_items
+        ):
+            messages = messages[-self.max_history_items :]
+        with self._lock:
+            try:
+                with self._conn.transaction():
+                    self._conn.execute(
+                        f"DELETE FROM {self._messages} WHERE session_id = %s",
+                        (session_id,),
+                    )
+                    for item in messages:
+                        self._conn.execute(
+                            f"INSERT INTO {self._messages} "
+                            "(session_id, item_json, created_at) "
+                            "VALUES (%s, %s, %s)",
+                            (session_id, self._jsonb(item), self._now()),
+                        )
+            except Exception:
+                raise
 
     def clear(self, session_id: str) -> None:
         with self._lock:
