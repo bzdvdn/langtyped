@@ -535,7 +535,10 @@ See also `../../SECURITY.md` in the repository root.
   `reads`/`writes` refs, `operations` and `decisions` lists (setting
   `metadata.trace_truncated`); `Tracer(background=True)` buffers writes on a
   worker thread — always call `tracer.flush()` / `await tracer.aclose()` on
-  shutdown (lifespans should flush tracers before closing the store).
+  shutdown (lifespans should flush tracers before closing the store). Trace
+  query stats include `cancelled`/`timeout` counts and the dashboard has
+  matching status filters; `KnowledgeBase(..., metrics=metrics)` adds ingest/
+  search counters and latency histograms.
 - `Tracer(scope=...)` + `TraceStore(scope=...)`/`query_traces(scope=...)`
   separate deployment contours (for example `inner`/`outer` or `mcp:*`) in one
   shared store. `TraceStore(max_runs=..., max_session_runs=...,
@@ -545,6 +548,8 @@ See also `../../SECURITY.md` in the repository root.
   (plus `cancel_reason`/`timeout_seconds`) and traces record `timeout` /
   `cancelled` status. `active_runs()`, `cancel_run(...)`, `shutdown(timeout)`
   and `drain_in_flight_turns(...)` support readiness, cancellation and graceful
-  shutdown. In-flight errors are isolated and returned as error events.
+  shutdown. Cancellation is cooperative (blocking synchronous nodes finish
+  before returning). In-flight errors are isolated and returned as error events.
   `session_history_limit=` bounds stored chat history and
-  `pending_ttl_seconds=`/`prune_pending()` expire stale HITL questions.
+  `pending_ttl_seconds=`/`prune_pending()` expire stale HITL questions;
+  `history_compactor=`/`compact_history()` provide semantic compaction.

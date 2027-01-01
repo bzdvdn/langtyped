@@ -1148,13 +1148,20 @@ graph = create_agent(
   сессии для стандартного/PostgreSQL session store; `pending_ttl_seconds=`
   истекает устаревшие HITL-вопросы, а `assistant.prune_pending()` удаляет их
   явно (`InMemorySessionStore`/`PostgresSessionStore` также принимают оба
-  параметра и имеют `prune_pending()`).
+  параметра и имеют `prune_pending()`). Для смысловой компакции передайте
+  `history_compactor=callable(items) -> items` (опционально с
+  `history_compact_threshold=N`) и при необходимости вызывайте
+  `assistant.compact_history(session_id)`; хранилища с `replace_history`
+  (in-memory и PostgreSQL) атомарно сохраняют сжатую историю, а сбои
+  compactor'а логируются и изолируются.
 - `ChatAssistant(..., turn_timeout=секунды)` (или `RunBudget.max_seconds`)
   задаёт жёсткий дедлайн: `asyncio.timeout` отменяет поток графа и отдаёт
   error-событие с `data={"timeout": true, "cancelled": false, ...}`. Отмена
   через `cancel_run(...)` даёт тот же терминальный контракт с
   `data={"cancelled": true, "cancel_reason": ...}` и статусом трассы
   `cancelled`; таймаут пишет статус трассы `timeout` и `metadata.timeout=True`.
+  Отмена кооперативная: async-ожидания графа/инструментов прерываются на
+  ближайшем await, а блокирующий синхронный узел не прерывается до возврата.
   `assistant.active_runs()`, `assistant.cancel_run(run_id|session_id|thread_id)`
   и `await assistant.shutdown(timeout)` открывают реестр активных ходов для
   readiness/отмены/graceful shutdown. Отдельный помощник —
@@ -1273,8 +1280,12 @@ app = build_mcp_http_app(server, auth=verifier)  # или McpAuthMiddleware
   (не мутируя настройки сервера). Metadata FastMCP `Context` пробрасывается в
   тело инструмента через `current_mcp_context()`/`current_mcp_request_info()`
   (и `bind_mcp_context(...)` для тестов), а request id/transport/протокол/
-  клиент/сессия попадают в MCP-трассы. Реальный streamable HTTP endpoint
-  работает end-to-end с `McpAuthMiddleware`/`auth=` и `MCPTraceConfig`.
+  клиент/сессия попадают в MCP-трассы, включая `chat`/`answer` при заданном
+  `tracing=`. Реальный streamable HTTP endpoint работает end-to-end с
+  `McpAuthMiddleware`/`auth=` и `MCPTraceConfig`; в stateless HTTP MCP не
+  пересылает client info инициализации, поэтому `client_name`/`client_version`
+  доступны только в stateful-сессии (request id, transport и версия протокола
+  есть всегда).
 - `McpAuthMiddleware(app, verifier=..., required=True, allow_anonymous=False)`
   извлекает `Authorization: Bearer`, принимает sync/async verifier,
   возвращающий `McpPrincipal`/claims mapping/truthy, отвечает 401/403 JSON и
@@ -1309,9 +1320,15 @@ app = build_mcp_http_app(server, auth=verifier)  # или McpAuthMiddleware
   fallback, reconcile, delete, `document_hashes`, `count`,
   `source_ids`/`source_counts`). Боковое хранилище memory/SQLite
   (`state_path=`/`state_index=`) хранит metadata/сигнатуры, listing
-  fingerprints и журнал sync-задач; `acl` в metadata чанка фильтруется через
-  `principals=` в `search`/`keyword_search`.
-  `KnowledgeBase(index=QdrantIndex(...))` работает напрямую.
+  fingerprints и журнал sync-задач; для многопроцессного доступа передайте
+  `state_path="postgresql://..."` или
+  `state_index=PostgresKnowledgeState(dsn)`, иначе используйте одного писателя
+  на файл. `acl` в metadata чанка фильтруется через `principals=` в
+  `search`/`keyword_search`. `KnowledgeBase` добавляет ACL-политику
+  (`acl_principals=`, `acl_required=`, `acl_allow_public=`): поиск применяет
+  principals по умолчанию и может fail-closed'иться без идентичности;
+  `KnowledgeBase(..., metrics=metrics)` экспортирует счётчики и гистограммы
+  ingest/search. `KnowledgeBase(index=QdrantIndex(...))` работает напрямую.
 - `KnowledgeRefresher(refresh_fn, interval_seconds=..., run_on_start=...)`
   сериализует обновления одним asyncio-lock, отдаёт `running`/`scheduled`/
   `last_result`/`last_error` и корректно отменяется в `aclose()`.
@@ -1347,7 +1364,9 @@ report.assert_passed({"correctness": 1.0})
   общим checkpointer. Stub/fault инструментов оборачивает реальные tool-объекты
   в `ToolNode` скомпилированных `create_agent`-графов (stub text реально
   возвращается), а record/replay оборачивает chat-модели из замыканий графа
-  даже без `ResourceRegistry`, восстанавливая оригиналы после запуска.
+  даже без `ResourceRegistry`, восстанавливая оригиналы после запуска;
+  параллельные запуски одного target/графа сериализуются, чтобы in-place
+  патчи не конфликтовали.
   `@scenario(name=...)`/`collect(modules)` регистрируют сценарии;
   `mode_from_env()` читает `LANGTYPED_SCENARIO_MODE`/`SCENARIO_MODE`.
 - Датасетная совместимость `langtyped.evals`: `Example`, `Dataset`

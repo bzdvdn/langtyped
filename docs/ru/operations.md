@@ -541,7 +541,7 @@ inline report), `baseline_gate`. Коды выхода: `0` успех, `1` пр
   `metadata.trace_truncated`); `Tracer(background=True)` буферизует записи в
   воркер-потоке — обязательно вызывайте `tracer.flush()` / `await
   tracer.aclose()` при остановке (lifespan должен сбросить tracer до закрытия
-  store).
+  store). Статистика трасс включает `cancelled`/`timeout`, а в dashboard есть соответствующие фильтры; `KnowledgeBase(..., metrics=metrics)` добавляет счётчики и гистограммы ingest/search.
 - `Tracer(scope=...)` + `TraceStore(...)`/`query_traces(scope=...)` разделяют
   контуры развёртывания (например `inner`/`outer` или `mcp:*`) в общем хранилище.
   `TraceStore(max_runs=..., max_session_runs=..., column_scan_limit=...)` задаёт
@@ -551,6 +551,8 @@ inline report), `baseline_gate`. Коды выхода: `0` успех, `1` пр
   (плюс `cancel_reason`/`timeout_seconds`), а трассы пишут статусы `timeout` /
   `cancelled`. `active_runs()`, `cancel_run(...)`, `shutdown(timeout)` и
   `drain_in_flight_turns(...)` поддерживают readiness, отмену и graceful
-  shutdown. Ошибки хода изолируются и возвращаются error-событием.
-  `session_history_limit=` ограничивает историю чата, а
-  `pending_ttl_seconds=`/`prune_pending()` удаляют устаревшие HITL-вопросы.
+  shutdown. Отмена кооперативная (блокирующие синхронные узлы завершаются до
+  возврата). Ошибки хода изолируются и возвращаются error-событием.
+  `session_history_limit=` ограничивает историю чата,
+  `pending_ttl_seconds=`/`prune_pending()` удаляют устаревшие HITL-вопросы, а
+  `history_compactor=`/`compact_history()` дают смысловую компакцию.

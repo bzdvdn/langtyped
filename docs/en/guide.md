@@ -1150,7 +1150,12 @@ layer over LangGraph/LangChain; all old defaults stay compatible.
   session for the default/PostgreSQL session stores; `pending_ttl_seconds=`
   expires stale HITL questions and `assistant.prune_pending()` removes them
   explicitly (`InMemorySessionStore`/`PostgresSessionStore` also accept both
-  options and expose `prune_pending()`).
+  options and expose `prune_pending()`). For real semantic compaction pass
+  `history_compactor=callable(items) -> items` (optionally with
+  `history_compact_threshold=N`) and call `assistant.compact_history(session_id)`
+  manually; stores implementing `replace_history` (in-memory and PostgreSQL)
+  persist the compacted list atomically, compactor failures are logged and
+  isolated.
 - `ChatAssistant(..., turn_timeout=seconds)` (or `RunBudget.max_seconds`)
   enforces a hard deadline; `asyncio.timeout` cancels the in-flight graph
   stream and yields an error event with
@@ -1158,7 +1163,9 @@ layer over LangGraph/LangChain; all old defaults stay compatible.
   `cancel_run(...)` yields the same terminal error contract with
   `data={"cancelled": true, "cancel_reason": ...}` and stores trace status
   `cancelled`; timeouts store trace status `timeout` with
-  `metadata.timeout=True`. `assistant.active_runs()`,
+  `metadata.timeout=True`. Cancellation is cooperative: async graph/tool waits
+  stop at the next await, while a blocking synchronous node cannot be
+  interrupted until it returns. `assistant.active_runs()`,
   `assistant.cancel_run(run_id|session_id|thread_id)` and
   `await assistant.shutdown(timeout)` expose the process-local registry for
   readiness/cancel/graceful shutdown. `drain_in_flight_turns(assistant,
@@ -1278,8 +1285,12 @@ app = build_mcp_http_app(server, auth=verifier)  # or wrap with McpAuthMiddlewar
   FastMCP `Context` metadata is propagated to tool bodies through
   `current_mcp_context()`/`current_mcp_request_info()` (and
   `bind_mcp_context(...)` for tests), and request id/transport/protocol/client/
-  session metadata is written into MCP traces. The real streamable HTTP
-  endpoint works end-to-end with `McpAuthMiddleware`/`auth=` and `MCPTraceConfig`.
+  session metadata is written into MCP traces, including `chat`/`answer` when
+  `tracing=` is configured. The real streamable HTTP endpoint works end-to-end
+  with `McpAuthMiddleware`/`auth=` and `MCPTraceConfig`; note that MCP stateless
+  HTTP does not resend initialization client info, so `client_name`/
+  `client_version` are populated only for stateful sessions (request id,
+  transport and protocol version are always available).
 - `McpAuthMiddleware(app, verifier=..., required=True, allow_anonymous=False)`
   extracts `Authorization: Bearer`, accepts sync/async verifiers returning a
   `McpPrincipal`/claims mapping/truthy value, returns 401/403 JSON, and binds
@@ -1315,8 +1326,14 @@ app = build_mcp_http_app(server, auth=verifier)  # or wrap with McpAuthMiddlewar
   with bounded fallback, reconcile, delete, `document_hashes`, `count`,
   `source_ids`/`source_counts`). A memory/SQLite sidecar (`state_path=` /
   `state_index=`) persists metadata/signatures, listing fingerprints and the
-  sync-job journal; chunk metadata `acl` is filtered by
-  `principals=` on `search`/`keyword_search`. `KnowledgeBase(index=QdrantIndex(...))`
+  sync-job journal; pass `state_path="postgresql://..."` or
+  `state_index=PostgresKnowledgeState(dsn)` for a shared multi-worker ledger,
+  otherwise keep one writer per sidecar file. Chunk metadata `acl` is filtered
+  by `principals=` on `search`/`keyword_search`. `KnowledgeBase` adds an ACL
+  policy (`acl_principals=`, `acl_required=`, `acl_allow_public=`) so searches
+  apply caller principals by default and can fail closed when identities are
+  missing; `KnowledgeBase(..., metrics=metrics)` exports ingest/search
+  counters and latency histograms. `KnowledgeBase(index=QdrantIndex(...))`
   works directly.
 - `KnowledgeRefresher(refresh_fn, interval_seconds=..., run_on_start=...)`
   serializes refreshes with one asyncio lock, exposes `running`/`scheduled`/
@@ -1352,8 +1369,10 @@ report.assert_passed({"correctness": 1.0})
   real tool objects in `ToolNode`s of compiled `create_agent` graphs (stub text
   is actually returned), and record/replay wraps chat models captured in graph
   closures even without a `ResourceRegistry`, restoring originals after each
-  run. `@scenario(name=...)`/`collect(modules)` register scenario functions;
-  `mode_from_env()` reads `LANGTYPED_SCENARIO_MODE`/`SCENARIO_MODE`.
+  run; concurrent runs sharing the same target/graph are serialized so these
+  in-place patches cannot race. `@scenario(name=...)`/`collect(modules)` register
+  scenario functions; `mode_from_env()` reads
+  `LANGTYPED_SCENARIO_MODE`/`SCENARIO_MODE`.
 - `langtyped.evals` dataset compatibility adds `Example`, `Dataset`
   (`from_list`/`from_file`), `EvalInput`, `Feedback`, `Evaluator`,
   `aevaluate`/`evaluate_dataset`, `summary_pass_rate`/`summary_mean`,

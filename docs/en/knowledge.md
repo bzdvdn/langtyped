@@ -435,7 +435,13 @@ without core dependency changes.
   `source_ids`/`source_counts`. Chunk metadata `acl` (string or list) is
   enforced by `principals=` on `search`/`keyword_search`. The optional
   memory/SQLite sidecar (`state_path=`/`state_index=`) persists metadata,
-  listing fingerprints and sync jobs across restarts. Drop it into
+  listing fingerprints and sync jobs across restarts; use
+  `state_path="postgresql://..."` or `PostgresKnowledgeState(dsn)` as a shared
+  sidecar when multiple workers read/write the same remote collection.
+  `KnowledgeBase(..., acl_principals=..., acl_required=..., acl_allow_public=...)`
+  applies ACL policy by default and `KnowledgeBase(..., metrics=metrics)` exports
+  `knowledge_ingest_total`/`knowledge_search_total`/`knowledge_chunks_total`/
+  `knowledge_search_hits_total` counters and duration histograms. Drop it into
   `KnowledgeBase(index=QdrantIndex(...))`.
 - `KnowledgeRefresher(refresh_fn, interval_seconds=..., run_on_start=...)`
   runs startup/periodic refreshes with a single in-flight lock (`running`,

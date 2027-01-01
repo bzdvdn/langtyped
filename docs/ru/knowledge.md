@@ -436,7 +436,13 @@ uv run python -m examples.knowledge_rag.assistant  # вывод CLI-демо
   `acl` в metadata чанка (строка или список) проверяется через `principals=` в
   `search`/`keyword_search`. Опциональное memory/SQLite-хранилище
   (`state_path=`/`state_index=`) переживает рестарт и хранит metadata,
-  listing fingerprints и sync-задачи. Подключается как
+  listing fingerprints и sync-задачи; для нескольких воркеров используйте
+  `state_path="postgresql://..."` или `PostgresKnowledgeState(dsn)` как общее
+  боковое хранилище. `KnowledgeBase(..., acl_principals=..., acl_required=...,
+  acl_allow_public=...)` применяет ACL-политику по умолчанию, а
+  `KnowledgeBase(..., metrics=metrics)` экспортирует счётчики
+  `knowledge_ingest_total`/`knowledge_search_total`/`knowledge_chunks_total`/
+  `knowledge_search_hits_total` и гистограммы длительности. Подключается как
   `KnowledgeBase(index=QdrantIndex(...))`.
 - `KnowledgeRefresher(refresh_fn, interval_seconds=..., run_on_start=...)`
   запускает стартовое/периодическое обновление с single-flight lock'ом

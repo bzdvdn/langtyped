@@ -410,6 +410,17 @@ Initial public release.
     `max_refs_per_span`/`max_operations_per_span`/`max_decisions`; extended
     metrics for LLM tokens/cost/errors, tool errors, chat outcomes,
     budget/timeouts/cancellations, active runs and outbox drains/actions.
+  - Production follow-up: `ScenarioLab` serializes concurrent runs per
+    target/graph so in-place tool/model patches cannot race; `ChatAssistant`
+    adds `history_compactor=`/`history_compact_threshold=`/`compact_history()`
+    with atomic `replace_history` on in-memory and PostgreSQL session stores;
+    `KnowledgeBase` adds ACL policy (`acl_principals`, `acl_required`,
+    `acl_allow_public`, `principals=`), index-level ACL filtering across memory/
+    SQLite/Qdrant/vector stores, optional ingest/search metrics, and
+    `PostgresKnowledgeState` as a shared Qdrant sidecar state backend;
+    `MCPTraceConfig` also traces `chat`/`answer`; trace stats/dashboard include
+    `cancelled`/`timeout` statuses; cancellation/stateless-MCP limitations are
+    documented explicitly.
   - Docs EN/RU updated for all new public APIs.
 
 - **Examples**
