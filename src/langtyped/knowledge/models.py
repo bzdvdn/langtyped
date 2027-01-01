@@ -79,6 +79,16 @@ class Document(BaseModel):
             metadata=dict(metadata or {}),
         )
 
+    @property
+    def id(self) -> str:
+        """Alias for ``uri`` used by document stores and archive adapters."""
+        return self.uri
+
+    @property
+    def content(self) -> str:
+        """Flat document text (alias for :meth:`to_text`)."""
+        return self.to_text()
+
     def to_text(self) -> str:
         """Render all sections as markdown-like text."""
         blocks: list[str] = []

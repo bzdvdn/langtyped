@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import time
 import uuid
@@ -15,6 +16,7 @@ from langchain_core.embeddings import Embeddings
 
 from ..tracing import span
 from ..tracing.integrations import TracedEmbeddings
+from .archive import DocumentArchive
 from .chunk import Chunker, SectionsChunker
 from .connectors import Connector, ListingConnector, has_listing
 from .embed import Embedder, embedder_signature, ensure_embedder
@@ -92,6 +94,36 @@ def format_context(
     return "\n\n".join(blocks)[:max_chars]
 
 
+async def _await_value(value: Any) -> Any:
+    return await value
+
+
+def _archive_call_sync(
+    archive: Any, sync_name: str, async_name: str, *args: Any, **kwargs: Any
+) -> Any:
+    """Call archive write/reconcile from a sync method if possible.
+
+    Archive implementations expose async methods (and optional ``*_sync``
+    shortcuts). When called inside a running event loop we schedule the
+    coroutine instead of blocking the loop; callers that need deterministic
+    completion can await :meth:`KnowledgeBase.aflush_archive`.
+    """
+    sync_method = getattr(archive, sync_name, None)
+    if callable(sync_method):
+        return sync_method(*args, **kwargs)
+    async_method = getattr(archive, async_name, None)
+    if callable(async_method):
+        coro = async_method(*args, **kwargs)
+        if inspect.isawaitable(coro):
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                return asyncio.run(_await_value(coro))
+            return coro
+        return coro
+    return None
+
+
 class KnowledgeBase:
     """Code-first RAG block: documents -> chunks -> embeddings -> index -> hits.
 
@@ -122,6 +154,7 @@ class KnowledgeBase:
         batch_size: int = 64,
         trace: bool = True,
         reset: bool = False,
+        archive: DocumentArchive | None = None,
     ) -> None:
         if not source.strip():
             raise ConfigError("source must not be empty")
@@ -132,6 +165,8 @@ class KnowledgeBase:
         self.chunker: Chunker = chunker or SectionsChunker()
         self.source = source.strip()
         self.batch_size = batch_size
+        self.archive = archive
+        self._archive_tasks: list[Any] = []
         self._configure_index(reset=reset)
         self._embedder: Embedder = (
             cast(
@@ -163,6 +198,32 @@ class KnowledgeBase:
             )
         if previous != embedder:
             set_metadata({"embedder": embedder})
+
+    def _archive_pending(self, coro: Any) -> None:
+        if inspect.isawaitable(coro):
+            self._archive_tasks.append(coro)
+
+    async def aflush_archive(self) -> None:
+        """Await archive writes scheduled while inside a running event loop."""
+        pending, self._archive_tasks = self._archive_tasks, []
+        for item in pending:
+            if inspect.isawaitable(item):
+                await item
+
+    def _archive_write(
+        self, source: str, documents: Sequence[Document], current: Mapping[str, str]
+    ) -> None:
+        if self.archive is None:
+            return
+        for document in documents:
+            result = _archive_call_sync(
+                self.archive, "put_sync", "put", source, document
+            )
+            self._archive_pending(result)
+        result = _archive_call_sync(
+            self.archive, "reconcile_sync", "reconcile", source, list(current)
+        )
+        self._archive_pending(result)
 
     # -------------------------------------------------------------- ingestion
     def _record_source_meta(
@@ -412,6 +473,7 @@ class KnowledgeBase:
                 deleted_documents=deleted_documents,
                 duration_ms=round((time.perf_counter() - started) * 1000.0, 3),
             )
+            self._archive_write(source, docs, current)
             self._record_source_meta(source, report)
             active.set_output(report.to_dict())
             return report
@@ -713,6 +775,7 @@ class KnowledgeBase:
                     if listing_mode:
                         self._set_listing_fingerprints(source, new_fps)
                     self._record_source_meta(source, report, connector=connector_name)
+                    await self.aflush_archive()
                     active.set_output(report.to_dict())
                     self.record_sync_job(
                         source, connector_name, report, started_at, started_perf

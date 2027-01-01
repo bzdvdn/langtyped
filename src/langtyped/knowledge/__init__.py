@@ -17,6 +17,15 @@ Typical use::
 
 from __future__ import annotations
 
+from .archive import (
+    ArchiveDocumentStore,
+    DocumentArchive,
+    InMemoryDocumentArchive,
+    PostgresDocumentArchive,
+    SqliteDocumentArchive,
+    build_archive_document_store,
+    build_document_archive,
+)
 from .base import KnowledgeBase, RerankFn, format_context, query
 from .chunk import (
     AutoChunker,
@@ -45,9 +54,12 @@ from .embed import (
     CachingEmbedder,
     Embedder,
     EmbeddingCache,
+    EmbeddingSpec,
+    FileEmbeddingCache,
     HashEmbedder,
     InMemoryEmbeddingCache,
     LangChainEmbedder,
+    ProviderEmbedder,
     SqliteEmbeddingCache,
     cache_key,
     embedder_signature,
@@ -59,6 +71,7 @@ from .errors import (
     EmbeddingError,
     KnowledgeError,
     KnowledgeIndexError,
+    ProviderConfigError,
     SourceError,
 )
 from .eval import (
@@ -90,6 +103,14 @@ from .models import (
     parse_markdown_sections,
     point_id,
 )
+from .pipeline import KnowledgePipeline, ProviderConnector
+from .qdrant import QdrantIndex
+from .refresh import (
+    KnowledgeRefresher,
+    KnowledgeResources,
+    RefreshFn,
+    SharedKnowledgeState,
+)
 from .retrieval import (
     MMR,
     LangChainReranker,
@@ -101,6 +122,24 @@ from .retrieval import (
 from .vectorstore import LangChainVectorStoreIndex
 
 __all__ = [
+    "KnowledgePipeline",
+    "ProviderConnector",
+    "ArchiveDocumentStore",
+    "DocumentArchive",
+    "InMemoryDocumentArchive",
+    "PostgresDocumentArchive",
+    "SqliteDocumentArchive",
+    "build_archive_document_store",
+    "build_document_archive",
+    "EmbeddingSpec",
+    "FileEmbeddingCache",
+    "ProviderEmbedder",
+    "ProviderConfigError",
+    "QdrantIndex",
+    "KnowledgeRefresher",
+    "KnowledgeResources",
+    "RefreshFn",
+    "SharedKnowledgeState",
     "AutoChunker",
     "AzureBlobConnector",
     "CachingEmbedder",
