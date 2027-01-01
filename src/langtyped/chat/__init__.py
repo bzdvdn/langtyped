@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .assistant import ChatAssistant, ChatEvent, ChatTurn
+from .assistant import ActiveRun, ChatAssistant, ChatEvent, ChatTurn
 from .session import (
     ChatSessionStore,
     InMemorySessionStore,
@@ -11,6 +11,7 @@ from .session import (
 )
 
 __all__ = [
+    "ActiveRun",
     "ChatAssistant",
     "ChatEvent",
     "ChatSessionStore",

@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from typing import Any
 
 from pydantic import BaseModel, Field, StrictBool
 
 from ..chat import ChatEvent
+from ..tracing.serialize import to_jsonable
 
 
 @dataclass(frozen=True)
 class ChatRoutes:
-    """Relative route paths used by ``create_chat_router``."""
+    """Relative route paths and wire-field names used by ``create_chat_router``."""
 
     stream: str = "/chat"
     answer: str = "/answer"
@@ -20,6 +22,41 @@ class ChatRoutes:
     clear: str = "/session"
     clear_method: str = "DELETE"
     health: str | None = "/health"
+    chat: str | None = None
+    message_field: str = "message"
+    session_id_field: str = "session_id"
+    default_session_id: str = "demo"
+    chat_message_field: str | None = None
+    stream_message_field: str | None = None
+
+
+@dataclass(frozen=True)
+class SseFrame:
+    """One configurable SSE frame (named event, JSON-safe payload, optional id)."""
+
+    data: Any = None
+    event: str | None = None
+    id: str | None = None
+    retry: int | None = None
+    raw: bool = False
+
+    def to_sse(self) -> str:
+        if self.raw:
+            data_text = str(self.data if self.data is not None else "")
+        else:
+            data_text = json.dumps(
+                to_jsonable(self.data), ensure_ascii=False, default=str
+            )
+        lines: list[str] = []
+        if self.event:
+            lines.append(f"event: {self.event}")
+        if self.id is not None:
+            lines.append(f"id: {self.id}")
+        if self.retry is not None:
+            lines.append(f"retry: {int(self.retry)}")
+        for line in data_text.splitlines() or [""]:
+            lines.append(f"data: {line}")
+        return "\n".join(lines) + "\n\n"
 
 
 class ChatMessage(BaseModel):
@@ -49,8 +86,14 @@ class OkResponse(BaseModel):
 
 
 def sse_frame(event: ChatEvent) -> str:
-    """Encode one chat event as an SSE ``data:`` frame."""
+    """Encode one chat event as the default unnamed SSE ``data:`` frame."""
     return f"data: {event.model_dump_json()}\n\n"
+
+
+def format_sse_frame(frame: SseFrame | str) -> str:
+    if isinstance(frame, SseFrame):
+        return frame.to_sse()
+    return frame if frame.endswith("\n\n") else frame + "\n\n"
 
 
 SECURITY_HEADERS = {
@@ -105,6 +148,8 @@ __all__ = [
     "HealthResponse",
     "OkResponse",
     "SECURITY_HEADERS",
+    "SseFrame",
+    "format_sse_frame",
     "install_security_headers",
     "sse_frame",
 ]

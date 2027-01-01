@@ -17,6 +17,11 @@ from ._render import load_styles, load_template, render_template
 from .chat import create_chat_router
 from .common import ChatRoutes, install_security_headers
 from .knowledge import create_knowledge_router
+from .observability import (
+    RequestContextMiddleware,
+    create_metrics_router,
+    create_readiness_router,
+)
 from .trace import create_trace_router
 
 if TYPE_CHECKING:
@@ -38,6 +43,9 @@ def create_chat_app(
     chat_routes: ChatRoutes | Mapping[str, Any] | None = None,
     request_factory: Any | None = None,
     request_overrides: Any | None = None,
+    sse_encoder: Any | None = None,
+    history_projector: Any | None = None,
+    json_builder: Any | None = None,
     with_health: bool = True,
     trace_prefix: str = "",
     knowledge_prefix: str = "",
@@ -45,6 +53,9 @@ def create_chat_app(
     on_close: Callable[[], Any] | None = None,
     contracts: Any | None = None,
     chat_ui: bool = True,
+    metrics: Any | None = None,
+    metrics_path: str = "/metrics",
+    include_readiness: bool = True,
 ) -> FastAPI:
     """Compose a standard FastAPI app around a :class:`ChatAssistant`.
 
@@ -76,6 +87,7 @@ def create_chat_app(
                     await result
 
     app = FastAPI(title=title, lifespan=lifespan)
+    app.add_middleware(RequestContextMiddleware)
     install_security_headers(app)
     contract_provider = (
         contracts if contracts is not None else getattr(assistant, "typed_graph", None)
@@ -104,6 +116,12 @@ def create_chat_app(
                 )
             )
 
+    if include_readiness:
+        app.include_router(
+            create_readiness_router(assistant, path="/ready", prefix=chat_prefix)
+        )
+    if metrics is not None:
+        app.include_router(create_metrics_router(metrics, path=metrics_path))
     app.include_router(
         create_chat_router(
             assistant,
@@ -112,6 +130,9 @@ def create_chat_app(
             with_health=with_health,
             request_factory=request_factory,
             request_overrides=request_overrides,
+            sse_encoder=sse_encoder,
+            history_projector=history_projector,
+            json_builder=json_builder,
         )
     )
     app.include_router(
