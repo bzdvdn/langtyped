@@ -7,15 +7,19 @@ so it plugs directly into :class:`~langtyped.knowledge.KnowledgeBase`.
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
 from ._util import matches_filters, tokenize
 from .errors import ConfigError, KnowledgeIndexError
-from .index import _validate_vector, bm25_scores
-from .models import Chunk, SearchHit, chunk_point_id
+from .index import Indexer, MemoryIndex, SqliteIndex, _validate_vector, bm25_scores
+from .models import Chunk, SearchHit, SyncJob, chunk_point_id
+
+_logger = logging.getLogger(__name__)
 
 _SCROLL_LIMIT = 100
 _UPSERT_BATCH_SIZE = 100
@@ -27,6 +31,7 @@ _PAYLOAD_URI = "__uri"
 _PAYLOAD_SOURCE = "__source"
 _PAYLOAD_HASH = "__hash"
 _PAYLOAD_DOCUMENT_ID = "__document_id"
+_PAYLOAD_ACL = "__acl"
 _PAYLOAD_SCHEMA = "__schema"
 _PAYLOAD_SCHEMA_VERSION = 1
 _SYSTEM_PREFIX = "__"
@@ -78,6 +83,8 @@ class QdrantIndex:
         timeout: float = 30.0,
         proxy: str | None = None,
         transport: Any | None = None,
+        state_index: Indexer | None = None,
+        state_path: str | Path = ":memory:",
     ) -> None:
         if not url.strip():
             raise ConfigError("QdrantIndex url must not be empty")
@@ -119,6 +126,14 @@ class QdrantIndex:
             kwargs["transport"] = transport
         self.client = httpx.Client(**kwargs)
         self._collection_ready = False
+        self._text_index_ready = False
+        if state_index is None:
+            state_index = (
+                MemoryIndex()
+                if str(state_path) == ":memory:"
+                else SqliteIndex(state_path)
+            )
+        self.state = state_index
 
     @property
     def dimensions(self) -> int | None:
@@ -235,11 +250,225 @@ class QdrantIndex:
             _PAYLOAD_SCHEMA: _PAYLOAD_SCHEMA_VERSION,
             **chunk.metadata,
         }
+        acl = chunk.metadata.get("acl") or chunk.metadata.get("ACL")
+        if acl:
+            principals = [acl] if isinstance(acl, str) else list(acl)
+            payload[_PAYLOAD_ACL] = [str(principal) for principal in principals]
         return {
             "id": str(chunk_point_id(chunk)),
             "vector": [float(value) for value in vector],
             "payload": payload,
         }
+
+    @staticmethod
+    def _acl_filter(principals: Sequence[str]) -> dict[str, Any]:
+        return {
+            "should": [
+                {"is_empty": {"key": _PAYLOAD_ACL}},
+                {
+                    "key": _PAYLOAD_ACL,
+                    "match": {"any": [str(item) for item in principals]},
+                },
+            ]
+        }
+
+    @staticmethod
+    def _acl_allowed(
+        payload: Mapping[str, Any], principals: Sequence[str] | None
+    ) -> bool:
+        if principals is None:
+            return True
+        acl_raw = payload.get(_PAYLOAD_ACL, payload.get("acl"))
+        if not acl_raw:
+            return True
+        acl = [acl_raw] if isinstance(acl_raw, str) else list(acl_raw)
+        allowed = {str(item) for item in principals}
+        return bool({str(item) for item in acl} & allowed)
+
+    def _must_filter(
+        self,
+        *,
+        filters: Mapping[str, Any] | None = None,
+        source_id: str | None = None,
+        principals: Sequence[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        must: list[dict[str, Any]] = [
+            {"key": str(key), "match": {"value": value}}
+            for key, value in (filters or {}).items()
+        ]
+        if source_id is not None:
+            must.append({"key": _PAYLOAD_SOURCE, "match": {"value": source_id}})
+        if principals is not None:
+            must.append(self._acl_filter(principals))
+        return must
+
+    def _scroll_all(self) -> list[dict[str, Any]]:
+        points: list[dict[str, Any]] = []
+        offset: Any = None
+        while True:
+            scroll: dict[str, Any] = {"limit": 500, "with_payload": True}
+            if offset is not None:
+                scroll["offset"] = offset
+            response = self._request(
+                "POST",
+                self._collection_path("/points/scroll"),
+                payload=scroll,
+                allow_404=True,
+            )
+            if response is None:
+                return points
+            result = response.get("result", {})
+            if not isinstance(result, Mapping):
+                break
+            page_points = result.get("points", [])
+            if isinstance(page_points, list):
+                points.extend(item for item in page_points if isinstance(item, dict))
+            offset = result.get("next_page_offset")
+            if not offset or not page_points:
+                break
+        return points
+
+    def _scroll_filtered(
+        self,
+        *,
+        must: Sequence[Mapping[str, Any]],
+    ) -> list[dict[str, Any]]:
+        if not must:
+            return self._scroll_all()
+        points: list[dict[str, Any]] = []
+        offset: Any = None
+        while True:
+            scroll: dict[str, Any] = {
+                "filter": {"must": list(must)},
+                "limit": _SCROLL_LIMIT,
+                "with_payload": True,
+            }
+            if offset is not None:
+                scroll["offset"] = offset
+            response = self._request(
+                "POST",
+                self._collection_path("/points/scroll"),
+                payload=scroll,
+                allow_404=True,
+            )
+            if response is None:
+                return points
+            result = response.get("result", {})
+            if not isinstance(result, Mapping):
+                break
+            page_points = result.get("points", [])
+            if isinstance(page_points, list):
+                points.extend(item for item in page_points if isinstance(item, dict))
+            offset = result.get("next_page_offset")
+            if not offset or not page_points:
+                break
+        return points
+
+    def _ensure_text_index(self) -> bool:
+        if self._text_index_ready:
+            return True
+        try:
+            response = self._request(
+                "PUT",
+                self._collection_path("/index"),
+                payload={
+                    "field_name": _PAYLOAD_TEXT,
+                    "field_schema": {"type": "text", "tokenizer": "word"},
+                },
+                allow_404=True,
+            )
+        except KnowledgeIndexError:
+            _logger.debug("Qdrant text index creation failed", exc_info=True)
+            return False
+        if response is None:
+            return False
+        self._text_index_ready = True
+        return True
+
+    def _keyword_candidates(
+        self,
+        query_tokens: Sequence[str],
+        *,
+        must: Sequence[Mapping[str, Any]],
+    ) -> list[dict[str, Any]] | None:
+        if not self._ensure_text_index():
+            return None
+        filter_payload: dict[str, Any] = {
+            "should": [
+                {"key": _PAYLOAD_TEXT, "match": {"text": token}}
+                for token in dict.fromkeys(query_tokens)
+            ]
+        }
+        if must:
+            filter_payload["must"] = list(must)
+        limit = min(
+            max(len(query_tokens) * 100, 50),
+            _KEYWORD_CANDIDATE_CAP,
+        )
+        try:
+            response = self._request(
+                "POST",
+                self._collection_path("/points/scroll"),
+                payload={
+                    "filter": filter_payload,
+                    "limit": limit,
+                    "with_payload": True,
+                },
+                allow_404=True,
+            )
+        except KnowledgeIndexError:
+            _logger.debug("Qdrant keyword candidate scroll failed", exc_info=True)
+            return None
+        if response is None:
+            return None
+        result = response.get("result")
+        if not isinstance(result, Mapping):
+            return None
+        points = result.get("points", [])
+        if not isinstance(points, list):
+            return None
+        return [item for item in points if isinstance(item, dict)]
+
+    def _state_call(self, name: str, *args: Any, **kwargs: Any) -> Any:
+        method = getattr(self.state, name, None)
+        if callable(method):
+            return method(*args, **kwargs)
+        return None
+
+    # ------------------------------------------------------------- sidecar state
+    def metadata(self) -> dict[str, str]:
+        value = self._state_call("metadata")
+        return dict(value) if isinstance(value, Mapping) else {}
+
+    def set_metadata(self, values: Mapping[str, str]) -> None:
+        self._state_call("set_metadata", values)
+
+    def delete_metadata(self, keys: Sequence[str]) -> None:
+        self._state_call("delete_metadata", keys)
+
+    def listing_fingerprints(self, source_id: str) -> dict[str, str]:
+        value = self._state_call("listing_fingerprints", source_id)
+        return dict(value) if isinstance(value, Mapping) else {}
+
+    def set_listing_fingerprints(
+        self, source_id: str, fingerprints: Mapping[str, str]
+    ) -> None:
+        self._state_call("set_listing_fingerprints", source_id, fingerprints)
+
+    def record_job(self, job: SyncJob) -> None:
+        self._state_call("record_job", job)
+
+    def list_jobs(
+        self, source_id: str | None = None, *, limit: int = 50
+    ) -> list[SyncJob]:
+        value = self._state_call("list_jobs", source_id, limit=limit)
+        return list(value) if value is not None else []
+
+    def reset(self) -> None:
+        self._request("DELETE", self._collection_path(), allow_404=True)
+        self._collection_ready = False
+        self._text_index_ready = False
+        self._state_call("reset")
 
     def _scroll_source(self, source_id: str) -> list[dict[str, Any]]:
         points: list[dict[str, Any]] = []
@@ -366,6 +595,7 @@ class QdrantIndex:
         points = self._scroll_source(source_id)
         ids = [str(point["id"]) for point in points if point.get("id") is not None]
         self._delete_ids(ids)
+        self.set_listing_fingerprints(source_id, {})
         return len(ids)
 
     # --------------------------------------------------------------- queries
@@ -376,6 +606,7 @@ class QdrantIndex:
         top_k: int = 5,
         filters: Mapping[str, Any] | None = None,
         source_id: str | None = None,
+        principals: Sequence[str] | None = None,
     ) -> list[SearchHit]:
         if top_k < 1:
             raise ConfigError("top_k must be >= 1")
@@ -395,12 +626,9 @@ class QdrantIndex:
                 f"qdrant index is {self._dimensions}-dimensional, but a "
                 f"{len(values)}-dimensional vector arrived"
             )
-        must: list[dict[str, Any]] = [
-            {"key": str(key), "match": {"value": value}}
-            for key, value in (filters or {}).items()
-        ]
-        if source_id is not None:
-            must.append({"key": _PAYLOAD_SOURCE, "match": {"value": source_id}})
+        must = self._must_filter(
+            filters=filters, source_id=source_id, principals=principals
+        )
         payload: dict[str, Any] = {
             "vector": values,
             "limit": top_k,
@@ -437,6 +665,8 @@ class QdrantIndex:
                 and point_payload.get(_PAYLOAD_SOURCE) != source_id
             ):
                 continue
+            if not self._acl_allowed(point_payload, principals):
+                continue
             hits.append(
                 self._point_to_hit(
                     item,
@@ -454,44 +684,19 @@ class QdrantIndex:
         top_k: int = 5,
         filters: Mapping[str, Any] | None = None,
         source_id: str | None = None,
+        principals: Sequence[str] | None = None,
     ) -> list[SearchHit]:
         if top_k < 1:
             raise ConfigError("top_k must be >= 1")
         query_tokens = tokenize(text)
         if not query_tokens:
             return []
-        points: list[dict[str, Any]] = []
-        if source_id is not None:
-            points = self._scroll_source(source_id)
-        else:
-            # Scroll all points when no source filter is available.
-            offset: Any = None
-            while True:
-                scroll: dict[str, Any] = {
-                    "limit": 500,
-                    "with_payload": True,
-                }
-                if offset is not None:
-                    scroll["offset"] = offset
-                response = self._request(
-                    "POST",
-                    self._collection_path("/points/scroll"),
-                    payload=scroll,
-                    allow_404=True,
-                )
-                if response is None:
-                    return []
-                result = response.get("result", {})
-                if not isinstance(result, Mapping):
-                    break
-                page_points = result.get("points", [])
-                if isinstance(page_points, list):
-                    points.extend(
-                        item for item in page_points if isinstance(item, dict)
-                    )
-                offset = result.get("next_page_offset")
-                if not offset or not page_points:
-                    break
+        must = self._must_filter(
+            filters=filters, source_id=source_id, principals=principals
+        )
+        candidates = self._keyword_candidates(query_tokens, must=must)
+        # Older servers/mocks without a text index use a bounded fallback scroll.
+        points = self._scroll_filtered(must=must) if candidates is None else candidates
         filtered_points: list[dict[str, Any]] = []
         for point in points:
             payload = point.get("payload")
@@ -504,6 +709,8 @@ class QdrantIndex:
             if not matches_filters(metadata, filters):
                 continue
             if source_id is not None and payload.get(_PAYLOAD_SOURCE) != source_id:
+                continue
+            if not self._acl_allowed(payload, principals):
                 continue
             filtered_points.append(point)
         if not filtered_points:
@@ -590,12 +797,23 @@ class QdrantIndex:
         ]
 
     def source_ids(self) -> list[str]:
-        # Qdrant has no cheap distinct-source API; callers that know a source
-        # pass it explicitly. Kept for Indexer protocol completeness.
-        return []
+        names = set(self.source_counts())
+        state_sources = self._state_call("source_ids")
+        if isinstance(state_sources, list):
+            names.update(str(item) for item in state_sources)
+        return sorted(names)
 
     def source_counts(self) -> dict[str, int]:
-        return {}
+        counts: dict[str, int] = {}
+        for point in self._scroll_all():
+            payload = point.get("payload")
+            if not isinstance(payload, Mapping):
+                continue
+            source = payload.get(_PAYLOAD_SOURCE)
+            if source:
+                name = str(source)
+                counts[name] = counts.get(name, 0) + 1
+        return counts
 
     # Async compatibility wrappers (run the sync REST client in a thread).
     async def aupsert(
@@ -632,6 +850,7 @@ class QdrantIndex:
         top_k: int = 5,
         filters: Mapping[str, Any] | None = None,
         source_id: str | None = None,
+        principals: Sequence[str] | None = None,
     ) -> list[SearchHit]:
         return await asyncio.to_thread(
             self.search,
@@ -639,6 +858,7 @@ class QdrantIndex:
             top_k=top_k,
             filters=filters,
             source_id=source_id,
+            principals=principals,
         )
 
     async def akeyword_search(
@@ -648,6 +868,7 @@ class QdrantIndex:
         top_k: int = 5,
         filters: Mapping[str, Any] | None = None,
         source_id: str | None = None,
+        principals: Sequence[str] | None = None,
     ) -> list[SearchHit]:
         return await asyncio.to_thread(
             self.keyword_search,
@@ -655,6 +876,7 @@ class QdrantIndex:
             top_k=top_k,
             filters=filters,
             source_id=source_id,
+            principals=principals,
         )
 
     async def adelete_source(self, source_id: str) -> int:
@@ -668,9 +890,12 @@ class QdrantIndex:
 
     def close(self) -> None:
         self.client.close()
+        closer = getattr(self.state, "close", None)
+        if callable(closer):
+            closer()
 
     async def aclose(self) -> None:
-        self.close()
+        await asyncio.to_thread(self.close)
 
     def __enter__(self) -> QdrantIndex:
         return self

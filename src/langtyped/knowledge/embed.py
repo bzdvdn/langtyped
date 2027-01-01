@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import inspect
 import json
 import math
 import os
@@ -20,6 +21,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from importlib import import_module
 from pathlib import Path
@@ -441,22 +443,62 @@ class ProviderEmbedder:
             result.append(values)
         return result
 
-    def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
+    def _batches(self, texts: Sequence[str]) -> list[list[str]]:
         text_list = list(texts)
-        output: list[list[float]] = []
-        for start in range(0, len(text_list), self.batch_size):
-            batch = text_list[start : start + self.batch_size]
-            output.extend(self._check(self.provider.embed_documents(batch), len(batch)))
-        return output
+        return [
+            text_list[start : start + self.batch_size]
+            for start in range(0, len(text_list), self.batch_size)
+        ]
+
+    def _embed_batch(self, batch: list[str]) -> list[list[float]]:
+        return self._check(self.provider.embed_documents(batch), len(batch))
+
+    def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
+        batches = self._batches(texts)
+        if not batches:
+            return []
+        if len(batches) == 1 or self.max_concurrency <= 1:
+            results = [self._embed_batch(batch) for batch in batches]
+        else:
+            workers = min(self.max_concurrency, len(batches))
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                results = list(pool.map(self._embed_batch, batches))
+        return [vector for vectors in results for vector in vectors]
 
     def embed_query(self, text: str) -> list[float]:
         return self._check([self.provider.embed_query(text)], 1)[0]
 
     async def aembed_documents(self, texts: Sequence[str]) -> list[list[float]]:
-        return await asyncio.to_thread(self.embed_documents, list(texts))
+        batches = self._batches(texts)
+        if not batches:
+            return []
+        semaphore = asyncio.Semaphore(self.max_concurrency)
+        async_method = getattr(self.provider, "aembed_documents", None)
+
+        async def run_batch(batch: list[str]) -> list[list[float]]:
+            async with semaphore:
+                if callable(async_method):
+                    vectors = async_method(batch)
+                    if inspect.isawaitable(vectors):
+                        vectors = await vectors
+                else:
+                    vectors = await asyncio.to_thread(
+                        self.provider.embed_documents, batch
+                    )
+                return self._check(vectors, len(batch))
+
+        results = await asyncio.gather(*(run_batch(batch) for batch in batches))
+        return [vector for vectors in results for vector in vectors]
 
     async def aembed_query(self, text: str) -> list[float]:
-        return await asyncio.to_thread(self.embed_query, text)
+        async_method = getattr(self.provider, "aembed_query", None)
+        if callable(async_method):
+            vector = async_method(text)
+            if inspect.isawaitable(vector):
+                vector = await vector
+        else:
+            vector = await asyncio.to_thread(self.embed_query, text)
+        return self._check([vector], 1)[0]
 
     def close(self) -> None:
         closer = getattr(self.provider, "close", None)

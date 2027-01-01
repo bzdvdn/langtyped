@@ -225,6 +225,203 @@ class KnowledgeBase:
         )
         self._archive_pending(result)
 
+    def _normalize_documents(
+        self,
+        documents: Sequence[Document],
+        unchanged: Mapping[str, str] | None,
+    ) -> tuple[list[Document], dict[str, str]]:
+        docs_by_uri: dict[str, Document] = {}
+        for document in documents:
+            if not document.uri.strip():
+                raise ConfigError("document.uri must not be empty")
+            docs_by_uri[document.uri] = document
+        docs = list(docs_by_uri.values())
+        preserved: dict[str, str] = {
+            str(uri): str(fingerprint)
+            for uri, fingerprint in (unchanged or {}).items()
+            if uri not in docs_by_uri
+        }
+        return docs, preserved
+
+    def _chunk_documents(
+        self,
+        docs: Sequence[Document],
+        preserved: Mapping[str, str],
+        existing: Mapping[str, str],
+        *,
+        replace: bool,
+        incremental: bool,
+    ) -> tuple[dict[str, str], list[tuple[Chunk, str]], int, int]:
+        current: dict[str, str] = {} if replace else dict(existing)
+        current.update(preserved)
+        pending: list[tuple[Chunk, str]] = []
+        skipped = len(preserved)
+        changed = 0
+        for document in docs:
+            fingerprint = document.fingerprint()
+            current[document.uri] = fingerprint
+            if incremental and existing.get(document.uri) == fingerprint:
+                skipped += 1
+                continue
+            chunks = self.chunker.chunk(document)
+            changed += 1
+            for chunk in chunks:
+                pending.append((chunk, fingerprint))
+        return current, pending, skipped, changed
+
+    async def _aindex_call(
+        self,
+        async_name: str,
+        sync_name: str,
+        *args: Any,
+        **kwargs: Any,
+    ) -> Any:
+        async_method = getattr(self.index, async_name, None)
+        if callable(async_method):
+            result = async_method(*args, **kwargs)
+            if inspect.isawaitable(result):
+                return await result
+            return result
+        sync_method = getattr(self.index, sync_name, None)
+        if not callable(sync_method):
+            raise ConfigError(f"index does not implement {sync_name}()")
+        return await asyncio.to_thread(sync_method, *args, **kwargs)
+
+    async def _aembed_documents(self, texts: Sequence[str]) -> list[list[float]]:
+        async_method = getattr(self._embedder, "aembed_documents", None)
+        if callable(async_method):
+            result = async_method(list(texts))
+            if inspect.isawaitable(result):
+                result = await result
+            return [[float(value) for value in vector] for vector in result]
+        return await asyncio.to_thread(self._embedder.embed_documents, list(texts))
+
+    async def _aarchive_write(
+        self,
+        source: str,
+        documents: Sequence[Document],
+        current: Mapping[str, str],
+    ) -> None:
+        if self.archive is None:
+            return
+        archive = self.archive
+        put_async = getattr(archive, "put", None)
+        if callable(put_async):
+            for document in documents:
+                result = put_async(source, document)
+                if inspect.isawaitable(result):
+                    await result
+        else:
+            put_sync = getattr(archive, "put_sync", None)
+            if callable(put_sync):
+                for document in documents:
+                    await asyncio.to_thread(put_sync, source, document)
+        reconcile_async = getattr(archive, "reconcile", None)
+        if callable(reconcile_async):
+            result = reconcile_async(source, list(current))
+            if inspect.isawaitable(result):
+                await result
+        else:
+            reconcile_sync = getattr(archive, "reconcile_sync", None)
+            if callable(reconcile_sync):
+                await asyncio.to_thread(reconcile_sync, source, list(current))
+
+    async def _aingest_documents(
+        self,
+        documents: Sequence[Document],
+        *,
+        source_id: str | None = None,
+        replace: bool = True,
+        incremental: bool = False,
+        unchanged: Mapping[str, str] | None = None,
+    ) -> IngestReport:
+        source = self._resolve_source(source_id)
+        await asyncio.to_thread(self._ensure_chunker_signature)
+        docs, preserved = self._normalize_documents(documents, unchanged)
+        started = time.perf_counter()
+        with span(
+            "knowledge.ingest",
+            kind="index",
+            input={
+                "source": source,
+                "documents": len(docs),
+                "replace": replace,
+                "incremental": incremental,
+            },
+            metadata={
+                "chunker": self.chunker.signature,
+                "embedder": _embedder_signature(self.embedder),
+            },
+        ) as active:
+            existing = await self._aindex_call(
+                "adocument_hashes", "document_hashes", source
+            )
+            current, pending, skipped, changed = await asyncio.to_thread(
+                self._chunk_documents,
+                docs,
+                preserved,
+                existing,
+                replace=replace,
+                incremental=incremental,
+            )
+            chunks_indexed = 0
+            for start in range(0, len(pending), self.batch_size):
+                batch = pending[start : start + self.batch_size]
+                texts = [chunk.text for chunk, _hash in batch]
+                vectors = await self._aembed_documents(texts)
+                if len(vectors) != len(batch):
+                    raise ConfigError(
+                        f"embedder returned {len(vectors)} vectors for "
+                        f"{len(batch)} texts"
+                    )
+                items = [
+                    (chunk, vector, document_hash)
+                    for (chunk, document_hash), vector in zip(
+                        batch, vectors, strict=True
+                    )
+                ]
+                with span(
+                    "knowledge.index.upsert",
+                    kind="index",
+                    input={"source": source, "count": len(items)},
+                    metadata={"index": type(self.index).__name__},
+                ) as upsert_span:
+                    await self._aindex_call(
+                        "aupsert_batch",
+                        "upsert_batch",
+                        items,
+                        source_id=source,
+                    )
+                    upsert_span.set_output({"upserted": len(items)})
+                chunks_indexed += len(items)
+
+            with span(
+                "knowledge.index.reconcile",
+                kind="index",
+                input={"source": source, "documents": len(current)},
+                metadata={"index": type(self.index).__name__},
+            ) as reconcile_span:
+                deleted = await self._aindex_call(
+                    "areconcile", "reconcile", source, current
+                )
+                reconcile_span.set_output({"deleted": deleted})
+
+            deleted_documents = len(set(existing) - set(current))
+            report = IngestReport(
+                source_id=source,
+                documents=len(docs) + len(preserved),
+                chunks=chunks_indexed,
+                changed=changed,
+                skipped=skipped,
+                deleted=deleted,
+                deleted_documents=deleted_documents,
+                duration_ms=round((time.perf_counter() - started) * 1000.0, 3),
+            )
+            await self._aarchive_write(source, docs, current)
+            await asyncio.to_thread(self._record_source_meta, source, report)
+            active.set_output(report.to_dict())
+            return report
+
     # -------------------------------------------------------------- ingestion
     def _record_source_meta(
         self,
@@ -651,7 +848,9 @@ class KnowledgeBase:
         )
         extract = extractor or extract_document
         extra_metadata = dict(metadata or {})
-        existing = self.index.document_hashes(source)
+        existing = await self._aindex_call(
+            "adocument_hashes", "document_hashes", source
+        )
         connector_name = type(connector).__name__
         started_at = datetime.now(UTC).isoformat()
         started_perf = time.perf_counter()
@@ -687,7 +886,9 @@ class KnowledgeBase:
                                     "uris": sorted(metas)[:20],
                                 }
                             )
-                        previous_fps = self._listing_fingerprints(source)
+                        previous_fps = await asyncio.to_thread(
+                            self._listing_fingerprints, source
+                        )
                         wanted: set[str] = set()
                         for uri, meta in metas.items():
                             if (
@@ -765,7 +966,7 @@ class KnowledgeBase:
                                 and listed_meta.fingerprint
                             ):
                                 new_fps[uri] = listed_meta.fingerprint
-                    report = self.ingest(
+                    report = await self._aingest_documents(
                         documents,
                         source_id=source,
                         replace=replace,
@@ -773,18 +974,31 @@ class KnowledgeBase:
                         unchanged=preserved,
                     )
                     if listing_mode:
-                        self._set_listing_fingerprints(source, new_fps)
-                    self._record_source_meta(source, report, connector=connector_name)
+                        await asyncio.to_thread(
+                            self._set_listing_fingerprints, source, new_fps
+                        )
+                    await asyncio.to_thread(
+                        self._record_source_meta,
+                        source,
+                        report,
+                        connector=connector_name,
+                    )
                     await self.aflush_archive()
                     active.set_output(report.to_dict())
-                    self.record_sync_job(
-                        source, connector_name, report, started_at, started_perf
+                    await asyncio.to_thread(
+                        self.record_sync_job,
+                        source,
+                        connector_name,
+                        report,
+                        started_at,
+                        started_perf,
                     )
                     return report
             except ImportError:
                 raise
             except Exception as exc:  # noqa: BLE001 — recorded for job history
-                self.record_sync_job(
+                await asyncio.to_thread(
+                    self.record_sync_job,
                     source,
                     connector_name,
                     None,
@@ -984,8 +1198,8 @@ class KnowledgeBase:
     async def aingest(
         self, documents: Sequence[Document], **kwargs: Any
     ) -> IngestReport:
-        """Async wrapper around :meth:`ingest`."""
-        return await asyncio.to_thread(self.ingest, documents, **kwargs)
+        """Async-native ingestion (awaits embeddings/index/archive without blocking)."""
+        return await self._aingest_documents(documents, **kwargs)
 
     # ------------------------------------------------------------- integration
     def delete_source(self, source_id: str | None = None) -> int:
