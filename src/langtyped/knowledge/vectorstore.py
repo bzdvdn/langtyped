@@ -8,7 +8,7 @@ from typing import Any
 
 from langchain_core.documents import Document as LangChainDocument
 
-from ._util import matches_filters
+from ._util import acl_allows, matches_filters
 from .errors import ConfigError
 from .index import Indexer, MemoryIndex, SqliteIndex
 from .models import Chunk, SearchHit, SyncJob, chunk_point_id
@@ -179,6 +179,7 @@ class LangChainVectorStoreIndex:
         top_k: int = 5,
         filters: Mapping[str, Any] | None = None,
         source_id: str | None = None,
+        principals: Sequence[str] | None = None,
     ) -> list[SearchHit]:
         if top_k < 1:
             raise ConfigError("top_k must be >= 1")
@@ -197,6 +198,8 @@ class LangChainVectorStoreIndex:
             if source_id is not None and doc_source != source_id:
                 continue
             if not matches_filters(metadata, filters):
+                continue
+            if not acl_allows(metadata, principals):
                 continue
             score = (
                 self.score_transform(raw_score)
@@ -224,10 +227,19 @@ class LangChainVectorStoreIndex:
         top_k: int = 5,
         filters: Mapping[str, Any] | None = None,
         source_id: str | None = None,
+        principals: Sequence[str] | None = None,
     ) -> list[SearchHit]:
-        return self.state.keyword_search(
-            text, top_k=top_k, filters=filters, source_id=source_id
+        keyword = getattr(self.state, "keyword_search", None)
+        if not callable(keyword):
+            return []
+        hits = keyword(
+            text,
+            top_k=top_k,
+            filters=filters,
+            source_id=source_id,
+            principals=principals,
         )
+        return list(hits)
 
     # ------------------------------------------------------------- delegation
     def document_hashes(self, source_id: str) -> dict[str, str]:

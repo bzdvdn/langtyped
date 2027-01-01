@@ -89,7 +89,13 @@ from .eval import (
     retrieval_metrics,
 )
 from .extract import extract_document, html_to_document
-from .index import Indexer, MemoryIndex, SqliteIndex, bm25_scores
+from .index import (
+    Indexer,
+    MemoryIndex,
+    PostgresKnowledgeState,
+    SqliteIndex,
+    bm25_scores,
+)
 from .models import (
     Chunk,
     Document,
@@ -124,6 +130,7 @@ from .vectorstore import LangChainVectorStoreIndex
 __all__ = [
     "KnowledgePipeline",
     "ProviderConnector",
+    "PostgresKnowledgeState",
     "ArchiveDocumentStore",
     "DocumentArchive",
     "InMemoryDocumentArchive",

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import inspect
 import json
 import time
@@ -16,6 +17,7 @@ from langchain_core.embeddings import Embeddings
 
 from ..tracing import span
 from ..tracing.integrations import TracedEmbeddings
+from ._util import acl_allows
 from .archive import DocumentArchive
 from .chunk import Chunker, SectionsChunker
 from .connectors import Connector, ListingConnector, has_listing
@@ -43,6 +45,19 @@ if TYPE_CHECKING:
     from ..tools import TypedTool
 
 RerankFn = Callable[[str, Sequence[SearchHit]], Sequence[SearchHit]]
+
+
+def _accepts_principal(method: Any) -> bool:
+    try:
+        signature = inspect.signature(method)
+    except (TypeError, ValueError):
+        return False
+    if "principals" in signature.parameters:
+        return True
+    return any(
+        parameter.kind is inspect.Parameter.VAR_KEYWORD
+        for parameter in signature.parameters.values()
+    )
 
 
 def _embedder_signature(embedder: Embedder) -> str:
@@ -155,6 +170,10 @@ class KnowledgeBase:
         trace: bool = True,
         reset: bool = False,
         archive: DocumentArchive | None = None,
+        acl_principals: Sequence[str] | None = None,
+        acl_required: bool = False,
+        acl_allow_public: bool = True,
+        metrics: Any | None = None,
     ) -> None:
         if not source.strip():
             raise ConfigError("source must not be empty")
@@ -166,6 +185,60 @@ class KnowledgeBase:
         self.source = source.strip()
         self.batch_size = batch_size
         self.archive = archive
+        self.acl_principals = (
+            tuple(str(item) for item in acl_principals)
+            if acl_principals is not None
+            else None
+        )
+        self.acl_required = bool(acl_required)
+        self.acl_allow_public = bool(acl_allow_public)
+        self.metrics = metrics
+        self._ingest_counter = (
+            metrics.counter(
+                "knowledge_ingest_total",
+                "Knowledge ingestion runs",
+                labelnames=("outcome",),
+            )
+            if metrics is not None
+            else None
+        )
+        self._ingest_duration = (
+            metrics.histogram(
+                "knowledge_ingest_duration_seconds",
+                "Knowledge ingestion duration in seconds",
+                labelnames=("outcome",),
+            )
+            if metrics is not None
+            else None
+        )
+        self._ingest_chunks = (
+            metrics.counter("knowledge_chunks_total", "Chunks indexed")
+            if metrics is not None
+            else None
+        )
+        self._search_counter = (
+            metrics.counter(
+                "knowledge_search_total",
+                "Knowledge search runs",
+                labelnames=("outcome",),
+            )
+            if metrics is not None
+            else None
+        )
+        self._search_duration = (
+            metrics.histogram(
+                "knowledge_search_duration_seconds",
+                "Knowledge search duration in seconds",
+                labelnames=("outcome",),
+            )
+            if metrics is not None
+            else None
+        )
+        self._search_hits = (
+            metrics.counter("knowledge_search_hits_total", "Knowledge search hits")
+            if metrics is not None
+            else None
+        )
         self._archive_tasks: list[Any] = []
         self._configure_index(reset=reset)
         self._embedder: Embedder = (
@@ -176,6 +249,28 @@ class KnowledgeBase:
             if trace
             else self.embedder
         )
+
+    @contextlib.contextmanager
+    def _metrics_operation(self, kind: str) -> Any:
+        if self.metrics is None:
+            yield
+            return
+        counter = getattr(self, f"_{kind}_counter", None)
+        duration = getattr(self, f"_{kind}_duration", None)
+        started = time.perf_counter()
+        outcome = "error"
+        try:
+            yield
+        except BaseException:
+            raise
+        else:
+            outcome = "success"
+        finally:
+            elapsed = time.perf_counter() - started
+            if counter is not None:
+                counter.inc(outcome=outcome)
+            if duration is not None:
+                duration.observe(elapsed, outcome=outcome)
 
     def _configure_index(self, *, reset: bool) -> None:
         """Check or persist embedder/chunker signatures on supporting indexes."""
@@ -339,20 +434,23 @@ class KnowledgeBase:
         await asyncio.to_thread(self._ensure_chunker_signature)
         docs, preserved = self._normalize_documents(documents, unchanged)
         started = time.perf_counter()
-        with span(
-            "knowledge.ingest",
-            kind="index",
-            input={
-                "source": source,
-                "documents": len(docs),
-                "replace": replace,
-                "incremental": incremental,
-            },
-            metadata={
-                "chunker": self.chunker.signature,
-                "embedder": _embedder_signature(self.embedder),
-            },
-        ) as active:
+        with (
+            self._metrics_operation("ingest"),
+            span(
+                "knowledge.ingest",
+                kind="index",
+                input={
+                    "source": source,
+                    "documents": len(docs),
+                    "replace": replace,
+                    "incremental": incremental,
+                },
+                metadata={
+                    "chunker": self.chunker.signature,
+                    "embedder": _embedder_signature(self.embedder),
+                },
+            ) as active,
+        ):
             existing = await self._aindex_call(
                 "adocument_hashes", "document_hashes", source
             )
@@ -419,6 +517,8 @@ class KnowledgeBase:
             )
             await self._aarchive_write(source, docs, current)
             await asyncio.to_thread(self._record_source_meta, source, report)
+            if self._ingest_chunks is not None:
+                self._ingest_chunks.inc(amount=float(report.chunks))
             active.set_output(report.to_dict())
             return report
 
@@ -593,20 +693,23 @@ class KnowledgeBase:
             if uri not in docs_by_uri
         }
         started = time.perf_counter()
-        with span(
-            "knowledge.ingest",
-            kind="index",
-            input={
-                "source": source,
-                "documents": len(docs),
-                "replace": replace,
-                "incremental": incremental,
-            },
-            metadata={
-                "chunker": self.chunker.signature,
-                "embedder": _embedder_signature(self.embedder),
-            },
-        ) as active:
+        with (
+            self._metrics_operation("ingest"),
+            span(
+                "knowledge.ingest",
+                kind="index",
+                input={
+                    "source": source,
+                    "documents": len(docs),
+                    "replace": replace,
+                    "incremental": incremental,
+                },
+                metadata={
+                    "chunker": self.chunker.signature,
+                    "embedder": _embedder_signature(self.embedder),
+                },
+            ) as active,
+        ):
             existing = self.index.document_hashes(source)
             current: dict[str, str] = {} if replace else dict(existing)
             current.update(preserved)
@@ -672,6 +775,8 @@ class KnowledgeBase:
             )
             self._archive_write(source, docs, current)
             self._record_source_meta(source, report)
+            if self._ingest_chunks is not None:
+                self._ingest_chunks.inc(amount=float(report.chunks))
             active.set_output(report.to_dict())
             return report
 
@@ -1047,6 +1152,38 @@ class KnowledgeBase:
         )
 
     # --------------------------------------------------------------- retrieval
+    def _effective_principals(
+        self, principals: Sequence[str] | None
+    ) -> tuple[str, ...] | None:
+        resolved = (
+            tuple(str(item) for item in principals)
+            if principals is not None
+            else self.acl_principals
+        )
+        if self.acl_required and not resolved:
+            raise ConfigError(
+                "knowledge search requires ACL principals: pass principals=... "
+                "or configure acl_principals=..."
+            )
+        return resolved
+
+    def _filter_acl_hits(
+        self,
+        hits: Sequence[SearchHit],
+        principals: Sequence[str] | None,
+    ) -> list[SearchHit]:
+        if principals is None:
+            return list(hits)
+        return [
+            hit
+            for hit in hits
+            if acl_allows(
+                hit.metadata,
+                principals,
+                allow_public=self.acl_allow_public,
+            )
+        ]
+
     def search(
         self,
         text: str,
@@ -1059,6 +1196,7 @@ class KnowledgeBase:
         max_per_document: int | None = None,
         mmr: MMR | None = None,
         rerank: RerankFn | None = None,
+        principals: Sequence[str] | None = None,
     ) -> list[SearchHit]:
         """Retrieve relevant chunks (dense, optional hybrid/MMR/rerank)."""
         query_text = text.strip()
@@ -1075,24 +1213,28 @@ class KnowledgeBase:
             raise ConfigError("max_per_document must be >= 1")
         resolved_source = source_id.strip() if isinstance(source_id, str) else source_id
         filter_map = dict(filters) if filters else None
-        with span(
-            "knowledge.query",
-            kind="retriever",
-            input={
-                "query": query_text[:500],
-                "top_k": top_k,
-                "hybrid": hybrid,
-                "filters": filter_map,
-                "source": resolved_source,
-            },
-            metadata={
-                "embedder": _embedder_signature(self.embedder),
-                "mmr": mmr is not None,
-                "rerank": rerank is not None,
-                "min_score": min_score,
-                "max_per_document": max_per_document,
-            },
-        ) as active:
+        effective_principals = self._effective_principals(principals)
+        with (
+            self._metrics_operation("search"),
+            span(
+                "knowledge.query",
+                kind="retriever",
+                input={
+                    "query": query_text[:500],
+                    "top_k": top_k,
+                    "hybrid": hybrid,
+                    "filters": filter_map,
+                    "source": resolved_source,
+                },
+                metadata={
+                    "embedder": _embedder_signature(self.embedder),
+                    "mmr": mmr is not None,
+                    "rerank": rerank is not None,
+                    "min_score": min_score,
+                    "max_per_document": max_per_document,
+                },
+            ) as active,
+        ):
             vector = self._embedder.embed_query(query_text)
             overfetch = (
                 hybrid
@@ -1112,11 +1254,18 @@ class KnowledgeBase:
                 },
                 metadata={"index": type(self.index).__name__},
             ) as dense_span:
-                dense = self.index.search(
-                    vector,
-                    top_k=candidate_k,
-                    filters=filter_map,
-                    source_id=resolved_source,
+                search_kwargs: dict[str, Any] = {
+                    "top_k": candidate_k,
+                    "filters": filter_map,
+                    "source_id": resolved_source,
+                }
+                if effective_principals is not None and _accepts_principal(
+                    self.index.search
+                ):
+                    search_kwargs["principals"] = effective_principals
+                dense = self._filter_acl_hits(
+                    self.index.search(vector, **search_kwargs),
+                    effective_principals,
                 )
                 dense_span.set_output(
                     {"count": len(dense), "hits": [_hit_preview(h) for h in dense[:10]]}
@@ -1134,11 +1283,18 @@ class KnowledgeBase:
                     },
                     metadata={"index": type(self.index).__name__},
                 ) as keyword_span:
-                    keyword_hits = self.index.keyword_search(
-                        query_text,
-                        top_k=candidate_k,
-                        filters=filter_map,
-                        source_id=resolved_source,
+                    keyword_kwargs: dict[str, Any] = {
+                        "top_k": candidate_k,
+                        "filters": filter_map,
+                        "source_id": resolved_source,
+                    }
+                    if effective_principals is not None and _accepts_principal(
+                        self.index.keyword_search
+                    ):
+                        keyword_kwargs["principals"] = effective_principals
+                    keyword_hits = self._filter_acl_hits(
+                        self.index.keyword_search(query_text, **keyword_kwargs),
+                        effective_principals,
                     )
                     keyword_span.set_output(
                         {
@@ -1181,6 +1337,8 @@ class KnowledgeBase:
                     )
             else:
                 hits = hits[:top_k]
+            if self._search_hits is not None:
+                self._search_hits.inc(amount=float(len(hits)))
             active.set_output(
                 {
                     "hits": len(hits),
@@ -1222,6 +1380,7 @@ class KnowledgeBase:
         hybrid: bool = True,
         filters: Mapping[str, Any] | None = None,
         max_chars: int = 4000,
+        principals: Sequence[str] | None = None,
     ) -> TypedTool:
         """Return a ``@typed_tool`` LangChain tool over this knowledge base."""
         from ..tools import typed_tool
@@ -1238,6 +1397,7 @@ class KnowledgeBase:
                 top_k=top_k,
                 hybrid=hybrid,
                 filters=filters,
+                principals=principals,
             )
             return format_context(hits, max_chars=max_chars) or (
                 "No relevant knowledge found."

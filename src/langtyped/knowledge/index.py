@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from ._util import matches_filters, tokenize
+from ._util import acl_allows, matches_filters, tokenize
 from .errors import ConfigError, KnowledgeIndexError
 from .models import Chunk, SearchHit, SyncJob, chunk_point_id
 from .retrieval import cosine_similarity
@@ -115,6 +115,7 @@ class Indexer(Protocol):
         top_k: int = 5,
         filters: Mapping[str, Any] | None = None,
         source_id: str | None = None,
+        principals: Sequence[str] | None = None,
     ) -> list[SearchHit]: ...
 
     def keyword_search(
@@ -124,6 +125,7 @@ class Indexer(Protocol):
         top_k: int = 5,
         filters: Mapping[str, Any] | None = None,
         source_id: str | None = None,
+        principals: Sequence[str] | None = None,
     ) -> list[SearchHit]: ...
 
     def document_hashes(self, source_id: str) -> dict[str, str]: ...
@@ -327,6 +329,7 @@ class MemoryIndex:
         top_k: int = 5,
         filters: Mapping[str, Any] | None = None,
         source_id: str | None = None,
+        principals: Sequence[str] | None = None,
     ) -> list[SearchHit]:
         if top_k < 1:
             raise ConfigError("top_k must be >= 1")
@@ -338,6 +341,8 @@ class MemoryIndex:
                 if source_id is not None and point.source_id != source_id:
                     continue
                 if not matches_filters(point.chunk.metadata, filters):
+                    continue
+                if not acl_allows(point.chunk.metadata, principals):
                     continue
                 score = cosine_similarity(values, point.vector)
                 scored.append((score, point))
@@ -363,6 +368,7 @@ class MemoryIndex:
         top_k: int = 5,
         filters: Mapping[str, Any] | None = None,
         source_id: str | None = None,
+        principals: Sequence[str] | None = None,
     ) -> list[SearchHit]:
         if top_k < 1:
             raise ConfigError("top_k must be >= 1")
@@ -375,6 +381,7 @@ class MemoryIndex:
                 for point in self._points.values()
                 if (source_id is None or point.source_id == source_id)
                 and matches_filters(point.chunk.metadata, filters)
+                and acl_allows(point.chunk.metadata, principals)
             ]
         tokenized = [tokenize(point.chunk.text) for point in candidates]
         scores = bm25_scores(query_tokens, tokenized)
@@ -820,6 +827,7 @@ class SqliteIndex:
         top_k: int = 5,
         filters: Mapping[str, Any] | None = None,
         source_id: str | None = None,
+        principals: Sequence[str] | None = None,
     ) -> list[SearchHit]:
         if top_k < 1:
             raise ConfigError("top_k must be >= 1")
@@ -840,6 +848,8 @@ class SqliteIndex:
         for row in rows:
             metadata = json.loads(str(row["metadata_json"]))
             if not matches_filters(metadata, filters):
+                continue
+            if not acl_allows(metadata, principals):
                 continue
             stored_vector = json.loads(str(row["vector_json"]))
             if len(stored_vector) != len(values):
@@ -872,6 +882,7 @@ class SqliteIndex:
         top_k: int = 5,
         filters: Mapping[str, Any] | None = None,
         source_id: str | None = None,
+        principals: Sequence[str] | None = None,
     ) -> list[SearchHit]:
         if top_k < 1:
             raise ConfigError("top_k must be >= 1")
@@ -890,6 +901,8 @@ class SqliteIndex:
         for row in rows:
             metadata = json.loads(str(row["metadata_json"]))
             if not matches_filters(metadata, filters):
+                continue
+            if not acl_allows(metadata, principals):
                 continue
             candidates.append((str(row["text"]), str(row["uri"]), metadata))
         scores = bm25_scores(
@@ -936,9 +949,255 @@ class SqliteIndex:
         self.close()
 
 
+class PostgresKnowledgeState:
+    """Shared PostgreSQL sidecar state for remote indexes such as Qdrant.
+
+    Stores embedder/chunker metadata, listing fingerprints and the sync-job
+    journal in three tables (optional ``postgres`` extra). Pass an instance as
+    ``QdrantIndex(..., state_index=PostgresKnowledgeState(dsn))`` or use
+    ``state_path="postgresql://..."`` for multi-worker deployments.
+    """
+
+    def __init__(
+        self,
+        dsn: str,
+        *,
+        schema: str | None = None,
+        table_prefix: str = "langtyped_knowledge_",
+        setup: bool = True,
+    ) -> None:
+        if not dsn.strip():
+            raise ValueError("PostgresKnowledgeState requires a non-empty DSN")
+        if schema is not None and not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", schema):
+            raise ValueError("schema must match [A-Za-z_][A-Za-z0-9_]*")
+        if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", table_prefix):
+            raise ValueError("table_prefix must match [A-Za-z_][A-Za-z0-9_]*")
+        try:
+            import psycopg
+            from psycopg.rows import dict_row
+        except ImportError as exc:  # pragma: no cover - optional extra
+            raise ImportError(
+                "PostgresKnowledgeState requires optional dependency 'psycopg'; "
+                "install with: pip install 'langtyped[postgres]'"
+            ) from exc
+        self.dsn = dsn
+        self.schema = schema
+        self.table_prefix = table_prefix
+        self._lock = threading.RLock()
+        self._closed = False
+        self._conn: Any = psycopg.connect(dsn, autocommit=True, row_factory=dict_row)
+        self._metadata = self._table("metadata")
+        self._listing = self._table("listing_fingerprints")
+        self._jobs = self._table("sync_jobs")
+        if setup:
+            self.setup()
+
+    def _table(self, name: str) -> str:
+        table = f"{self.table_prefix}{name}"
+        if self.schema:
+            return f'"{self.schema}"."{table}"'
+        return f'"{table}"'
+
+    def setup(self) -> None:
+        with self._lock:
+            if self.schema:
+                self._conn.execute(f'CREATE SCHEMA IF NOT EXISTS "{self.schema}"')
+            self._conn.execute(
+                f"""
+                CREATE TABLE IF NOT EXISTS {self._metadata} (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                )
+                """
+            )
+            self._conn.execute(
+                f"""
+                CREATE TABLE IF NOT EXISTS {self._listing} (
+                    source_id TEXT NOT NULL,
+                    uri TEXT NOT NULL,
+                    fingerprint TEXT NOT NULL,
+                    PRIMARY KEY (source_id, uri)
+                )
+                """
+            )
+            self._conn.execute(
+                f"""
+                CREATE TABLE IF NOT EXISTS {self._jobs} (
+                    job_id TEXT PRIMARY KEY,
+                    source_id TEXT NOT NULL,
+                    started_at TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    payload_json TEXT NOT NULL
+                )
+                """
+            )
+            index_name = f"{self.table_prefix}idx_sync_jobs_source"
+            index_target = (
+                f'"{self.schema}"."{index_name}"' if self.schema else f'"{index_name}"'
+            )
+            self._conn.execute(
+                f"CREATE INDEX IF NOT EXISTS {index_target} "
+                f"ON {self._jobs}(source_id, started_at)"
+            )
+
+    def metadata(self) -> dict[str, str]:
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT key, value FROM {self._metadata} ORDER BY key ASC"
+            ).fetchall()
+        return {str(row["key"]): str(row["value"]) for row in rows}
+
+    def set_metadata(self, values: Mapping[str, str]) -> None:
+        items = [(str(key), str(value)) for key, value in values.items()]
+        if not items:
+            return
+        with self._lock:
+            for key, value in items:
+                self._conn.execute(
+                    f"INSERT INTO {self._metadata} (key, value) VALUES (%s, %s) "
+                    "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+                    (key, value),
+                )
+
+    def delete_metadata(self, keys: Sequence[str]) -> None:
+        items = [str(key) for key in keys]
+        if not items:
+            return
+        with self._lock:
+            self._conn.execute(
+                f"DELETE FROM {self._metadata} WHERE key = ANY(%s)", (items,)
+            )
+
+    def listing_fingerprints(self, source_id: str) -> dict[str, str]:
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT uri, fingerprint FROM {self._listing} "
+                "WHERE source_id = %s ORDER BY uri ASC",
+                (source_id,),
+            ).fetchall()
+        return {str(row["uri"]): str(row["fingerprint"]) for row in rows}
+
+    def set_listing_fingerprints(
+        self, source_id: str, fingerprints: Mapping[str, str]
+    ) -> None:
+        if not source_id:
+            raise ConfigError("source_id must not be empty")
+        items = [
+            (source_id, str(uri), str(fingerprint))
+            for uri, fingerprint in fingerprints.items()
+        ]
+        with self._lock:
+            self._conn.execute(
+                f"DELETE FROM {self._listing} WHERE source_id = %s", (source_id,)
+            )
+            for _source_id, uri, fingerprint in items:
+                self._conn.execute(
+                    f"INSERT INTO {self._listing} "
+                    "(source_id, uri, fingerprint) VALUES (%s, %s, %s)",
+                    (source_id, uri, fingerprint),
+                )
+
+    def record_job(self, job: SyncJob) -> None:
+        payload = json.dumps(job.to_dict(), ensure_ascii=False)
+        with self._lock:
+            self._conn.execute(
+                f"INSERT INTO {self._jobs} "
+                "(job_id, source_id, started_at, status, payload_json) "
+                "VALUES (%s, %s, %s, %s, %s) "
+                "ON CONFLICT (job_id) DO UPDATE SET "
+                "source_id = EXCLUDED.source_id, started_at = EXCLUDED.started_at, "
+                "status = EXCLUDED.status, payload_json = EXCLUDED.payload_json",
+                (job.job_id, job.source_id, job.started_at, job.status, payload),
+            )
+
+    def list_jobs(
+        self, source_id: str | None = None, *, limit: int = 50
+    ) -> list[SyncJob]:
+        if limit < 1:
+            raise ConfigError("limit must be >= 1")
+        with self._lock:
+            if source_id is None:
+                rows = self._conn.execute(
+                    f"SELECT payload_json FROM {self._jobs} "
+                    "ORDER BY started_at DESC, job_id DESC LIMIT %s",
+                    (limit,),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    f"SELECT payload_json FROM {self._jobs} WHERE source_id = %s "
+                    "ORDER BY started_at DESC, job_id DESC LIMIT %s",
+                    (source_id, limit),
+                ).fetchall()
+        jobs: list[SyncJob] = []
+        for row in rows:
+            raw = row["payload_json"]
+            try:
+                data = json.loads(str(raw))
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(data, dict):
+                continue
+            jobs.append(
+                SyncJob(
+                    job_id=str(data.get("job_id") or ""),
+                    source_id=str(data.get("source_id") or ""),
+                    connector=str(data.get("connector") or ""),
+                    status=str(data.get("status") or ""),
+                    started_at=str(data.get("started_at") or ""),
+                    finished_at=str(data.get("finished_at") or ""),
+                    duration_ms=float(data.get("duration_ms") or 0.0),
+                    documents=int(data.get("documents") or 0),
+                    chunks=int(data.get("chunks") or 0),
+                    changed=int(data.get("changed") or 0),
+                    skipped=int(data.get("skipped") or 0),
+                    deleted=int(data.get("deleted") or 0),
+                    deleted_documents=int(data.get("deleted_documents") or 0),
+                    error=data.get("error"),
+                )
+            )
+        return jobs
+
+    def source_ids(self) -> list[str]:
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT DISTINCT source_id FROM {self._listing} ORDER BY source_id ASC"
+            ).fetchall()
+        return [str(row["source_id"]) for row in rows]
+
+    def delete_source(self, source_id: str) -> int:
+        with self._lock:
+            listing = self._conn.execute(
+                f"DELETE FROM {self._listing} WHERE source_id = %s", (source_id,)
+            )
+            self._conn.execute(
+                f"DELETE FROM {self._jobs} WHERE source_id = %s", (source_id,)
+            )
+            return int(getattr(listing, "rowcount", 0) or 0)
+
+    def reset(self) -> None:
+        with self._lock:
+            self._conn.execute(f"DELETE FROM {self._listing}")
+            self._conn.execute(f"DELETE FROM {self._metadata}")
+            self._conn.execute(f"DELETE FROM {self._jobs}")
+
+    def close(self) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            self._conn.close()
+
+    def __enter__(self) -> PostgresKnowledgeState:
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.close()
+
+
 __all__ = [
     "Indexer",
     "MemoryIndex",
+    "PostgresKnowledgeState",
     "SqliteIndex",
     "bm25_scores",
 ]

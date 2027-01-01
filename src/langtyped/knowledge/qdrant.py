@@ -16,7 +16,13 @@ from urllib.parse import quote
 
 from ._util import matches_filters, tokenize
 from .errors import ConfigError, KnowledgeIndexError
-from .index import Indexer, MemoryIndex, SqliteIndex, _validate_vector, bm25_scores
+from .index import (
+    MemoryIndex,
+    PostgresKnowledgeState,
+    SqliteIndex,
+    _validate_vector,
+    bm25_scores,
+)
 from .models import Chunk, SearchHit, SyncJob, chunk_point_id
 
 _logger = logging.getLogger(__name__)
@@ -83,7 +89,7 @@ class QdrantIndex:
         timeout: float = 30.0,
         proxy: str | None = None,
         transport: Any | None = None,
-        state_index: Indexer | None = None,
+        state_index: Any | None = None,
         state_path: str | Path = ":memory:",
     ) -> None:
         if not url.strip():
@@ -128,11 +134,13 @@ class QdrantIndex:
         self._collection_ready = False
         self._text_index_ready = False
         if state_index is None:
-            state_index = (
-                MemoryIndex()
-                if str(state_path) == ":memory:"
-                else SqliteIndex(state_path)
-            )
+            target = str(state_path)
+            if target.startswith(("postgresql://", "postgres://")):
+                state_index = PostgresKnowledgeState(target)
+            elif target == ":memory:":
+                state_index = MemoryIndex()
+            else:
+                state_index = SqliteIndex(state_path)
         self.state = state_index
 
     @property
@@ -595,7 +603,11 @@ class QdrantIndex:
         points = self._scroll_source(source_id)
         ids = [str(point["id"]) for point in points if point.get("id") is not None]
         self._delete_ids(ids)
-        self.set_listing_fingerprints(source_id, {})
+        state_delete = getattr(self.state, "delete_source", None)
+        if callable(state_delete):
+            state_delete(source_id)
+        else:
+            self.set_listing_fingerprints(source_id, {})
         return len(ids)
 
     # --------------------------------------------------------------- queries
