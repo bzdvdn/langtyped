@@ -106,12 +106,16 @@ and the receipt records the mode/provider/model. Guard tests live in
   `START` and join at `decide`; `typed_router` selects
   `prepare_approval`/`finalize`; `typed_node` injects `OrderRepository`,
   `PolicyBook`, `Clock`, `Outbox` and `ReplyWriter` by type.
-- **Automatic tracing**: `OrderRepository` is a clean CRM adapter without
-  manual spans; `typed_node` records `fetch_order`/`retrieve_policy`/`decide`/
-  `finalize` node spans and artifact flow automatically. `PolicyBook` ingests
-  `policy.md` into a langtyped `KnowledgeBase(MemoryIndex, HashEmbedder,
-  SectionsChunker)` lazily, so traces also show `knowledge.query` with nested
-  embedding/index spans under `retrieve_policy`.
+- **Automatic tracing + boundary proxy**: `OrderRepository` is a clean CRM
+  adapter without manual spans; `typed_node` records `fetch_order`/
+  `retrieve_policy`/`decide`/`finalize` node spans and artifact flow
+  automatically. `instrumentation.py::TracedOrderRepository` wraps the
+  repository resource at graph wiring with `@traced(kind="tool",
+  input_selector=..., output_selector=...)`, producing the optional
+  `orders.lookup` tool span without touching service internals. `PolicyBook`
+  ingests `policy.md` into a langtyped `KnowledgeBase(MemoryIndex,
+  HashEmbedder, SectionsChunker)` lazily, so traces also show `knowledge.query`
+  with nested embedding/index spans under `retrieve_policy`.
 - **Deterministic money**: `compute_decision` owns eligibility, amount, currency
   and `refund_key = refund:{order_id}`, and hashes the exact decision as
   `decision_hash`. `ReplyWriter` only phrases the result.
@@ -147,6 +151,7 @@ support/
 ├── polish.py       # guarded LLM polishing + fact-token validation
 ├── llm.py          # optional DeepSeek/OpenRouter LangChain ChatOpenAI wrapper
 ├── replies.py      # deterministic ReplyWriter + guarded polish
+├── instrumentation.py  # TracedOrderRepository proxy (tool span via @traced)
 ├── state.py        # SupportBaseState + compose_state(provenance, outbox)
 ├── nodes.py        # typed nodes, compute_decision, approval binding, outbox intent
 ├── graph.py        # TypedGraph wiring only: resources, nodes, edges

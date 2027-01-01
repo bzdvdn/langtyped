@@ -20,6 +20,7 @@ from .pricing import Pricing, attach_cost
 from .redact import Redactor, redact_text_value, redact_value
 from .serialize import format_error
 from .store import TraceStore, elapsed_ms, now_iso, open_trace_store
+from .tool_runs import ToolRun, record_tool_run
 
 _UNSET = object()
 
@@ -187,6 +188,21 @@ def span(
                 output_types = runtime_type_names(output_value)
                 if output_types:
                     span_metadata["output_types"] = output_types
+            duration_ms = elapsed_ms(started)
+            redacted_input = redact_value(active.redactor, input_value)
+            redacted_output = redact_value(active.redactor, output_value)
+            redacted_error = (
+                redact_text_value(active.redactor, error_text) if error_text else None
+            )
+            redacted_metadata = redact_value(
+                active.redactor,
+                attach_cost(
+                    active.pricing,
+                    kind=kind,
+                    name=name,
+                    metadata=span_metadata,
+                ),
+            )
             active.store.add_span(
                 active.trace_id,
                 name,
@@ -194,26 +210,38 @@ def span(
                 span_id=span_id,
                 status=handle.status,
                 started_at=started_at,
-                input=redact_value(active.redactor, input_value),
-                output=redact_value(active.redactor, output_value),
-                error=(
-                    redact_text_value(active.redactor, error_text)
-                    if error_text
-                    else None
-                ),
-                duration_ms=elapsed_ms(started),
+                input=redacted_input,
+                output=redacted_output,
+                error=redacted_error,
+                duration_ms=duration_ms,
                 parent_id=parent_id,
-                metadata=redact_value(
-                    active.redactor,
-                    attach_cost(
-                        active.pricing,
-                        kind=kind,
-                        name=name,
-                        metadata=span_metadata,
-                    ),
-                ),
+                metadata=redacted_metadata,
                 max_payload_chars=active.max_payload_chars,
             )
+            if kind == "tool":
+                step_value = (
+                    str(span_metadata.get("step"))
+                    if span_metadata.get("step") is not None
+                    else None
+                )
+                record_tool_run(
+                    ToolRun(
+                        name=name,
+                        duration_ms=duration_ms,
+                        status=handle.status,
+                        input=redacted_input,
+                        output=redacted_output,
+                        error=redacted_error,
+                        trace_id=active.trace_id,
+                        span_id=span_id,
+                        step=step_value,
+                        metadata=(
+                            dict(redacted_metadata)
+                            if isinstance(redacted_metadata, dict)
+                            else {}
+                        ),
+                    )
+                )
         finally:
             _SPAN_STACK.reset(token)
             if step_token is not None:

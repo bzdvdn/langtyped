@@ -26,6 +26,7 @@ from .pricing import attach_cost
 from .redact import redact_text_value, redact_value
 from .serialize import format_error
 from .store import elapsed_ms, now_iso
+from .tool_runs import ToolRun, record_tool_run
 from .tracer import ActiveTrace, current_parent_span_id, current_step, current_trace
 
 
@@ -126,22 +127,50 @@ class TracerCallbackHandler(BaseCallbackHandler):
         else:
             status = "success"
             error_text = None
+        duration_ms = elapsed_ms(pending.started)
+        redacted_input = redact_value(redactor, pending.input)
+        redacted_output = redact_value(redactor, output)
+        redacted_metadata = redact_value(redactor, merged_meta)
         trace.store.add_span(
             trace.trace_id,
             pending.name,
             kind=pending.kind,
             span_id=pending.span_id,
             status=status,
-            input=redact_value(redactor, pending.input),
-            output=redact_value(redactor, output),
+            input=redacted_input,
+            output=redacted_output,
             error=error_text,
-            duration_ms=elapsed_ms(pending.started),
+            duration_ms=duration_ms,
             started_at=pending.started_at,
             finished_at=now_iso(),
             parent_id=pending.parent_id,
-            metadata=redact_value(redactor, merged_meta),
+            metadata=redacted_metadata,
             max_payload_chars=trace.max_payload_chars,
         )
+        if pending.kind == "tool":
+            step_value = (
+                str(merged_meta.get("step"))
+                if merged_meta.get("step") is not None
+                else None
+            )
+            record_tool_run(
+                ToolRun(
+                    name=pending.name,
+                    duration_ms=duration_ms,
+                    status=status,
+                    input=redacted_input,
+                    output=redacted_output,
+                    error=error_text,
+                    trace_id=trace.trace_id,
+                    span_id=pending.span_id,
+                    step=step_value,
+                    metadata=(
+                        dict(redacted_metadata)
+                        if isinstance(redacted_metadata, dict)
+                        else {}
+                    ),
+                )
+            )
 
     def _start_metadata(
         self, metadata: dict[str, Any] | None, tags: Any

@@ -50,7 +50,36 @@ scope. It preserves existing callbacks passed in `config`.
     `similarity_search_with_score` with `index` spans; other attributes are
     delegated to the wrapped store.
   - `@traced(kind="index", name="rebuild")` wraps any sync/async function in a
-    span.
+    span. Optional `input_selector`, `output_selector` and callable/static
+    `metadata` shape the span without changing the call:
+
+    ```python
+    from langtyped import traced
+
+    @traced(
+        name="orders.lookup",
+        kind="tool",
+        input_selector=lambda self, text: {"text": text},
+        output_selector=lambda order: order.model_dump(mode="json"),
+        metadata={"provider": "order_book"},
+    )
+    def lookup(self, text: str) -> Order: ...
+    ```
+
+    Selectors receive the original `*args, **kwargs`, run only while a trace is
+    active (outside a trace the function is called directly), and selector
+    errors are logged and fall back to defaults so telemetry never breaks the
+    business call.
+  - `traced_resource(target, label="orders", calls={"lookup": TraceCall(...)})`
+    returns a typed opt-in proxy that traces only the configured bound methods
+    and delegates everything else unchanged. Use it at service wiring instead
+    of embedding `span(...)` in adapters; it does not auto-wrap DI resources.
+  - `collect_tool_runs()` opens a context-scoped `ToolRunLog` and
+    `current_tool_runs()` returns its `ToolRun` records (`name`/`tool`, `ok`,
+    `status`, `duration_ms`, `input`/`output`/`error`, `trace_id`, `span_id`,
+    `step`, `metadata`). Records are collected from LangChain callback tool
+    spans, `@traced(kind="tool")` and manual `span(..., kind="tool")` calls;
+    `ChatAssistant` includes `tool_runs` in terminal `ChatEvent.data`.
 
 ### Redaction, pricing, payload limits
 

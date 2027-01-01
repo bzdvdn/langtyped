@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import logging
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from functools import wraps
 from typing import Any, TypeVar, cast, overload
 
-from .tracer import span
+from .tracer import current_trace, span
 
 F = TypeVar("F", bound=Callable[..., Any])
+T = TypeVar("T")
+_log = logging.getLogger(__name__)
 
 
 def _infer_model(embedder: Any) -> str | None:
@@ -285,6 +289,198 @@ def _call_input(args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
     return {"args": list(args), "kwargs": kwargs}
 
 
+@dataclass(frozen=True)
+class TraceCall:
+    """Per-method tracing policy for :class:`TracedProxy`."""
+
+    name: str | None = None
+    kind: str = "tool"
+    input_selector: Callable[..., Any] | None = None
+    output_selector: Callable[[Any], Any] | None = None
+    metadata: Mapping[str, Any] | Callable[..., Mapping[str, Any]] | None = None
+
+    def __post_init__(self) -> None:
+        _validate_trace_options(
+            name=self.name,
+            kind=self.kind,
+            metadata=self.metadata,
+            input_selector=self.input_selector,
+            output_selector=self.output_selector,
+        )
+
+
+class TracedProxy:
+    """Opt-in proxy that applies :func:`traced` to selected methods.
+
+    The wrapped target stays a normal object; only methods named in ``calls``
+    are instrumented. Unconfigured attributes are delegated unchanged. This is
+    intended for explicit composition at a service boundary (or in a graph
+    wiring module), never for automatic DI interception.
+    """
+
+    def __init__(
+        self,
+        target: Any,
+        *,
+        calls: Mapping[str, TraceCall | Mapping[str, Any]],
+        label: str | None = None,
+    ) -> None:
+        if not isinstance(calls, Mapping) or not calls:
+            raise ValueError("calls must be a non-empty mapping")
+        normalized: dict[str, TraceCall] = {}
+        for method_name, config in calls.items():
+            if not isinstance(method_name, str) or not method_name:
+                raise TypeError("TracedProxy method names must be non-empty strings")
+            if isinstance(config, TraceCall):
+                call_config = config
+            elif isinstance(config, Mapping):
+                try:
+                    call_config = TraceCall(**dict(config))
+                except TypeError as exc:
+                    raise TypeError(
+                        f"TracedProxy call config for {method_name!r} is invalid: {exc}"
+                    ) from exc
+            else:
+                raise TypeError(
+                    f"TracedProxy call config for {method_name!r} must be a "
+                    "TraceCall or mapping"
+                )
+            try:
+                method = getattr(target, method_name)
+            except AttributeError as exc:
+                raise AttributeError(
+                    f"TracedProxy: {type(target).__name__} has no attribute "
+                    f"{method_name!r}"
+                ) from exc
+            if not callable(method):
+                raise TypeError(
+                    f"TracedProxy: {type(target).__name__}.{method_name} is not "
+                    "callable"
+                )
+            normalized[method_name] = call_config
+        object.__setattr__(self, "_target", target)
+        object.__setattr__(self, "_label", label or type(target).__name__)
+        object.__setattr__(self, "_calls", normalized)
+        object.__setattr__(self, "_wrapped", {})
+
+    def __getattr__(self, name: str) -> Any:
+        calls: Mapping[str, TraceCall] = object.__getattribute__(self, "_calls")
+        if name not in calls:
+            target = object.__getattribute__(self, "_target")
+            return getattr(target, name)
+        cache: dict[str, Any] = object.__getattribute__(self, "_wrapped")
+        if name not in cache:
+            target = object.__getattribute__(self, "_target")
+            config = calls[name]
+            label = object.__getattribute__(self, "_label")
+            method = getattr(target, name)
+            cache[name] = traced(
+                name=config.name or f"{label}.{name}",
+                kind=config.kind,
+                metadata=config.metadata,
+                input_selector=config.input_selector,
+                output_selector=config.output_selector,
+            )(method)
+        return cache[name]
+
+    def __dir__(self) -> list[str]:
+        target = object.__getattribute__(self, "_target")
+        calls: Mapping[str, TraceCall] = object.__getattribute__(self, "_calls")
+        return sorted(set(dir(target)) | set(calls))
+
+    def __repr__(self) -> str:
+        target = object.__getattribute__(self, "_target")
+        calls: Mapping[str, TraceCall] = object.__getattribute__(self, "_calls")
+        return f"TracedProxy({type(target).__name__}, calls={sorted(calls)!r})"
+
+
+def traced_resource(
+    target: T,
+    *,
+    calls: Mapping[str, TraceCall | Mapping[str, Any]],
+    label: str | None = None,
+) -> T:
+    """Return a typed proxy that traces selected methods of ``target``.
+
+    ``calls`` maps method names to :class:`TraceCall` (or equivalent mapping).
+    Selectors receive only the call arguments because methods are bound.
+    Unconfigured attributes and methods are delegated unchanged.
+    """
+    return cast(T, TracedProxy(target, calls=calls, label=label))
+
+
+def _validate_trace_options(
+    *,
+    name: str | None = None,
+    kind: str = "index",
+    metadata: Mapping[str, Any] | Callable[..., Mapping[str, Any]] | None = None,
+    input_selector: Callable[..., Any] | None = None,
+    output_selector: Callable[[Any], Any] | None = None,
+) -> None:
+    if name is not None and (not isinstance(name, str) or not name.strip()):
+        raise ValueError("name must be a non-empty string or None")
+    if not isinstance(kind, str) or not kind.strip():
+        raise ValueError("kind must be a non-empty string")
+    if (
+        metadata is not None
+        and not isinstance(metadata, Mapping)
+        and not callable(metadata)
+    ):
+        raise TypeError("metadata must be a mapping or callable")
+    if input_selector is not None and not callable(input_selector):
+        raise TypeError("input_selector must be callable")
+    if output_selector is not None and not callable(output_selector):
+        raise TypeError("output_selector must be callable")
+
+
+def _safe_input(
+    selector: Callable[..., Any] | None,
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+) -> Any:
+    if selector is None:
+        return _call_input(args, kwargs)
+    try:
+        return selector(*args, **kwargs)
+    except Exception as exc:  # noqa: BLE001 - tracing must not break the call
+        _log.warning("traced input_selector failed; using defaults: %s", exc)
+        return _call_input(args, kwargs)
+
+
+def _safe_output(
+    selector: Callable[[Any], Any] | None,
+    result: Any,
+) -> Any:
+    if selector is None:
+        return result
+    try:
+        return selector(result)
+    except Exception as exc:  # noqa: BLE001 - tracing must not break the call
+        _log.warning("traced output_selector failed; using raw result: %s", exc)
+        return result
+
+
+def _safe_metadata(
+    static: Mapping[str, Any],
+    selector: Callable[..., Mapping[str, Any]] | None,
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+) -> dict[str, Any]:
+    result = dict(static)
+    if selector is None:
+        return result
+    try:
+        extra = selector(*args, **kwargs)
+        if extra is None:
+            return result
+        if not isinstance(extra, Mapping):
+            raise TypeError("metadata selector must return a mapping or None")
+        result.update(extra)
+    except Exception as exc:  # noqa: BLE001 - tracing must not break the call
+        _log.warning("traced metadata selector failed; using static metadata: %s", exc)
+    return result
+
+
 @overload
 def traced(fn: F) -> F: ...
 
@@ -295,7 +491,9 @@ def traced(
     *,
     name: str | None = None,
     kind: str = "index",
-    metadata: Mapping[str, Any] | None = None,
+    metadata: Mapping[str, Any] | Callable[..., Mapping[str, Any]] | None = None,
+    input_selector: Callable[..., Any] | None = None,
+    output_selector: Callable[[Any], Any] | None = None,
 ) -> Callable[[F], F]: ...
 
 
@@ -304,46 +502,86 @@ def traced(
     *,
     name: str | None = None,
     kind: str = "index",
-    metadata: Mapping[str, Any] | None = None,
+    metadata: Mapping[str, Any] | Callable[..., Mapping[str, Any]] | None = None,
+    input_selector: Callable[..., Any] | None = None,
+    output_selector: Callable[[Any], Any] | None = None,
 ) -> Any:
     """Decorator recording a span around a sync or async function call.
 
-    Usage: ``@traced(kind="index", name="index.rebuild")`` or bare ``@traced``
-    (defaults to ``kind="index"``). Arguments/result are stored as span
-    input/output (redacted and size-bounded by the tracer).
+    Usage::
+
+        @traced(kind="tool", name="orders.lookup",
+                input_selector=lambda text: {"text": text},
+                output_selector=lambda order: order.model_dump(mode="json"),
+                metadata={"provider": "order_book"})
+        def lookup(text: str) -> Order: ...
+
+    Defaults remain backwards compatible: span name from ``__qualname__``,
+    ``kind="index"``, input ``{"args": ..., "kwargs": ...}`` (or ``None`` for no
+    args) and raw result output. Selectors receive the original call's
+    ``*args, **kwargs`` and are only invoked while a trace is active; outside a
+    trace the decorated function runs directly. Selector errors never fail the
+    business call — the tracer logs a warning and falls back to defaults.
     """
+    _validate_trace_options(
+        name=name,
+        kind=kind,
+        metadata=metadata,
+        input_selector=input_selector,
+        output_selector=output_selector,
+    )
+    if isinstance(metadata, Mapping):
+        static_metadata = dict(metadata)
+        metadata_selector = None
+    elif callable(metadata):
+        static_metadata = {}
+        metadata_selector = metadata
+    else:
+        static_metadata = {}
+        metadata_selector = None
 
     def decorate(func: F) -> F:
         span_name = name or getattr(
             func, "__qualname__", getattr(func, "__name__", "call")
         )
-        base_metadata = dict(metadata or {})
         if inspect.iscoroutinefunction(func):
 
             @wraps(func)
             async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
+                if current_trace() is None:
+                    return await func(*args, **kwargs)
+                span_input = _safe_input(input_selector, args, kwargs)
+                span_metadata = _safe_metadata(
+                    static_metadata, metadata_selector, args, kwargs
+                )
                 with span(
                     span_name,
                     kind=kind,
-                    input=_call_input(args, kwargs),
-                    metadata=base_metadata,
+                    input=span_input,
+                    metadata=span_metadata,
                 ) as item:
                     result = await func(*args, **kwargs)
-                    item.set_output(result)
+                    item.set_output(_safe_output(output_selector, result))
                     return result
 
             return cast(F, async_wrapper)
 
         @wraps(func)
         def sync_wrapper(*args: Any, **kwargs: Any) -> Any:
+            if current_trace() is None:
+                return func(*args, **kwargs)
+            span_input = _safe_input(input_selector, args, kwargs)
+            span_metadata = _safe_metadata(
+                static_metadata, metadata_selector, args, kwargs
+            )
             with span(
                 span_name,
                 kind=kind,
-                input=_call_input(args, kwargs),
-                metadata=base_metadata,
+                input=span_input,
+                metadata=span_metadata,
             ) as item:
                 result = func(*args, **kwargs)
-                item.set_output(result)
+                item.set_output(_safe_output(output_selector, result))
                 return result
 
         return cast(F, sync_wrapper)
@@ -353,4 +591,12 @@ def traced(
     return decorate
 
 
-__all__ = ["TracedEmbeddings", "TracedIndex", "TracedVectorStore", "traced"]
+__all__ = [
+    "TraceCall",
+    "TracedEmbeddings",
+    "TracedIndex",
+    "TracedProxy",
+    "TracedVectorStore",
+    "traced",
+    "traced_resource",
+]

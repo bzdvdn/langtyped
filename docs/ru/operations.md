@@ -51,7 +51,36 @@ result = traced.invoke(
     `similarity_search_with_score` в `index` спаны; остальные атрибуты
     делегируются обёрнутому store.
   - `@traced(kind="index", name="rebuild")` оборачивает любую sync/async
-    функцию в спан.
+    функцию в спан. Опциональные `input_selector`, `output_selector` и
+    callable/статический `metadata` формируют спан, не меняя вызов:
+
+    ```python
+    from langtyped import traced
+
+    @traced(
+        name="orders.lookup",
+        kind="tool",
+        input_selector=lambda self, text: {"text": text},
+        output_selector=lambda order: order.model_dump(mode="json"),
+        metadata={"provider": "order_book"},
+    )
+    def lookup(self, text: str) -> Order: ...
+    ```
+
+    Селекторы получают исходные `*args, **kwargs`, вызываются только при
+    активном trace (вне trace функция вызывается напрямую), а ошибки селекторов
+    логируются с fallback на дефолты — телеметрия не ломает бизнес-вызов.
+  - `traced_resource(target, label="orders", calls={"lookup": TraceCall(...)})`
+    возвращает типизированный opt-in proxy, который трассирует только
+    выбранные bound-методы и делегирует остальное без изменений. Используйте
+    его на границе wiring сервисов вместо ручного `span(...)` в адаптерах; DI
+    ресурсы автоматически он не оборачивает.
+  - `collect_tool_runs()` открывает контекстный `ToolRunLog`, а
+    `current_tool_runs()` возвращает его записи `ToolRun` (`name`/`tool`,
+    `ok`, `status`, `duration_ms`, `input`/`output`/`error`, `trace_id`,
+    `span_id`, `step`, `metadata`). Записи собираются из LangChain callback
+    tool-спанов, `@traced(kind="tool")` и ручных `span(..., kind="tool")`;
+    `ChatAssistant` кладёт `tool_runs` в `data` терминальных `ChatEvent`.
 
 ### Redaction, pricing, лимиты payload
 

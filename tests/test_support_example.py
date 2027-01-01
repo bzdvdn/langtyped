@@ -9,16 +9,17 @@ from typing import Any
 import pytest
 from examples.support.assistant import build_components
 from examples.support.demo import run_demo
+from examples.support.instrumentation import TracedOrderRepository
 from examples.support.models import Reply
 from examples.support.polish import Polisher, polish_is_safe
 from examples.support.receipts import build_receipt
 from examples.support.scenarios import SCENARIOS
 from examples.support.scenarios import graph as scenario_graph
-from examples.support.services import Clock
+from examples.support.services import Clock, OrderRepository
 from examples.support.web import create_app
 from fastapi.testclient import TestClient
 
-from langtyped import ChatEvent
+from langtyped import ChatEvent, Tracer, TraceStore
 from langtyped.check import run_check
 
 
@@ -114,16 +115,21 @@ def test_support_auto_refund_trace_knowledge_receipt_and_ledger() -> None:
         assert reply.citations == ["policy.md"]
         assert reply.polish == "deterministic"
         assert "$89.00" in event.message and "ORD-1042" in event.message
+        tool_runs = event.data["tool_runs"]
+        assert tool_runs and tool_runs[0]["name"] == "orders.lookup"
+        assert tool_runs[0]["ok"] is True
+        assert tool_runs[0]["step"] == "fetch_order"
+        assert tool_runs[0]["input"] == {"text": "Where is my refund for ORD-1042?"}
 
         trace_id = str(event.data["trace_id"])
         trace = assistant.store.get_trace(trace_id)
         assert trace is not None
         span_names = {span["name"] for span in trace["spans"]}
         assert {"fetch_order", "retrieve_policy", "decide", "finalize"} <= span_names
-        assert "orders.lookup" not in span_names
+        assert "orders.lookup" in span_names
         assert "knowledge.query" in span_names
         kinds = {span["kind"] for span in trace["spans"]}
-        assert {"retriever", "embedding", "index"} <= kinds
+        assert {"tool", "retriever", "embedding", "index"} <= kinds
         flow = {item["artifact"]: item for item in trace["artifact_flow"]}
         assert {"Question", "Order", "Policy", "Decision", "Reply"} <= set(flow)
         assert flow["Decision"]["producers"][0]["name"] == "decide"
@@ -491,3 +497,31 @@ def test_support_scenarios_demo_and_check_gate() -> None:
         "refund:ORD-1042",
         "refund:ORD-2087",
     }
+
+
+def test_support_order_repository_stays_pure_and_proxy_adds_tool_span() -> None:
+    store = TraceStore(":memory:")
+    tracer = Tracer(store)
+    raw = OrderRepository.from_file()
+    traced_orders = TracedOrderRepository(raw)
+    try:
+        with tracer.trace("raw"):
+            assert raw.lookup("Where is ORD-1042?").order_id == "ORD-1042"
+        raw_trace = store.get_trace(store.list_traces()[0]["id"])
+        assert raw_trace is not None
+        assert raw_trace["spans"] == []
+
+        with tracer.trace("proxy"):
+            assert traced_orders.lookup("Where is ORD-1042?").order_id == "ORD-1042"
+        proxy_trace = store.get_trace(store.list_traces(kind="tool")[0]["id"])
+        assert proxy_trace is not None
+        assert len(proxy_trace["spans"]) == 1
+        span = proxy_trace["spans"][0]
+        assert span["name"] == "orders.lookup"
+        assert span["kind"] == "tool"
+        assert span["input"] == {"text": "Where is ORD-1042?"}
+        assert span["output"]["order_id"] == "ORD-1042"
+        assert span["metadata"]["provider"] == "order_book"
+        assert span["status"] == "success"
+    finally:
+        store.close()

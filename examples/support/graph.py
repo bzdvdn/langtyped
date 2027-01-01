@@ -6,6 +6,7 @@ from langgraph.graph import END, START
 
 from langtyped import TypedGraph
 
+from .instrumentation import TracedOrderRepository
 from .nodes import (
     approval,
     choose_approval,
@@ -37,7 +38,7 @@ def build_support_typed_graph(
     graph = TypedGraph(
         SupportState,
         resources={
-            OrderRepository: orders_client,
+            OrderRepository: TracedOrderRepository(orders_client),
             PolicyBook: policy_book,
             ReplyWriter: writer,
             RefundLedger: ledger_store,

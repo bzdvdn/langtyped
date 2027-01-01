@@ -16,7 +16,13 @@ from ..budgets import BudgetGuard, RunBudget
 from ..graph.provenance_query import provenance_record_count
 from ..graph.state_hash import state_hash
 from ..injection import aresource_scope
-from ..tracing import PostgresTraceStore, Pricing, Tracer, TraceStore
+from ..tracing import (
+    PostgresTraceStore,
+    Pricing,
+    Tracer,
+    TraceStore,
+    collect_tool_runs,
+)
 from ..tracing.serialize import to_jsonable
 from ..tracing.store import open_trace_store
 from .session import ChatSessionStore, open_session_store
@@ -686,32 +692,43 @@ class ChatAssistant:
             )
             if budget_guard is not None:
                 run_config = budget_guard.with_callbacks(run_config)
-            try:
-                async for chunk in self.graph.astream(
-                    graph_input,
-                    run_config,
-                    stream_mode="custom",
-                    **stream_kwargs,
-                ):
-                    if isinstance(chunk, Mapping):
-                        stage = str(chunk.get("stage") or chunk.get("kind") or "event")
-                        label = str(
-                            chunk.get("label") or chunk.get("message") or dict(chunk)
+            with collect_tool_runs() as tool_log:
+                try:
+                    async for chunk in self.graph.astream(
+                        graph_input,
+                        run_config,
+                        stream_mode="custom",
+                        **stream_kwargs,
+                    ):
+                        if isinstance(chunk, Mapping):
+                            stage = str(
+                                chunk.get("stage") or chunk.get("kind") or "event"
+                            )
+                            label = str(
+                                chunk.get("label")
+                                or chunk.get("message")
+                                or dict(chunk)
+                            )
+                        else:
+                            stage = "event"
+                            label = str(chunk)
+                        yield ChatEvent(
+                            kind="stage", message=label, data={"stage": stage}
                         )
-                    else:
-                        stage = "event"
-                        label = str(chunk)
-                    yield ChatEvent(kind="stage", message=label, data={"stage": stage})
-                if budget_guard is not None:
-                    budget_guard.check()
-            except Exception as exc:  # pragma: no cover - defensive path
-                active.set_error(str(exc))
-                yield ChatEvent(
-                    kind="error",
-                    message=str(exc),
-                    data={"trace_id": active.trace_id},
-                )
-                return
+                    if budget_guard is not None:
+                        budget_guard.check()
+                except Exception as exc:  # pragma: no cover - defensive path
+                    active.set_error(str(exc))
+                    yield ChatEvent(
+                        kind="error",
+                        message=str(exc),
+                        data={
+                            "trace_id": active.trace_id,
+                            "tool_runs": [run.to_dict() for run in tool_log.snapshot()],
+                        },
+                    )
+                    return
+            tool_runs = [run.to_dict() for run in tool_log.snapshot()]
 
             snapshot = await self._get_state(config)
             if snapshot.interrupts:
@@ -759,6 +776,7 @@ class ChatAssistant:
                             "thread_id": thread_id,
                             "trace_id": active.trace_id,
                             "request": request,
+                            "tool_runs": tool_runs,
                         },
                     )
                 else:
@@ -774,6 +792,7 @@ class ChatAssistant:
                             "thread_id": thread_id,
                             "trace_id": active.trace_id,
                             "request": request,
+                            "tool_runs": tool_runs,
                         },
                     )
                 return
@@ -832,6 +851,7 @@ class ChatAssistant:
                     "state_hash": fingerprint,
                     "provenance_records": provenance_count,
                     "outbox_warning": outbox_warning,
+                    "tool_runs": tool_runs,
                 },
             )
 

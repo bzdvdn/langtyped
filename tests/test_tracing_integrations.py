@@ -15,12 +15,17 @@ from langtyped import (
     ModelPrice,
     Pricing,
     ResourceRegistry,
+    TraceCall,
     TracedEmbeddings,
     TracedIndex,
+    TracedProxy,
     TracedVectorStore,
     Tracer,
     TraceStore,
+    collect_tool_runs,
+    current_tool_runs,
     traced,
+    traced_resource,
     typed_node,
 )
 from langtyped.web import create_dashboard_app
@@ -409,3 +414,220 @@ def test_store_and_dashboard_filter_traces_by_span_kind() -> None:
         assert '<option value="embedding">embedding</option>' in html
         assert "kind-embedding" in html
         assert 'kind="kind"' not in html  # sanity: class built in JS template
+
+
+def test_traced_selectors_fast_path_async_and_safe_fallback() -> None:
+    store = TraceStore(":memory:")
+    tracer = Tracer(store)
+    selector_calls = 0
+
+    def counting_input(text: str) -> dict[str, Any]:
+        nonlocal selector_calls
+        selector_calls += 1
+        return {"text": text}
+
+    @traced(
+        name="orders.lookup",
+        kind="tool",
+        input_selector=counting_input,
+        output_selector=lambda answer: answer.model_dump(mode="json"),
+        metadata={"provider": "order_book"},
+    )
+    def lookup(text: str) -> Answer:
+        return Answer(text="A:" + text)
+
+    # No active trace: direct call, selectors are not invoked.
+    assert lookup("ORD-1") == Answer(text="A:ORD-1")
+    assert selector_calls == 0
+
+    class Orders:
+        @traced(
+            name="orders.method",
+            kind="tool",
+            input_selector=lambda self, text: {"text": text},
+            output_selector=lambda result: {"value": result},
+            metadata=lambda self, text: {"provider": "method"},
+        )
+        def lookup(self, text: str) -> str:
+            return "m:" + text
+
+    @traced(
+        kind="tool",
+        name="aecho",
+        input_selector=lambda value: {"value": value},
+        output_selector=lambda result: {"echo": result},
+        metadata={"static": True},
+    )
+    async def aecho(value: str) -> str:
+        await asyncio.sleep(0)
+        return "async:" + value
+
+    @traced(
+        kind="tool",
+        name="fragile-selectors",
+        input_selector=lambda *_args, **_kwargs: 1 / 0,
+        output_selector=lambda _result: 1 / 0,
+        metadata=lambda *_args, **_kwargs: 1 / 0,
+    )
+    def fragile(value: int) -> int:
+        return value * 2
+
+    with tracer.trace("selectors") as active:
+        assert lookup("ORD-2") == Answer(text="A:ORD-2")
+        assert Orders().lookup("x") == "m:x"
+        assert asyncio.run(aecho("y")) == "async:y"
+        assert fragile(3) == 6
+        active.set_output("ok")
+
+    assert selector_calls == 1
+    detail = store.get_trace(store.list_traces()[0]["id"])
+    assert detail is not None
+    spans = {span["name"]: span for span in detail["spans"]}
+    lookup_span = spans["orders.lookup"]
+    assert lookup_span["kind"] == "tool"
+    assert lookup_span["input"] == {"text": "ORD-2"}
+    assert lookup_span["output"] == {"text": "A:ORD-2"}
+    assert lookup_span["metadata"]["provider"] == "order_book"
+
+    method_span = spans["orders.method"]
+    assert method_span["input"] == {"text": "x"}
+    assert method_span["output"] == {"value": "m:x"}
+    assert method_span["metadata"]["provider"] == "method"
+
+    async_span = spans["aecho"]
+    assert async_span["input"] == {"value": "y"}
+    assert async_span["output"] == {"echo": "async:y"}
+    assert async_span["metadata"]["static"] is True
+
+    fragile_span = spans["fragile-selectors"]
+    assert fragile_span["status"] == "success"
+    assert fragile_span["input"] == {"args": [3], "kwargs": {}}
+    assert fragile_span["output"] == 6
+
+
+def test_traced_resource_proxy_traces_selected_methods_only() -> None:
+    store = TraceStore(":memory:")
+    tracer = Tracer(store)
+
+    class Catalog:
+        @property
+        def size(self) -> int:
+            return 2
+
+        def get(self, key: str) -> dict[str, str]:
+            return {"key": key}
+
+        async def aget(self, key: str) -> str:
+            await asyncio.sleep(0)
+            return "async:" + key
+
+        def untraced(self, value: int) -> int:
+            return value + 1
+
+    raw = Catalog()
+    proxy = traced_resource(
+        raw,
+        label="catalog",
+        calls={
+            "get": TraceCall(
+                kind="tool",
+                input_selector=lambda key: {"key": key},
+                output_selector=lambda result: {"found": result["key"]},
+                metadata={"backend": "memory"},
+            ),
+            "aget": {
+                "name": "catalog.aget",
+                "kind": "tool",
+                "input_selector": lambda key: {"key": key},
+            },
+        },
+    )
+    assert isinstance(proxy, TracedProxy)
+    assert proxy.size == 2
+    assert proxy.untraced(4) == 5
+    assert raw.get("plain") == {"key": "plain"}
+
+    with tracer.trace("proxy") as active:
+        assert proxy.get("a") == {"key": "a"}
+        assert asyncio.run(proxy.aget("b")) == "async:b"
+        active.set_output("ok")
+
+    assert [item["name"] for item in store.list_traces()] == ["proxy"]
+    detail = store.get_trace(store.list_traces()[0]["id"])
+    assert detail is not None
+    spans = detail["spans"]
+    assert [item["name"] for item in spans] == ["catalog.get", "catalog.aget"]
+    get_span, aget_span = spans
+    assert get_span["kind"] == "tool"
+    assert get_span["input"] == {"key": "a"}
+    assert get_span["output"] == {"found": "a"}
+    assert get_span["metadata"]["backend"] == "memory"
+    assert aget_span["input"] == {"key": "b"}
+    assert aget_span["output"] == "async:b"
+
+    with pytest.raises(ValueError, match="non-empty mapping"):
+        traced_resource(raw, calls={})
+    with pytest.raises(AttributeError, match="no attribute"):
+        traced_resource(raw, calls={"missing": TraceCall()})
+    with pytest.raises(TypeError, match="not callable"):
+        traced_resource(raw, calls={"size": TraceCall()})
+    with pytest.raises(TypeError, match="TraceCall or mapping"):
+        traced_resource(raw, calls={"get": "bad"})  # type: ignore[dict-item]
+    with pytest.raises(TypeError, match="metadata"):
+        TraceCall(metadata="bad")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="kind"):
+        TraceCall(kind="")
+    with pytest.raises(TypeError, match="input_selector"):
+        TraceCall(input_selector="bad")  # type: ignore[arg-type]
+
+
+def test_tool_run_aggregates_for_traced_tool_calls() -> None:
+    store = TraceStore(":memory:")
+    tracer = Tracer(store)
+
+    @traced(
+        name="orders.lookup",
+        kind="tool",
+        input_selector=lambda text: {"text": text},
+        output_selector=lambda value: {"order_id": value},
+        metadata={"source": "orders"},
+    )
+    def lookup(text: str) -> str:
+        return "ORD-1"
+
+    @traced(name="orders.fail", kind="tool")
+    def failing() -> None:
+        raise RuntimeError("lookup failed")
+
+    with collect_tool_runs() as log:
+        assert current_tool_runs() == []
+        with tracer.trace("turn"):
+            assert lookup("ORD-1") == "ORD-1"
+            with pytest.raises(RuntimeError, match="lookup failed"):
+                failing()
+        runs = current_tool_runs()
+        assert len(runs) == 2
+        assert len(log) == 2
+        assert list(log) == runs
+
+    assert runs[0].name == runs[0].tool == "orders.lookup"
+    assert runs[0].ok is True
+    assert runs[0].status == "success"
+    assert runs[0].input == {"text": "ORD-1"}
+    assert runs[0].output == {"order_id": "ORD-1"}
+    assert runs[0].duration_ms >= 0
+    assert runs[0].trace_id
+    assert runs[0].span_id
+    assert runs[0].step is None
+    assert runs[0].metadata["source"] == "orders"
+    run_dict = runs[0].to_dict()
+    assert run_dict["tool"] == "orders.lookup"
+    assert run_dict["ok"] is True
+    assert run_dict["output"] == {"order_id": "ORD-1"}
+
+    assert runs[1].name == "orders.fail"
+    assert runs[1].ok is False
+    assert runs[1].status == "error"
+    assert runs[1].error and "RuntimeError: lookup failed" in runs[1].error
+    assert current_tool_runs() == []
+    store.close()

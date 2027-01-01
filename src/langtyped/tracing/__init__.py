@@ -6,10 +6,13 @@ from .callbacks import TracerCallbackHandler
 from .columns import TraceColumn
 from .dashboard import serve_dashboard
 from .integrations import (
+    TraceCall,
     TracedEmbeddings,
     TracedIndex,
+    TracedProxy,
     TracedVectorStore,
     traced,
+    traced_resource,
 )
 from .otlp import build_otlp_payload, export_otlp
 from .postgres import PostgresTraceStore
@@ -23,6 +26,14 @@ from .redact import (
 )
 from .serialize import dumps_payload, format_error, to_jsonable
 from .store import TraceStore, is_trace_store, open_trace_store
+from .tool_runs import (
+    ToolRun,
+    ToolRunLog,
+    collect_tool_runs,
+    current_tool_run_log,
+    current_tool_runs,
+    record_tool_run,
+)
 from .tracer import (
     ActiveTrace,
     SpanHandle,
@@ -43,16 +54,23 @@ __all__ = [
     "Pricing",
     "Redactor",
     "SpanHandle",
+    "TraceCall",
     "TraceColumn",
     "TraceStore",
+    "ToolRun",
+    "ToolRunLog",
     "TracedEmbeddings",
     "TracedGraph",
     "TracedIndex",
+    "TracedProxy",
     "TracedVectorStore",
     "Tracer",
     "TracerCallbackHandler",
     "attach_cost",
     "build_otlp_payload",
+    "collect_tool_runs",
+    "current_tool_run_log",
+    "current_tool_runs",
     "current_trace",
     "current_trace_id",
     "dumps_payload",
@@ -60,6 +78,7 @@ __all__ = [
     "format_error",
     "is_trace_store",
     "open_trace_store",
+    "record_tool_run",
     "redact_text_value",
     "redact_value",
     "serve_dashboard",
@@ -67,4 +86,5 @@ __all__ = [
     "to_jsonable",
     "trace_graph",
     "traced",
+    "traced_resource",
 ]

@@ -118,6 +118,15 @@ Initial public release.
     tool/retriever spans, manual `span()`, `TracedEmbeddings`/
     `TracedVectorStore`/`@traced`, redaction, pricing, bounded payloads and
     OTLP/HTTP JSON export.
+  - `@traced` selectors (`input_selector`, `output_selector`, callable/static
+    `metadata`), no-trace fast path, safe selector fallback, sync/async support
+    and backwards-compatible defaults.
+  - `TraceCall` + `TracedProxy` / `traced_resource(target, calls=...)` opt-in
+    typed proxy for tracing selected bound methods at wiring boundaries.
+  - `ToolRun` / `ToolRunLog` + `collect_tool_runs()` / `current_tool_runs()`
+    aggregate tool runs from LangChain callbacks, `@traced(kind="tool")` and
+    `span(kind="tool")`; `ChatAssistant` includes `tool_runs` in terminal
+    `ChatEvent.data`.
   - Typed span metadata: node spans record `step`, `input_types`/`input_fields`
     and output type names from handler annotations; nested LangChain LLM/tool
     spans inherit `step`; manual spans derive runtime type names for the

@@ -87,6 +87,10 @@ def test_from_agent_tool_loop_structured_output_and_checkpointer_validation() ->
         assert result.message == "Order ORD-7 is delivered."
         assert result.data["thread_id"].startswith("session-7:")
         assert result.data["trace_id"] is not None
+        assert result.data["tool_runs"]
+        assert result.data["tool_runs"][0]["tool"] == "lookup_order"
+        assert result.data["tool_runs"][0]["ok"] is True
+        assert result.data["tool_runs"][0]["input"] == {"order_id": "ORD-7"}
         assert calls == ["ORD-7"]
         history = assistant.history("session-7")
         assert [item["role"] for item in history] == ["user", "assistant"]
