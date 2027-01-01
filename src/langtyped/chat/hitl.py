@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
 from typing import Any
 
 from .sanitize import PayloadSanitizer
@@ -22,6 +24,7 @@ class HitlManager:
         history_getter: Callable[[str], list[dict[str, Any]]] | None = None,
         persist_context: bool = True,
         lock: threading.RLock | None = None,
+        pending_ttl_seconds: float | None = None,
     ) -> None:
         self.session_store = session_store
         self.sanitizer = sanitizer
@@ -30,15 +33,41 @@ class HitlManager:
         self.persist_context = bool(persist_context)
         self._lock = lock or threading.RLock()
         self._pending: dict[str, PendingAnswer] = {}
+        self._created: dict[str, float] = {}
+        self.pending_ttl_seconds = pending_ttl_seconds
 
     def record(self, pending: PendingAnswer) -> dict[str, Any]:
         return self.sanitizer.pending_record(
             pending, persist_context=self.persist_context
         )
 
+    def _local_expired_locked(self, thread_id: str, now: float | None = None) -> bool:
+        if self.pending_ttl_seconds is None:
+            return False
+        created = self._created.get(thread_id)
+        if created is None:
+            return False
+        return ((now or time.monotonic()) - created) > self.pending_ttl_seconds
+
+    def _prune_local_locked(self, now: float | None = None) -> int:
+        stale = [
+            thread_id
+            for thread_id in self._pending
+            if self._local_expired_locked(thread_id, now)
+        ]
+        for thread_id in stale:
+            self._pending.pop(thread_id, None)
+            self._created.pop(thread_id, None)
+        return len(stale)
+
+    def prune_expired(self, now: float | None = None) -> int:
+        with self._lock:
+            return self._prune_local_locked(now)
+
     def remember(self, thread_id: str, pending: PendingAnswer) -> None:
         with self._lock:
             self._pending[thread_id] = pending
+            self._created[thread_id] = time.monotonic()
 
     def save(self, thread_id: str, pending: PendingAnswer) -> None:
         self.session_store.save_pending(thread_id, self.record(pending))
@@ -46,6 +75,7 @@ class HitlManager:
     def discard(self, thread_id: str) -> None:
         with self._lock:
             self._pending.pop(thread_id, None)
+            self._created.pop(thread_id, None)
         self.session_store.delete_pending(thread_id)
 
     def clear_session(self, session_id: str) -> None:
@@ -57,6 +87,7 @@ class HitlManager:
             ]
             for thread_id in stale:
                 self._pending.pop(thread_id, None)
+                self._created.pop(thread_id, None)
 
     def restore(self, thread_id: str) -> PendingAnswer | None:
         record = self.session_store.load_pending(thread_id)
@@ -93,13 +124,23 @@ class HitlManager:
 
     def get(self, thread_id: str) -> PendingAnswer | None:
         with self._lock:
-            pending = self._pending.get(thread_id)
+            if self._local_expired_locked(thread_id):
+                self._pending.pop(thread_id, None)
+                self._created.pop(thread_id, None)
+                expired = True
+            else:
+                expired = False
+                pending = self._pending.get(thread_id)
+        if expired:
+            self.session_store.delete_pending(thread_id)
+            return None
         if pending is not None:
             return pending
         restored = self.restore(thread_id)
         if restored is not None:
             with self._lock:
                 self._pending[thread_id] = restored
+                self._created[thread_id] = time.monotonic()
         return restored
 
     def has(self, thread_id: str) -> bool:
@@ -109,17 +150,52 @@ class HitlManager:
         pending = self.get(thread_id)
         return pending.kind if pending is not None else None
 
+    def _record_expired(self, item: Mapping[str, Any]) -> bool:
+        if self.pending_ttl_seconds is None:
+            return False
+        raw = item.get("created_at")
+        if not raw:
+            return False
+        try:
+            created = datetime.fromisoformat(str(raw))
+        except ValueError:
+            return False
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=UTC)
+        return (datetime.now(UTC) - created).total_seconds() > self.pending_ttl_seconds
+
     def questions(self, session_id: str | None = None) -> list[dict[str, Any]]:
+        self.prune_expired()
         lister = getattr(self.session_store, "list_pending", None)
         if callable(lister):
             with self._lock:
-                return [dict(item) for item in lister(session_id)]
-        items: list[dict[str, Any]] = []
+                raw_items = [dict(item) for item in lister(session_id)]
+            items: list[dict[str, Any]] = []
+            for item in raw_items:
+                if self._record_expired(item):
+                    thread_id = str(item.get("thread_id") or "")
+                    if thread_id:
+                        self.session_store.delete_pending(thread_id)
+                    continue
+                items.append(item)
+            return items
+        items = []
+        now = time.monotonic()
         with self._lock:
             for thread_id, pending in self._pending.items():
+                if self._local_expired_locked(thread_id, now):
+                    continue
                 if session_id is not None and pending.session_id != session_id:
                     continue
-                items.append({"thread_id": thread_id, **self.record(pending)})
+                record = {"thread_id": thread_id, **self.record(pending)}
+                if self.pending_ttl_seconds is not None:
+                    created = self._created.get(thread_id)
+                    if created is not None:
+                        age = max(0.0, now - created)
+                        record["created_at"] = datetime.fromtimestamp(
+                            datetime.now(UTC).timestamp() - age, tz=UTC
+                        ).isoformat()
+                items.append(record)
         return items
 
     @staticmethod

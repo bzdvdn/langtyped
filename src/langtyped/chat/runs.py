@@ -31,21 +31,33 @@ class RunRegistry:
         *,
         thread_mode: str,
         lock: threading.RLock | None = None,
+        metrics: Any | None = None,
     ) -> None:
         self.thread_mode = thread_mode
         self._lock = lock or threading.RLock()
+        self._active_gauge = (
+            metrics.gauge("active_runs", "Active chat turns")
+            if metrics is not None
+            else None
+        )
         self._active_runs: dict[str, ActiveRun] = {}
         self._session_locks: dict[str, tuple[Any, asyncio.Lock]] = {}
         self._session_threads: dict[str, set[str]] = {}
 
     # ------------------------------------------------------------ active runs
+    def _sync_active_gauge_locked(self) -> None:
+        if self._active_gauge is not None:
+            self._active_gauge.set(float(len(self._active_runs)))
+
     def register(self, run_id: str, run: ActiveRun) -> None:
         with self._lock:
             self._active_runs[run_id] = run
+            self._sync_active_gauge_locked()
 
     def unregister(self, run_id: str) -> None:
         with self._lock:
             self._active_runs.pop(run_id, None)
+            self._sync_active_gauge_locked()
 
     def active_runs(self) -> list[ActiveRun]:
         with self._lock:
@@ -60,6 +72,8 @@ class RunRegistry:
                 if run_or_session_id in (run.run_id, run.session_id, run.thread_id)
             ]
         for run in matches:
+            run.cancel_requested = True
+            run.cancel_reason = "cancelled"
             task = run.task
             if (
                 task is not None
@@ -69,6 +83,14 @@ class RunRegistry:
                 task.cancel()
                 cancelled += 1
         return cancelled
+
+    def cancel_state_for_current_task(self) -> tuple[bool, str | None]:
+        current = asyncio.current_task()
+        with self._lock:
+            for run in self._active_runs.values():
+                if run.task is current and run.cancel_requested:
+                    return True, run.cancel_reason
+        return False, None
 
     async def wait_for_active(self, timeout: float = 5.0) -> None:
         with self._lock:
@@ -80,9 +102,14 @@ class RunRegistry:
         if not tasks:
             return
         _, pending = await asyncio.wait(tasks, timeout=max(0.0, timeout))
-        for task in pending:
-            task.cancel()
         if pending:
+            with self._lock:
+                for run in self._active_runs.values():
+                    if run.task in pending:
+                        run.cancel_requested = True
+                        run.cancel_reason = "shutdown"
+            for task in pending:
+                task.cancel()
             await asyncio.gather(*pending, return_exceptions=True)
 
     # --------------------------------------------------------------- sessions

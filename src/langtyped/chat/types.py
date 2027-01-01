@@ -41,6 +41,8 @@ class ActiveRun:
     action: str
     started: float
     task: Any = field(repr=False, default=None)
+    cancel_requested: bool = False
+    cancel_reason: str | None = None
 
     @property
     def elapsed_seconds(self) -> float:
@@ -53,6 +55,7 @@ class ActiveRun:
             "thread_id": self.thread_id,
             "action": self.action,
             "elapsed_seconds": round(self.elapsed_seconds, 3),
+            "cancel_requested": self.cancel_requested,
         }
 
 

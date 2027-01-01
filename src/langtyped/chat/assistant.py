@@ -83,6 +83,9 @@ class ChatAssistant:
         ) = None,
         outbox_drainer: Callable[[Any, Mapping[str, Any]], Any] | None = None,
         turn_timeout: float | None = None,
+        metrics: Any | None = None,
+        session_history_limit: int | None = None,
+        pending_ttl_seconds: float | None = None,
     ) -> None:
         if thread_mode not in ("turn", "session"):
             raise ValueError("thread_mode must be 'turn' or 'session'")
@@ -107,7 +110,11 @@ class ChatAssistant:
         from ..tracing import Tracer
 
         self.tracer = Tracer(self.store)
-        self.session_store = open_session_store(session_store)
+        self.session_store = open_session_store(
+            session_store,
+            max_history_items=session_history_limit,
+            pending_ttl_seconds=pending_ttl_seconds,
+        )
         self.budget = budget
         self.pricing = pricing
         self.reply_extractor = reply_extractor
@@ -118,6 +125,9 @@ class ChatAssistant:
         self.reply_metadata_builder = reply_metadata_builder
         self.outbox_drainer = outbox_drainer
         self.turn_timeout = float(turn_timeout) if turn_timeout is not None else None
+        self.metrics = metrics
+        self.session_history_limit = session_history_limit
+        self.pending_ttl_seconds = pending_ttl_seconds
         self.resources = resources
         self._lock = threading.RLock()
         self._sanitizer = PayloadSanitizer(
@@ -132,8 +142,67 @@ class ChatAssistant:
             history_getter=self.history,
             persist_context=self.persist_context,
             lock=self._lock,
+            pending_ttl_seconds=pending_ttl_seconds,
         )
-        self._runs = RunRegistry(thread_mode=thread_mode, lock=self._lock)
+        self._runs = RunRegistry(
+            thread_mode=thread_mode,
+            lock=self._lock,
+            metrics=metrics,
+        )
+        self._turn_outcomes = (
+            metrics.counter(
+                "chat_turns_total",
+                "Chat turns by action/outcome",
+                labelnames=("action", "outcome"),
+            )
+            if metrics is not None
+            else None
+        )
+        self._budget_exceeded = (
+            metrics.counter(
+                "budget_exceeded_total",
+                "Turns stopped by budget",
+                labelnames=("reason",),
+            )
+            if metrics is not None
+            else None
+        )
+        self._turn_timeouts = (
+            metrics.counter(
+                "chat_timeouts_total",
+                "Chat turns terminated by timeout",
+                labelnames=("reason",),
+            )
+            if metrics is not None
+            else None
+        )
+        self._turn_cancellations = (
+            metrics.counter(
+                "chat_cancellations_total",
+                "Chat turns terminated by cancellation",
+                labelnames=("reason",),
+            )
+            if metrics is not None
+            else None
+        )
+        self._outbox_drains = (
+            metrics.counter(
+                "outbox_drains_total",
+                "Outbox drain attempts",
+                labelnames=("outcome",),
+            )
+            if metrics is not None
+            else None
+        )
+        self._outbox_actions = (
+            metrics.counter(
+                "outbox_actions_total",
+                "Outbox actions by drain status",
+                labelnames=("status",),
+            )
+            if metrics is not None
+            else None
+        )
         self._closed = False
 
     # ------------------------------------------------------------- factories
@@ -168,6 +237,9 @@ class ChatAssistant:
         ) = None,
         outbox_drainer: Callable[[Any, Mapping[str, Any]], Any] | None = None,
         turn_timeout: float | None = None,
+        metrics: Any | None = None,
+        session_history_limit: int | None = None,
+        pending_ttl_seconds: float | None = None,
     ) -> Self:
         """Build a ChatAssistant from a ``TypedGraph`` without boilerplate.
 
@@ -216,6 +288,9 @@ class ChatAssistant:
             reply_metadata_builder=reply_metadata_builder,
             outbox_drainer=outbox_drainer,
             turn_timeout=turn_timeout,
+            metrics=metrics,
+            session_history_limit=session_history_limit,
+            pending_ttl_seconds=pending_ttl_seconds,
         )
 
     @classmethod
@@ -241,6 +316,9 @@ class ChatAssistant:
         ) = None,
         outbox_drainer: Callable[[Any, Mapping[str, Any]], Any] | None = None,
         turn_timeout: float | None = None,
+        metrics: Any | None = None,
+        session_history_limit: int | None = None,
+        pending_ttl_seconds: float | None = None,
     ) -> Self:
         """Build an assistant around a LangChain ``create_agent`` graph.
 
@@ -268,6 +346,9 @@ class ChatAssistant:
             reply_metadata_builder=reply_metadata_builder,
             outbox_drainer=outbox_drainer,
             turn_timeout=turn_timeout,
+            metrics=metrics,
+            session_history_limit=session_history_limit,
+            pending_ttl_seconds=pending_ttl_seconds,
         )
 
     # ------------------------------------------------------------- lifecycle
@@ -364,6 +445,13 @@ class ChatAssistant:
     def pending_questions(self, session_id: str | None = None) -> list[dict[str, Any]]:
         """List unresolved HITL questions (optionally scoped to one session)."""
         return self._hitl.questions(session_id)
+
+    def prune_pending(self) -> int:
+        """Delete expired pending questions; returns the number removed."""
+        store_pruner = getattr(self.session_store, "prune_pending", None)
+        store_pruned = int(store_pruner()) if callable(store_pruner) else 0
+        local_pruned = self._hitl.prune_expired()
+        return max(store_pruned, local_pruned)
 
     # ---------------------------------------------------------------- threads
     @staticmethod

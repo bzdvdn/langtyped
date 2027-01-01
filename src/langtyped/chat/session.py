@@ -37,7 +37,18 @@ class ChatSessionStore(Protocol):
 class InMemorySessionStore:
     """Default per-process chat session store (previous ChatAssistant behavior)."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        max_history_items: int | None = None,
+        pending_ttl_seconds: float | None = None,
+    ) -> None:
+        if max_history_items is not None and max_history_items < 1:
+            raise ValueError("max_history_items must be >= 1 or None")
+        if pending_ttl_seconds is not None and pending_ttl_seconds <= 0:
+            raise ValueError("pending_ttl_seconds must be > 0 or None")
+        self.max_history_items = max_history_items
+        self.pending_ttl_seconds = pending_ttl_seconds
         self._messages: dict[str, list[dict[str, Any]]] = {}
         self._pending: dict[str, dict[str, Any]] = {}
         self._pending_created: dict[str, str] = {}
@@ -45,7 +56,13 @@ class InMemorySessionStore:
 
     def append(self, session_id: str, item: Mapping[str, Any]) -> None:
         with self._lock:
-            self._messages.setdefault(session_id, []).append(dict(item))
+            messages = self._messages.setdefault(session_id, [])
+            messages.append(dict(item))
+            if (
+                self.max_history_items is not None
+                and len(messages) > self.max_history_items
+            ):
+                del messages[: len(messages) - self.max_history_items]
 
     def history(self, session_id: str) -> list[dict[str, Any]]:
         with self._lock:
@@ -63,13 +80,48 @@ class InMemorySessionStore:
                 self._pending.pop(thread_id, None)
                 self._pending_created.pop(thread_id, None)
 
+    def _pending_expired_locked(
+        self, thread_id: str, now: datetime | None = None
+    ) -> bool:
+        if self.pending_ttl_seconds is None:
+            return False
+        created = self._pending_created.get(thread_id)
+        if not created:
+            return False
+        try:
+            created_dt = datetime.fromisoformat(created)
+        except ValueError:
+            return False
+        current = now or datetime.now(UTC)
+        return (current - created_dt).total_seconds() > self.pending_ttl_seconds
+
+    def _prune_expired_locked(self, now: datetime | None = None) -> int:
+        stale = [
+            thread_id
+            for thread_id in self._pending
+            if self._pending_expired_locked(thread_id, now)
+        ]
+        for thread_id in stale:
+            self._pending.pop(thread_id, None)
+            self._pending_created.pop(thread_id, None)
+        return len(stale)
+
+    def prune_pending(self, now: datetime | None = None) -> int:
+        with self._lock:
+            return self._prune_expired_locked(now)
+
     def save_pending(self, thread_id: str, pending: Mapping[str, Any]) -> None:
         with self._lock:
+            self._prune_expired_locked()
             self._pending[thread_id] = dict(pending)
             self._pending_created[thread_id] = datetime.now(UTC).isoformat()
 
     def load_pending(self, thread_id: str) -> dict[str, Any] | None:
         with self._lock:
+            if self._pending_expired_locked(thread_id):
+                self._pending.pop(thread_id, None)
+                self._pending_created.pop(thread_id, None)
+                return None
             pending = self._pending.get(thread_id)
             return None if pending is None else dict(pending)
 
@@ -80,6 +132,7 @@ class InMemorySessionStore:
 
     def list_pending(self, session_id: str | None = None) -> list[dict[str, Any]]:
         with self._lock:
+            self._prune_expired_locked()
             items: list[dict[str, Any]] = []
             for thread_id, pending in self._pending.items():
                 record = dict(pending)
@@ -127,10 +180,18 @@ class PostgresSessionStore:
         schema: str | None = None,
         table_prefix: str = "langtyped_",
         setup: bool = True,
+        max_history_items: int | None = None,
+        pending_ttl_seconds: float | None = None,
     ) -> None:
         if not dsn.strip():
             raise ValueError("PostgresSessionStore requires a non-empty DSN")
+        if max_history_items is not None and max_history_items < 1:
+            raise ValueError("max_history_items must be >= 1 or None")
+        if pending_ttl_seconds is not None and pending_ttl_seconds <= 0:
+            raise ValueError("pending_ttl_seconds must be > 0 or None")
         self.dsn = dsn
+        self.max_history_items = max_history_items
+        self.pending_ttl_seconds = pending_ttl_seconds
         self.schema = _validate_identifier(schema, label="schema") if schema else None
         self.table_prefix = _validate_identifier(
             table_prefix, label="table_prefix", allow_empty=True
@@ -211,6 +272,13 @@ class PostgresSessionStore:
                 "VALUES (%s, %s, %s)",
                 (session_id, self._jsonb(dict(item)), self._now()),
             )
+            if self.max_history_items is not None:
+                self._conn.execute(
+                    f"DELETE FROM {self._messages} WHERE session_id = %s AND seq < ("
+                    f"SELECT seq FROM {self._messages} WHERE session_id = %s "
+                    "ORDER BY seq DESC LIMIT 1 OFFSET %s)",
+                    (session_id, session_id, self.max_history_items - 1),
+                )
 
     def history(self, session_id: str) -> list[dict[str, Any]]:
         with self._lock:
@@ -240,9 +308,29 @@ class PostgresSessionStore:
                 f"DELETE FROM {self._pending} WHERE session_id = %s", (session_id,)
             )
 
+    def _pending_cutoff(self, now: datetime | None = None) -> str | None:
+        if self.pending_ttl_seconds is None:
+            return None
+        current = now or datetime.now(UTC)
+        from datetime import timedelta
+
+        return (current - timedelta(seconds=self.pending_ttl_seconds)).isoformat()
+
+    def prune_pending(self, now: datetime | None = None) -> int:
+        cutoff = self._pending_cutoff(now)
+        if cutoff is None:
+            return 0
+        with self._lock:
+            cursor = self._conn.execute(
+                f"DELETE FROM {self._pending} WHERE created_at < %s",
+                (cutoff,),
+            )
+            return int(cursor.rowcount or 0)
+
     def save_pending(self, thread_id: str, pending: Mapping[str, Any]) -> None:
         session_id = str(pending.get("session_id") or "")
         with self._lock:
+            self.prune_pending()
             self._conn.execute(
                 f"INSERT INTO {self._pending} "
                 "(thread_id, session_id, pending_json, created_at) "
@@ -262,10 +350,15 @@ class PostgresSessionStore:
     def load_pending(self, thread_id: str) -> dict[str, Any] | None:
         with self._lock:
             row = self._conn.execute(
-                f"SELECT pending_json FROM {self._pending} WHERE thread_id = %s",
+                f"SELECT pending_json, created_at FROM {self._pending} "
+                "WHERE thread_id = %s",
                 (thread_id,),
             ).fetchone()
         if row is None:
+            return None
+        cutoff = self._pending_cutoff()
+        if cutoff is not None and str(row.get("created_at") or "") < cutoff:
+            self.delete_pending(thread_id)
             return None
         value = row["pending_json"]
         if isinstance(value, str):
@@ -282,6 +375,7 @@ class PostgresSessionStore:
             )
 
     def list_pending(self, session_id: str | None = None) -> list[dict[str, Any]]:
+        self.prune_pending()
         with self._lock:
             if session_id is None:
                 rows = self._conn.execute(
@@ -332,16 +426,27 @@ def open_session_store(
     store: Any = None,
     *,
     setup: bool = True,
+    max_history_items: int | None = None,
+    pending_ttl_seconds: float | None = None,
     **kwargs: Any,
 ) -> ChatSessionStore:
     """Resolve ``None``/existing store/PostgreSQL DSN to a ChatSessionStore."""
     if store is None:
-        return InMemorySessionStore()
+        return InMemorySessionStore(
+            max_history_items=max_history_items,
+            pending_ttl_seconds=pending_ttl_seconds,
+        )
     if isinstance(store, (str, Path)):
         target = str(store)
         if target.startswith(("postgresql://", "postgres://")):
-            return PostgresSessionStore(target, setup=setup, **kwargs)
-        if kwargs:
+            return PostgresSessionStore(
+                target,
+                setup=setup,
+                max_history_items=max_history_items,
+                pending_ttl_seconds=pending_ttl_seconds,
+                **kwargs,
+            )
+        if kwargs or max_history_items is not None or pending_ttl_seconds is not None:
             raise TypeError("session_store string must be a PostgreSQL DSN")
         raise TypeError(
             "session_store string must be a postgresql:// or postgres:// DSN; "

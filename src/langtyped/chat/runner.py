@@ -49,6 +49,49 @@ def _approval_title(request: Any) -> str:
     return title or "Approval required"
 
 
+def _record_outcome(
+    assistant: Any,
+    action: str,
+    outcome: str,
+    *,
+    budget_reason: str | None = None,
+    timeout_reason: str | None = None,
+    cancel_reason: str | None = None,
+) -> None:
+    outcomes = getattr(assistant, "_turn_outcomes", None)
+    if outcomes is not None:
+        outcomes.inc(action=action, outcome=outcome)
+    if budget_reason is not None:
+        budget_counter = getattr(assistant, "_budget_exceeded", None)
+        if budget_counter is not None:
+            budget_counter.inc(reason=budget_reason)
+    if timeout_reason is not None and outcome == "timeout":
+        timeout_counter = getattr(assistant, "_turn_timeouts", None)
+        if timeout_counter is not None:
+            timeout_counter.inc(reason=timeout_reason)
+    if cancel_reason is not None and outcome == "cancelled":
+        cancel_counter = getattr(assistant, "_turn_cancellations", None)
+        if cancel_counter is not None:
+            cancel_counter.inc(reason=cancel_reason)
+
+
+def _record_outbox(assistant: Any, report: Any, *, error: bool = False) -> None:
+    drains = getattr(assistant, "_outbox_drains", None)
+    actions = getattr(assistant, "_outbox_actions", None)
+    if drains is not None:
+        drains.inc(outcome="error" if error else "success")
+    if actions is None or error:
+        return
+    if report is None:
+        return
+    for status in ("dispatched", "failed", "remaining"):
+        values = getattr(report, status, None)
+        if isinstance(values, (list, tuple, set)):
+            count = len(values)
+            if count:
+                actions.inc(amount=float(count), status=status)
+
+
 async def run_turn(
     assistant: Any,
     *,
@@ -140,7 +183,37 @@ async def run_turn_inner(
                         yield event_from_chunk(chunk)
                     if budget_guard is not None:
                         budget_guard.check()
+            except asyncio.CancelledError:
+                requested, reason = assistant._runs.cancel_state_for_current_task()
+                reason = reason or ("cancelled" if requested else "external")
+                message = "Turn cancelled"
+                active.set_status("cancelled")
+                active.error = message
+                active.add_metadata(
+                    cancelled=True,
+                    cancel_reason=reason,
+                    timeout=False,
+                )
+                _record_outcome(assistant, action, "cancelled", cancel_reason=reason)
+                yield ChatEvent(
+                    kind="error",
+                    message=message,
+                    data={
+                        "trace_id": active.trace_id,
+                        "cancelled": True,
+                        "timeout": False,
+                        "cancel_reason": reason,
+                        "tool_runs": [run.to_dict() for run in tool_log.snapshot()],
+                    },
+                )
+                if not requested:
+                    raise
+                current_task = asyncio.current_task()
+                if current_task is not None and hasattr(current_task, "uncancel"):
+                    current_task.uncancel()
+                return
             except TimeoutError:
+                budget_reason: str | None = None
                 if timeout_seconds is not None and (
                     assistant.budget is not None
                     and assistant.budget.max_seconds is not None
@@ -149,30 +222,49 @@ async def run_turn_inner(
                         "Run budget exceeded: max_seconds="
                         f"{timeout_seconds} (turn timed out)"
                     )
+                    budget_reason = "max_seconds"
                 else:
                     message = (
                         f"Turn timed out after {timeout_seconds:.3g}s"
                         if timeout_seconds is not None
                         else "Turn timed out"
                     )
-                active.set_error(message)
+                active.status = "timeout"
+                active.error = message
+                active.add_metadata(
+                    timeout=True,
+                    timeout_seconds=timeout_seconds,
+                    cancelled=False,
+                )
+                _record_outcome(
+                    assistant,
+                    action,
+                    "timeout",
+                    budget_reason=budget_reason,
+                    timeout_reason=budget_reason or "turn_timeout",
+                )
                 yield ChatEvent(
                     kind="error",
                     message=message,
                     data={
                         "trace_id": active.trace_id,
                         "timeout": True,
+                        "cancelled": False,
+                        "timeout_seconds": timeout_seconds,
                         "tool_runs": [run.to_dict() for run in tool_log.snapshot()],
                     },
                 )
                 return
             except Exception as exc:  # pragma: no cover - defensive path
                 active.set_error(str(exc))
+                _record_outcome(assistant, action, "error")
                 yield ChatEvent(
                     kind="error",
                     message=str(exc),
                     data={
                         "trace_id": active.trace_id,
+                        "timeout": False,
+                        "cancelled": False,
                         "tool_runs": [run.to_dict() for run in tool_log.snapshot()],
                     },
                 )
@@ -200,6 +292,7 @@ async def run_turn_inner(
             assistant._hitl.save(thread_id, pending)
             active.set_status("interrupted")
             active.set_output({"status": "waiting", "thread_id": thread_id})
+            _record_outcome(assistant, action, kind)
             if kind == "approval":
                 yield ChatEvent(
                     kind="approval",
@@ -238,14 +331,19 @@ async def run_turn_inner(
 
         outbox_warning: str | None = None
         try:
+            outbox_report: Any = None
             if assistant.outbox_drainer is not None:
-                drained = assistant.outbox_drainer(assistant.graph, dict(config))
-                if inspect.isawaitable(drained):
-                    await drained
+                outbox_report = assistant.outbox_drainer(assistant.graph, dict(config))
+                if inspect.isawaitable(outbox_report):
+                    outbox_report = await outbox_report
             elif assistant.typed_graph is not None:
-                await assistant.typed_graph.drain_outbox(assistant.graph, dict(config))
+                outbox_report = await assistant.typed_graph.drain_outbox(
+                    assistant.graph, dict(config)
+                )
+            _record_outbox(assistant, outbox_report)
         except Exception as exc:  # pragma: no cover - defensive hook
             outbox_warning = str(exc)
+            _record_outbox(assistant, None, error=True)
 
         fingerprint: str | None = None
         if assistant.state_schema is not None:
@@ -291,6 +389,7 @@ async def run_turn_inner(
         }
         if reply_metadata:
             reply_data["metadata"] = reply_metadata
+        _record_outcome(assistant, action, "reply")
         yield ChatEvent(kind="reply", message=text, data=reply_data)
 
 
