@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import contextvars
+import logging
+import queue
+import threading
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -23,6 +26,41 @@ from .store import TraceStore, elapsed_ms, now_iso, open_trace_store
 from .tool_runs import ToolRun, record_tool_run
 
 _UNSET = object()
+_log = logging.getLogger(__name__)
+
+
+def _swallow_tracing_error(operation: str, exc: BaseException) -> None:
+    _log.warning("tracing operation %s failed: %s", operation, exc, exc_info=True)
+
+
+@dataclass(frozen=True)
+class TraceLimits:
+    """Write-time limits for one recorded trace.
+
+    When a cap is reached extra spans/data are dropped and the trace metadata
+    is marked with ``trace_truncated: true`` instead of growing without bound.
+    Pass ``None`` for any field to disable that cap.
+    """
+
+    max_spans: int | None = 5000
+    max_refs_per_span: int | None = 50
+    max_llm_calls_per_span: int | None = 20
+    max_operations_per_span: int | None = 50
+    max_data_chars: int | None = 1500
+    max_decisions: int | None = 1000
+
+    def __post_init__(self) -> None:
+        for name in (
+            "max_spans",
+            "max_refs_per_span",
+            "max_llm_calls_per_span",
+            "max_operations_per_span",
+            "max_data_chars",
+            "max_decisions",
+        ):
+            value = getattr(self, name)
+            if value is not None and value < 0:
+                raise ValueError(f"TraceLimits.{name} must be >= 0 or None")
 
 
 @dataclass
@@ -40,6 +78,14 @@ class ActiveTrace:
     output: Any = _UNSET
     status: str = "success"
     error: str | None = None
+    limits: TraceLimits = field(default_factory=TraceLimits)
+    writer: Any = field(default=None, repr=False)
+    span_count: int = 0
+    llm_count: int = 0
+    truncated: bool = False
+    _lock: threading.Lock = field(
+        default_factory=threading.Lock, repr=False, compare=False
+    )
 
     def set_output(self, value: Any) -> ActiveTrace:
         self.output = value
@@ -57,6 +103,48 @@ class ActiveTrace:
     def add_metadata(self, **values: Any) -> ActiveTrace:
         self.metadata.update(values)
         return self
+
+    def reserve_span(self, kind: str) -> bool:
+        """Reserve capacity for one span; returns ``False`` if capped."""
+        with self._lock:
+            if self.limits.max_spans is not None and (
+                self.span_count >= self.limits.max_spans
+            ):
+                self.truncated = True
+                return False
+            if (
+                kind == "llm"
+                and self.limits.max_llm_calls_per_span is not None
+                and self.llm_count >= self.limits.max_llm_calls_per_span
+            ):
+                self.truncated = True
+                return False
+            self.span_count += 1
+            if kind == "llm":
+                self.llm_count += 1
+            return True
+
+    def add_span(self, name: str, **kwargs: Any) -> None:
+        writer = self.writer
+        if writer is None:
+            return
+        try:
+            writer.add_span(self.trace_id, name, **kwargs)
+        except Exception as exc:  # noqa: BLE001 - tracing is best-effort
+            _swallow_tracing_error("add_span", exc)
+
+    def finish(self, **kwargs: Any) -> None:
+        writer = self.writer
+        metadata = dict(self.metadata)
+        if self.truncated:
+            metadata["trace_truncated"] = True
+            kwargs["metadata"] = metadata
+        if writer is None:
+            return
+        try:
+            writer.finish_trace(self.trace_id, **kwargs)
+        except Exception as exc:  # noqa: BLE001 - tracing is best-effort
+            _swallow_tracing_error("finish_trace", exc)
 
 
 @dataclass
@@ -138,16 +226,12 @@ def span(
     input: Any = None,
     metadata: dict[str, Any] | None = None,
 ) -> Iterator[SpanHandle]:
-    """Record a child span in the active trace (no-op without a trace).
-
-    Use it manually inside raw LangGraph nodes or around LLM/tool calls::
-
-        with span("llm-call", kind="llm", input=prompt) as item:
-            result = llm.invoke(prompt)
-            item.set_output(result)
-    """
+    """Record a child span in the active trace (no-op without a trace)."""
     active = _ACTIVE_TRACE.get()
     if active is None:
+        yield SpanHandle()
+        return
+    if not active.reserve_span(kind):
         yield SpanHandle()
         return
     span_id = uuid.uuid4().hex
@@ -203,8 +287,7 @@ def span(
                     metadata=span_metadata,
                 ),
             )
-            active.store.add_span(
-                active.trace_id,
+            active.add_span(
                 name,
                 kind=kind,
                 span_id=span_id,
@@ -242,10 +325,80 @@ def span(
                         ),
                     )
                 )
+        except Exception as exc:  # noqa: BLE001 - tracing is best-effort
+            _swallow_tracing_error("span.finish", exc)
         finally:
             _SPAN_STACK.reset(token)
             if step_token is not None:
                 _STEP_STACK.reset(step_token)
+
+
+class _SyncWriter:
+    def __init__(self, store: Any) -> None:
+        self.store = store
+
+    def create_trace(self, trace_id: str, **kwargs: Any) -> None:
+        self.store.create_trace(trace_id=trace_id, **kwargs)
+
+    def add_span(self, trace_id: str, name: str, **kwargs: Any) -> None:
+        self.store.add_span(trace_id, name, **kwargs)
+
+    def finish_trace(self, trace_id: str, **kwargs: Any) -> None:
+        self.store.finish_trace(trace_id, **kwargs)
+
+    def flush(self) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+
+class _BackgroundWriter:
+    """Serialize trace writes onto a daemon worker thread (best-effort)."""
+
+    def __init__(self, store: Any) -> None:
+        self.store = store
+        self._queue: queue.Queue[tuple[str, tuple[Any, ...], dict[str, Any]] | None] = (
+            queue.Queue()
+        )
+        self._thread = threading.Thread(
+            target=self._run, name="langtyped-trace-writer", daemon=True
+        )
+        self._thread.start()
+
+    def _enqueue(self, method: str, *args: Any, **kwargs: Any) -> None:
+        self._queue.put((method, args, kwargs))
+
+    def create_trace(self, trace_id: str, **kwargs: Any) -> None:
+        self._enqueue("create_trace", trace_id=trace_id, **kwargs)
+
+    def add_span(self, trace_id: str, name: str, **kwargs: Any) -> None:
+        self._enqueue("add_span", trace_id, name, **kwargs)
+
+    def finish_trace(self, trace_id: str, **kwargs: Any) -> None:
+        self._enqueue("finish_trace", trace_id, **kwargs)
+
+    def _run(self) -> None:
+        while True:
+            item = self._queue.get()
+            try:
+                if item is None:
+                    return
+                method, args, kwargs = item
+                target = getattr(self.store, method)
+                target(*args, **kwargs)
+            except Exception as exc:  # noqa: BLE001 - background tracing best-effort
+                _swallow_tracing_error("background_write", exc)
+            finally:
+                self._queue.task_done()
+
+    def flush(self) -> None:
+        self._queue.join()
+
+    def close(self) -> None:
+        if self._thread.is_alive():
+            self._queue.put(None)
+            self._thread.join(timeout=5.0)
 
 
 class Tracer:
@@ -256,13 +409,33 @@ class Tracer:
         store: TraceStore | PostgresTraceStore | str | Path = ("langtyped_traces.db"),
         *,
         max_payload_chars: int = 4000,
-        redactor: Redactor | bool = True,
+        redactor: Redactor | bool | None = True,
         pricing: Pricing | bool | None = None,
+        limits: TraceLimits | None = None,
+        background: bool = False,
+        scope: str | None = None,
     ) -> None:
         from .callbacks import TracerCallbackHandler
 
+        if max_payload_chars < 1:
+            raise ValueError("max_payload_chars must be >= 1")
         self.store = cast(TraceStore, open_trace_store(store))
-        self.max_payload_chars = max_payload_chars
+        self.background = bool(background)
+        if limits is None:
+            limits = TraceLimits(
+                max_spans=None,
+                max_refs_per_span=None,
+                max_llm_calls_per_span=None,
+                max_operations_per_span=None,
+                max_data_chars=max_payload_chars,
+                max_decisions=None,
+            )
+        self.limits = limits
+        if limits.max_data_chars is not None:
+            self.max_payload_chars = int(limits.max_data_chars)
+        else:
+            self.max_payload_chars = max_payload_chars
+        self.scope = scope
         self.pricing = (
             Pricing.default()
             if pricing is True
@@ -272,6 +445,11 @@ class Tracer:
         )
         self.redactor = (
             Redactor() if redactor is True else None if redactor is False else redactor
+        )
+        self._writer: Any = (
+            _BackgroundWriter(self.store)
+            if self.background
+            else _SyncWriter(self.store)
         )
         self._callback_handler: BaseCallbackHandler = TracerCallbackHandler()
 
@@ -307,6 +485,26 @@ class Tracer:
         """Delete old traces (and their spans); returns number deleted."""
         return self.store.prune(max_age_days=max_age_days, keep_last=keep_last)
 
+    def flush(self) -> None:
+        """Block until queued background writes are persisted."""
+        writer = getattr(self, "_writer", None)
+        if writer is not None:
+            writer.flush()
+
+    async def aflush(self) -> None:
+        self.flush()
+
+    async def aclose(self) -> None:
+        self.flush()
+        writer = getattr(self, "_writer", None)
+        if writer is not None:
+            writer.close()
+
+    def close(self) -> None:
+        writer = getattr(self, "_writer", None)
+        if writer is not None:
+            writer.close()
+
     @contextmanager
     def trace(
         self,
@@ -316,16 +514,26 @@ class Tracer:
         thread_id: str | None = None,
         run_id: str | None = None,
         metadata: dict[str, Any] | None = None,
+        scope: str | None = None,
     ) -> Iterator[ActiveTrace]:
-        meta = redact_value(self.redactor, dict(metadata or {}))
-        trace_id = self.store.create_trace(
-            name,
-            redact_value(self.redactor, input),
-            thread_id=thread_id,
-            run_id=run_id,
-            metadata=meta,
-            max_payload_chars=self.max_payload_chars,
-        )
+        meta = dict(metadata or {})
+        resolved_scope = scope if scope is not None else self.scope
+        if resolved_scope:
+            meta.setdefault("scope", resolved_scope)
+        meta = redact_value(self.redactor, meta)
+        trace_id = uuid.uuid4().hex
+        try:
+            self._writer.create_trace(
+                trace_id,
+                name=name,
+                input=redact_value(self.redactor, input),
+                thread_id=thread_id,
+                run_id=run_id,
+                metadata=meta,
+                max_payload_chars=self.max_payload_chars,
+            )
+        except Exception as exc:  # noqa: BLE001 - best-effort tracing
+            _swallow_tracing_error("create_trace", exc)
         active = ActiveTrace(
             store=self.store,
             trace_id=trace_id,
@@ -335,14 +543,15 @@ class Tracer:
             redactor=self.redactor,
             pricing=self.pricing,
             metadata=meta,
+            limits=self.limits,
+            writer=self._writer,
         )
         trace_token = _ACTIVE_TRACE.set(active)
         stack_token = _SPAN_STACK.set(())
         try:
             yield active
         except GeneratorExit:
-            self.store.finish_trace(
-                trace_id,
+            active.finish(
                 status="cancelled",
                 output=redact_value(
                     self.redactor,
@@ -364,8 +573,7 @@ class Tracer:
                 )
                 active.status = "error"
                 active.error = error
-            self.store.finish_trace(
-                trace_id,
+            active.finish(
                 status=active.status,
                 output=redact_value(
                     self.redactor,
@@ -378,8 +586,7 @@ class Tracer:
             )
             raise
         else:
-            self.store.finish_trace(
-                trace_id,
+            active.finish(
                 status=active.status,
                 output=redact_value(
                     self.redactor,
@@ -402,10 +609,252 @@ class Tracer:
         """Wrap any LangGraph graph/Runnable with automatic root traces."""
         return TracedGraph(self, graph, name=name)
 
+    # Lifecycle hooks (no-ops on the local Tracer; CompositeTracer forwards).
+    @property
+    def wants_llm_deltas(self) -> bool:
+        return False
+
+    def on_generation_start(self, run_id: str, generation: int) -> None:
+        return None
+
+    def on_llm_delta(
+        self,
+        agent: str,
+        step: str,
+        delta: str,
+        provider: str,
+        model: str,
+        streamed: bool,
+    ) -> None:
+        return None
+
+    def on_agent_start(self, agent: Any, event: Any, reads: list[Any]) -> None:
+        return None
+
+    def on_agent_retry(self, agent: Any, attempt: int, error: BaseException) -> None:
+        return None
+
+    def on_tool_start(self, tool: str, args: dict[str, Any] | None) -> None:
+        return None
+
+    def on_tool_end(self, run: Any) -> None:
+        return None
+
+    def on_commit(self, commit: Any) -> None:
+        return None
+
+
+class CompositeTracer(Tracer):
+    """Fan out trace lifecycle hooks to multiple tracers/sinks.
+
+    The first :class:`Tracer` in ``tracers`` is the primary sink used for
+    context propagation and local span recording. Other entries can be tracers
+    or observational hooks (for example :class:`langtyped.metrics.MetricsTracer`)
+    which receive ``record_trace(detail)``/``on_trace(detail)`` after a trace
+    completes. Individual sink failures are isolated and logged.
+    """
+
+    def __init__(
+        self,
+        tracers: Iterable[Any],
+        *,
+        limits: TraceLimits | None = None,
+        scope: str | None = None,
+    ) -> None:
+        self.tracers: list[Any] = list(tracers)
+        primary = next(
+            (
+                item
+                for item in self.tracers
+                if isinstance(item, Tracer) and item is not self
+            ),
+            None,
+        )
+        if primary is None:
+            primary = Tracer(TraceStore(":memory:"), limits=limits, scope=scope)
+            self.tracers.insert(0, primary)
+        self._primary: Tracer = primary
+        resolved_limits = limits or getattr(primary, "limits", None) or TraceLimits()
+        super().__init__(
+            store=primary.store,
+            max_payload_chars=getattr(primary, "max_payload_chars", 4000),
+            redactor=primary.redactor,
+            pricing=primary.pricing,
+            limits=resolved_limits,
+            background=False,
+            scope=scope if scope is not None else getattr(primary, "scope", None),
+        )
+        # Keep the primary writer for context/span recording.
+        self._writer = getattr(primary, "_writer", self._writer)
+        self._callback_handler = primary._callback_handler
+        if limits is not None:
+            for tracer in self.tracers:
+                if isinstance(tracer, Tracer) and tracer is not self:
+                    tracer.limits = limits
+                    if limits.max_data_chars is not None:
+                        tracer.max_payload_chars = int(limits.max_data_chars)
+
+    def with_callbacks(self, config: Any = None) -> dict[str, Any]:
+        return self._primary.with_callbacks(config)
+
+    def wrap(self, graph: Any, *, name: str | None = None) -> TracedGraph:
+        return TracedGraph(self, graph, name=name)
+
+    def prune(
+        self,
+        *,
+        max_age_days: float | None = None,
+        keep_last: int | None = None,
+    ) -> int:
+        return self._primary.prune(max_age_days=max_age_days, keep_last=keep_last)
+
+    def _fanout_trace(self, trace_id: str) -> None:
+        try:
+            detail = self._primary.store.get_trace(trace_id)
+        except Exception as exc:  # noqa: BLE001
+            _swallow_tracing_error("composite.read_trace", exc)
+            return
+        if detail is None:
+            return
+        for tracer in self.tracers:
+            if tracer is self._primary or tracer is self:
+                continue
+            try:
+                recorder = getattr(tracer, "record_trace", None)
+                if callable(recorder):
+                    recorder(detail)
+                    continue
+                observer = getattr(tracer, "on_trace", None)
+                if callable(observer):
+                    observer(detail)
+            except Exception as exc:  # noqa: BLE001 - isolate one bad sink
+                _swallow_tracing_error(f"{type(tracer).__name__}.record_trace", exc)
+
+    @contextmanager
+    def trace(
+        self,
+        name: str,
+        input: Any = None,
+        *,
+        thread_id: str | None = None,
+        run_id: str | None = None,
+        metadata: dict[str, Any] | None = None,
+        scope: str | None = None,
+    ) -> Iterator[ActiveTrace]:
+        active: ActiveTrace | None = None
+        try:
+            with self._primary.trace(
+                name,
+                input,
+                thread_id=thread_id,
+                run_id=run_id,
+                metadata=metadata,
+                scope=scope,
+            ) as active:
+                yield active
+        finally:
+            if active is not None:
+                self._fanout_trace(active.trace_id)
+
+    def flush(self) -> None:
+        for tracer in self.tracers:
+            flush = getattr(tracer, "flush", None)
+            if callable(flush):
+                try:
+                    flush()
+                except Exception as exc:  # noqa: BLE001
+                    _swallow_tracing_error(f"{type(tracer).__name__}.flush", exc)
+
+    async def aflush(self) -> None:
+        for tracer in self.tracers:
+            flush = getattr(tracer, "aflush", None) or getattr(tracer, "flush", None)
+            if callable(flush):
+                try:
+                    result = flush()
+                    if hasattr(result, "__await__"):
+                        await result
+                except Exception as exc:  # noqa: BLE001
+                    _swallow_tracing_error(f"{type(tracer).__name__}.flush", exc)
+
+    async def aclose(self) -> None:
+        for tracer in self.tracers:
+            closer = getattr(tracer, "aclose", None)
+            if callable(closer):
+                try:
+                    result = closer()
+                    if hasattr(result, "__await__"):
+                        await result
+                except Exception as exc:  # noqa: BLE001
+                    _swallow_tracing_error(f"{type(tracer).__name__}.aclose", exc)
+            else:
+                sync_close = getattr(tracer, "close", None)
+                if callable(sync_close):
+                    try:
+                        sync_close()
+                    except Exception as exc:  # noqa: BLE001
+                        _swallow_tracing_error(f"{type(tracer).__name__}.close", exc)
+
+    @property
+    def wants_llm_deltas(self) -> bool:
+        return any(
+            bool(getattr(tracer, "wants_llm_deltas", False)) for tracer in self.tracers
+        )
+
+    def _forward(self, method: str, *args: Any) -> None:
+        for tracer in self.tracers:
+            callback = getattr(tracer, method, None)
+            if not callable(callback):
+                continue
+            try:
+                callback(*args)
+            except Exception as exc:  # noqa: BLE001 - isolate one bad tracer
+                _swallow_tracing_error(f"{type(tracer).__name__}.{method}", exc)
+
+    def on_turn_begin(self, run_id: str, *, session_id: str, started_at: Any) -> None:
+        for tracer in self.tracers:
+            callback = getattr(tracer, "on_turn_begin", None)
+            if not callable(callback):
+                continue
+            try:
+                callback(run_id, session_id=session_id, started_at=started_at)
+            except Exception as exc:  # noqa: BLE001
+                _swallow_tracing_error(f"{type(tracer).__name__}.on_turn_begin", exc)
+
+    def on_generation_start(self, run_id: str, generation: int) -> None:
+        self._forward("on_generation_start", run_id, generation)
+
+    def on_llm_delta(
+        self,
+        agent: str,
+        step: str,
+        delta: str,
+        provider: str,
+        model: str,
+        streamed: bool,
+    ) -> None:
+        self._forward("on_llm_delta", agent, step, delta, provider, model, streamed)
+
+    def on_agent_start(self, agent: Any, event: Any, reads: list[Any]) -> None:
+        self._forward("on_agent_start", agent, event, reads)
+
+    def on_agent_retry(self, agent: Any, attempt: int, error: BaseException) -> None:
+        self._forward("on_agent_retry", agent, attempt, error)
+
+    def on_tool_start(self, tool: str, args: dict[str, Any] | None) -> None:
+        self._forward("on_tool_start", tool, args)
+
+    def on_tool_end(self, run: Any) -> None:
+        self._forward("on_tool_end", run)
+
+    def on_commit(self, commit: Any) -> None:
+        self._forward("on_commit", commit)
+
 
 __all__ = [
     "ActiveTrace",
+    "CompositeTracer",
     "SpanHandle",
+    "TraceLimits",
     "TraceStore",
     "TracedGraph",
     "Tracer",

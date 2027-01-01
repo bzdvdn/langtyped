@@ -36,8 +36,10 @@ from .tool_runs import (
 )
 from .tracer import (
     ActiveTrace,
+    CompositeTracer,
     SpanHandle,
     TracedGraph,
+    TraceLimits,
     Tracer,
     current_trace,
     current_trace_id,
@@ -47,6 +49,7 @@ from .tracer import (
 
 __all__ = [
     "ActiveTrace",
+    "CompositeTracer",
     "DEFAULT_KEY_PATTERN",
     "DEFAULT_VALUE_PATTERNS",
     "ModelPrice",
@@ -56,6 +59,7 @@ __all__ = [
     "SpanHandle",
     "TraceCall",
     "TraceColumn",
+    "TraceLimits",
     "TraceStore",
     "ToolRun",
     "ToolRunLog",

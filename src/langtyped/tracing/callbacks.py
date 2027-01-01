@@ -76,6 +76,8 @@ class TracerCallbackHandler(BaseCallbackHandler):
         step = current_step()
         if step is not None and "step" not in start_metadata:
             start_metadata["step"] = step
+        if not active.reserve_span(kind):
+            return
         with self._lock:
             if parent_run_id is not None:
                 parent = self._pending.get(parent_run_id)
@@ -131,8 +133,7 @@ class TracerCallbackHandler(BaseCallbackHandler):
         redacted_input = redact_value(redactor, pending.input)
         redacted_output = redact_value(redactor, output)
         redacted_metadata = redact_value(redactor, merged_meta)
-        trace.store.add_span(
-            trace.trace_id,
+        trace.add_span(
             pending.name,
             kind=pending.kind,
             span_id=pending.span_id,

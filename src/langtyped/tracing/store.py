@@ -96,8 +96,24 @@ class TraceStore:
     for durable local tracing. Safe to share across threads.
     """
 
-    def __init__(self, path: str | Path = "langtyped_traces.db") -> None:
+    def __init__(
+        self,
+        path: str | Path = "langtyped_traces.db",
+        *,
+        max_runs: int | None = None,
+        column_scan_limit: int | None = None,
+        max_session_runs: int | None = None,
+    ) -> None:
+        if max_runs is not None and max_runs < 1:
+            raise ValueError("max_runs must be >= 1 or None")
+        if max_session_runs is not None and max_session_runs < 1:
+            raise ValueError("max_session_runs must be >= 1 or None")
+        if column_scan_limit is not None and column_scan_limit < 1:
+            raise ValueError("column_scan_limit must be >= 1 or None")
         self.path = str(path)
+        self.max_runs = max_runs
+        self.column_scan_limit = column_scan_limit
+        self.max_session_runs = max_session_runs
         if self.path != ":memory:" and not self.path.startswith("file:"):
             Path(self.path).expanduser().parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
@@ -251,8 +267,9 @@ class TraceStore:
         run_id: str | None = None,
         metadata: dict[str, Any] | None = None,
         max_payload_chars: int = 4000,
+        trace_id: str | None = None,
     ) -> str:
-        trace_id = uuid.uuid4().hex
+        trace_id = trace_id or uuid.uuid4().hex
         with self._lock:
             self._conn.execute(
                 "INSERT INTO traces (id, name, status, started_at, thread_id, "
@@ -270,6 +287,8 @@ class TraceStore:
             )
             self._refresh_search_locked(trace_id)
             self._conn.commit()
+        if self.max_runs is not None:
+            self.prune(keep_last=self.max_runs)
         return trace_id
 
     def finish_trace(
@@ -428,6 +447,7 @@ class TraceStore:
         thread_id: str | None = None,
         session_id: str | None = None,
         tag: str | None = None,
+        scope: str | None = None,
         sort: str = "started_at",
         order: str = "desc",
         columns: Sequence[TraceColumn] | None = None,
@@ -443,6 +463,7 @@ class TraceStore:
             thread_id=thread_id,
             session_id=session_id,
             tag=tag,
+            scope=scope,
             sort=sort,
             order=order,
             columns=columns,
@@ -459,6 +480,7 @@ class TraceStore:
         thread_id: str | None = None,
         session_id: str | None = None,
         tag: str | None = None,
+        scope: str | None = None,
     ) -> tuple[str, list[Any]]:
         clauses: list[str] = []
         params: list[Any] = []
@@ -502,6 +524,12 @@ class TraceStore:
                 "WHERE tt.trace_id = t.id AND tt.tag = ?)"
             )
             params.append(tag)
+        if scope:
+            clauses.append(
+                "json_valid(t.metadata_json) AND "
+                "json_extract(t.metadata_json, '$.scope') = ?"
+            )
+            params.append(scope)
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         return where, params
 
@@ -594,6 +622,7 @@ class TraceStore:
         thread_id: str | None = None,
         session_id: str | None = None,
         tag: str | None = None,
+        scope: str | None = None,
         sort: str = "started_at",
         order: str = "desc",
         columns: Sequence[TraceColumn] | None = None,
@@ -636,6 +665,7 @@ class TraceStore:
             thread_id=thread_id,
             session_id=session_id,
             tag=tag,
+            scope=scope,
         )
         row_where = where
         row_params = list(params)
@@ -654,6 +684,9 @@ class TraceStore:
                 SELECT t.id, t.name, t.status, t.started_at, t.finished_at,
                        t.duration_ms, t.thread_id, t.run_id, t.error,
                        {_SESSION_KEY_SQL} AS session_id,
+                       CASE WHEN json_valid(t.metadata_json)
+                            THEN json_extract(t.metadata_json, '$.scope')
+                            ELSE NULL END AS scope,
                        (SELECT COUNT(*) FROM spans s WHERE s.trace_id = t.id) AS span_count,
                        (SELECT COUNT(*) FROM spans s WHERE s.trace_id = t.id AND s.kind = 'llm') AS llm_spans,
                        (SELECT COUNT(*) FROM spans s WHERE s.trace_id = t.id AND s.kind = 'tool') AS tool_spans,

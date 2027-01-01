@@ -85,10 +85,22 @@ class PostgresTraceStore:
         schema: str | None = None,
         table_prefix: str = "langtyped_",
         setup: bool = True,
+        max_runs: int | None = None,
+        column_scan_limit: int | None = None,
+        max_session_runs: int | None = None,
     ) -> None:
         if not dsn.strip():
             raise ValueError("PostgresTraceStore requires a non-empty DSN")
+        if max_runs is not None and max_runs < 1:
+            raise ValueError("max_runs must be >= 1 or None")
+        if max_session_runs is not None and max_session_runs < 1:
+            raise ValueError("max_session_runs must be >= 1 or None")
+        if column_scan_limit is not None and column_scan_limit < 1:
+            raise ValueError("column_scan_limit must be >= 1 or None")
         self.dsn = dsn
+        self.max_runs = max_runs
+        self.column_scan_limit = column_scan_limit
+        self.max_session_runs = max_session_runs
         self.schema = _validate_identifier(schema, label="schema") if schema else None
         self.table_prefix = _validate_identifier(
             table_prefix, label="table_prefix", allow_empty=True
@@ -234,10 +246,11 @@ class PostgresTraceStore:
         run_id: str | None = None,
         metadata: dict[str, Any] | None = None,
         max_payload_chars: int = 4000,
+        trace_id: str | None = None,
     ) -> str:
         import uuid
 
-        trace_id = uuid.uuid4().hex
+        trace_id = trace_id or uuid.uuid4().hex
         with self._lock:
             self._conn.execute(
                 f"INSERT INTO {self._traces} "
@@ -254,6 +267,8 @@ class PostgresTraceStore:
                     _jsonb(metadata or {}, max_chars=max_payload_chars),
                 ),
             )
+        if self.max_runs is not None:
+            self.prune(keep_last=self.max_runs)
         return trace_id
 
     def finish_trace(
@@ -398,6 +413,7 @@ class PostgresTraceStore:
         thread_id: str | None = None,
         session_id: str | None = None,
         tag: str | None = None,
+        scope: str | None = None,
         sort: str = "started_at",
         order: str = "desc",
         columns: Sequence[TraceColumn] | None = None,
@@ -413,6 +429,7 @@ class PostgresTraceStore:
             thread_id=thread_id,
             session_id=session_id,
             tag=tag,
+            scope=scope,
             sort=sort,
             order=order,
             columns=columns,
@@ -429,6 +446,7 @@ class PostgresTraceStore:
         thread_id: str | None = None,
         session_id: str | None = None,
         tag: str | None = None,
+        scope: str | None = None,
     ) -> tuple[str, list[Any]]:
         clauses: list[str] = []
         params: list[Any] = []
@@ -488,6 +506,9 @@ class PostgresTraceStore:
                 "WHERE tt.trace_id = t.id AND tt.tag = %s)"
             )
             params.append(tag)
+        if scope:
+            clauses.append("t.metadata_json->>'scope' = %s")
+            params.append(scope)
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         return where, params
 
@@ -573,6 +594,7 @@ class PostgresTraceStore:
         thread_id: str | None = None,
         session_id: str | None = None,
         tag: str | None = None,
+        scope: str | None = None,
         sort: str = "started_at",
         order: str = "desc",
         columns: Sequence[TraceColumn] | None = None,
@@ -618,6 +640,7 @@ class PostgresTraceStore:
             thread_id=thread_id,
             session_id=session_id,
             tag=tag,
+            scope=scope,
         )
         row_where = where
         row_params = list(params)
@@ -636,6 +659,7 @@ class PostgresTraceStore:
                 SELECT t.id, t.name, t.status, t.started_at, t.finished_at,
                        t.duration_ms, t.thread_id, t.run_id, t.error,
                        {_SESSION_EXPR} AS session_id,
+                       t.metadata_json->>'scope' AS scope,
                        (SELECT COUNT(*) FROM {self._spans} s WHERE s.trace_id = t.id) AS span_count,
                        (SELECT COUNT(*) FROM {self._spans} s WHERE s.trace_id = t.id AND s.kind = 'llm') AS llm_spans,
                        (SELECT COUNT(*) FROM {self._spans} s WHERE s.trace_id = t.id AND s.kind = 'tool') AS tool_spans,

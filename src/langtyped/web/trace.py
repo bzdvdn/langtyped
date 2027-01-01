@@ -177,6 +177,7 @@ def create_trace_router(
         thread_id: str | None = None,
         session_id: str | None = None,
         tag: str | None = None,
+        scope: str | None = None,
         sort: str = Query(default="started_at", pattern=_SORT_PATTERN),
         order: str = Query(default="desc", pattern="^(asc|desc)$"),
     ) -> dict[str, Any]:
@@ -193,6 +194,7 @@ def create_trace_router(
                 thread_id=thread_id,
                 session_id=session_id,
                 tag=tag,
+                scope=scope,
                 sort=sort,
                 order=order,
                 columns=configured_columns or None,
@@ -256,6 +258,8 @@ def create_trace_router(
                 "kind": column.kind,
                 "direction": column.direction,
                 "scope": column.scope,
+                "agent": column.agent,
+                "type": column.type_name(),
             }
             for column in configured_columns
         ]
@@ -276,6 +280,7 @@ def create_trace_router(
         thread_id: str | None = None,
         session_id: str | None = None,
         tag: str | None = None,
+        scope: str | None = None,
         sort: str = Query(default="started_at", pattern=_SORT_PATTERN),
         order: str = Query(default="desc", pattern="^(asc|desc)$"),
     ) -> JSONResponse:
@@ -292,6 +297,7 @@ def create_trace_router(
                 thread_id=thread_id,
                 session_id=session_id,
                 tag=tag,
+                scope=scope,
                 sort=sort,
                 order=order,
                 columns=configured_columns or None,
@@ -313,6 +319,7 @@ def create_trace_router(
                     "thread_id": thread_id,
                     "session_id": session_id,
                     "tag": tag,
+                    "scope": scope,
                     "sort": sort,
                     "order": order,
                 },
