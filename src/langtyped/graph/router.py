@@ -11,14 +11,17 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.runtime import Runtime
 
 from ..errors import ContractError
-from ..injection import (
-    ResourceRegistry,
-    resolve_resource,
-    resolve_resource_async,
-)
+from ..injection import ResourceRegistry
 from .compiler import NodePlan, compile_node_plan
 from .signature import parse_annotation
-from .wrapper import _resolve_kwargs
+from .wrapper import (
+    _resolve_kwargs,
+    _resolve_resource_params_async,
+    _resolve_resource_params_sync,
+    _run_cleanups_async,
+    _run_cleanups_sync,
+    node_contract_metadata,
+)
 
 
 def route_options_from_annotation(
@@ -75,26 +78,26 @@ def _normalize_route(result: Any, *, options: tuple[str, ...] | None, name: str)
     return value
 
 
-def _resolve_router_kwargs(
+def _resolve_router_kwargs_sync(
     plan: NodePlan,
     state: Any,
     runtime: Any,
     config: Any,
-    *,
-    resolve: Callable[..., Any],
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], list[Callable[[], Any]]]:
     kwargs, _consumed = _resolve_kwargs(plan, state, runtime, config, None)
-    for param in plan.resource_params:
-        kwargs[param.name] = resolve(
-            param.resource_key,
-            plan.target_registry,
-            runtime,
-            config,
-            node=plan.target_name,
-            parameter=param.name,
-            optional=param.optional,
-        )
-    return kwargs
+    cleanups = _resolve_resource_params_sync(plan, kwargs, runtime, config)
+    return kwargs, cleanups
+
+
+async def _resolve_router_kwargs_async(
+    plan: NodePlan,
+    state: Any,
+    runtime: Any,
+    config: Any,
+) -> tuple[dict[str, Any], list[Callable[[], Any]]]:
+    kwargs, _consumed = _resolve_kwargs(plan, state, runtime, config, None)
+    cleanups = await _resolve_resource_params_async(plan, kwargs, runtime, config)
+    return kwargs, cleanups
 
 
 def _make_sync_router_wrapper(
@@ -108,16 +111,22 @@ def _make_sync_router_wrapper(
         config: RunnableConfig | None = None,
     ) -> Any:
         resolved_config = config if config is not None else {}
-        kwargs = _resolve_router_kwargs(
-            plan, state, runtime, resolved_config, resolve=resolve_resource
+        kwargs, cleanups = _resolve_router_kwargs_sync(
+            plan, state, runtime, resolved_config
         )
-        result = plan.func(**kwargs)
-        if inspect.isawaitable(result):
-            raise ContractError(
-                f"typed_router {target_name!r} returned an awaitable from a sync "
-                "function; declare it async def or return a route directly"
-            )
-        return _normalize_route(result, options=options, name=target_name)
+        try:
+            result = plan.func(**kwargs)
+            if inspect.isawaitable(result):
+                close = getattr(result, "close", None)
+                if callable(close):
+                    close()
+                raise ContractError(
+                    f"typed_router {target_name!r} returned an awaitable from a sync "
+                    "function; declare it async def or return a route directly"
+                )
+            return _normalize_route(result, options=options, name=target_name)
+        finally:
+            _run_cleanups_sync(cleanups)
 
     router_wrapper.__annotations__ = {
         "state": dict[str, Any],
@@ -146,16 +155,16 @@ def _make_async_router_wrapper(
         config: RunnableConfig | None = None,
     ) -> Any:
         resolved_config = config if config is not None else {}
-        kwargs = _resolve_router_kwargs(
-            plan, state, runtime, resolved_config, resolve=resolve_resource_async
+        kwargs, cleanups = await _resolve_router_kwargs_async(
+            plan, state, runtime, resolved_config
         )
-        for key, value in list(kwargs.items()):
-            if inspect.isawaitable(value):
-                kwargs[key] = await value
-        result = plan.func(**kwargs)
-        if inspect.isawaitable(result):
-            result = await result
-        return _normalize_route(result, options=options, name=target_name)
+        try:
+            result = plan.func(**kwargs)
+            if inspect.isawaitable(result):
+                result = await result
+            return _normalize_route(result, options=options, name=target_name)
+        finally:
+            await _run_cleanups_async(cleanups)
 
     router_wrapper.__annotations__ = {
         "state": dict[str, Any],
@@ -195,9 +204,16 @@ def build_typed_router(
     options = route_options_from_annotation(
         plan.spec.return_annotation, name=plan.target_name
     )
-    if plan.spec.is_async:
-        return _make_async_router_wrapper(plan, options)
-    return _make_sync_router_wrapper(plan, options)
+    wrapper = (
+        _make_async_router_wrapper(plan, options)
+        if plan.spec.is_async
+        else _make_sync_router_wrapper(plan, options)
+    )
+    wrapper_any: Any = wrapper
+    wrapper_any.__langtyped_contract__ = node_contract_metadata(
+        plan, routes=list(options) if options is not None else None
+    )
+    return wrapper
 
 
 @overload

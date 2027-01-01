@@ -35,13 +35,21 @@ LangGraph-графов.** Основная единица авторского A
 - **DI.** `ResourceRegistry` разрешает overrides → статические значения →
   фабрики (`scope="run"|"call"`) → `Runtime.context` через `context_schema` →
   опциональный `None`. `Injected`/`Depends`, `ResourceKey` и per-run
-  `resource_scope` покрывают явную инъекцию и lifecycle. `TracedGraph`
-  автоматически открывает run-scope, если внешний не активен.
+  `resource_scope`/`aresource_scope` покрывают явную инъекцию и lifecycle.
+  FastAPI-style `Depends(provider)` разрешает вложенные sync/async-провайдеры,
+  кэширует по run/call scope, поддерживает sync/async generator `yield`
+  cleanup (обратный teardown) и override'ы по провайдеру/типу;
+  `TracedGraph` и `ChatAssistant` открывают неявный scope при отсутствии
+  активного.
 - **`TypedGraph`.** Общая schema/registry/context + декораторы
-  `@tg.typed_node` (сразу добавляет узел в `builder`) и `@tg.typed_router`
-  (типизированный path условного ребра с авто-`path_map`/валидацией маршрутов
-  из `Literal`/str `Enum`) + нативные делегаты `add_edge`,
-  `add_conditional_edges`, `compile`. Outbox-диспетчеры регистрируются по
+  `@tg.typed_node`/`@tg.node` (сразу добавляет узел в `builder`; `@tg.node`
+  пробрасывает нативные опции LangGraph `metadata`/`retry_policy`/`timeout`/
+  `error_handler`/`cache_policy`/`input_schema`/`destinations`) и
+  `@tg.typed_router`/`@tg.router` (типизированный path условного ребра с
+  авто-`path_map`/валидацией маршрутов из `Literal`/str `Enum`) +
+  `tg.chain(...)`, нативные делегаты `add_edge`, `add_conditional_edges`,
+  `compile`, `contracts()`/`contracts_json()`, `chat()`, `fastapi()`,
+  `test_client()`. Outbox-диспетчеры регистрируются по
   `action.kind` с опциональным default; `dispatch`, `drain_outbox[_sync]`,
   `retry_failed` делегируют outbox-хелперам.
 - **Provenance opt-in.** `@assistant_state(provenance_limit=n)` на `TypedDict`
@@ -134,9 +142,11 @@ src/langtyped/
                        common.py (ChatRoutes/модели/security headers), chat.py
                        (create_chat_router), chat_app.py (create_chat_app), trace.py (create_trace_router,
                        create_dashboard_app), knowledge.py (create_knowledge_router),
-                       templates/ (traces.html, sessions.html, knowledge.html, traces.css)
+                       templates/ (traces/contracts/sessions/hitl/knowledge, traces.css)
   budgets.py           RunBudget, BudgetGuard (cost/tokens/calls/time)
-  testing/             Scenario runner + faulty model/tool helpers
+  cli.py               `langtyped dev` / `langtyped contracts` CLI
+  testing/             Scenario runner, faulty model/tool helpers,
+                       client.py: GraphTestClient
   postgres.py          postgres_checkpointer/apostgres_checkpointer + re-exports
   _extras.py           guard опциональных зависимостей с подсказкой установки
   interaction.py       ask(...) — типизированный interrupt

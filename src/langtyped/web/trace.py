@@ -66,6 +66,25 @@ def _render_template(
     )
 
 
+def _resolve_contracts(provider: Any) -> dict[str, Any]:
+    if provider is None:
+        return {"available": False}
+    method = getattr(provider, "contracts", None)
+    if callable(method):
+        data = method()
+    elif callable(provider):
+        data = provider()
+    elif isinstance(provider, Mapping):
+        data = dict(provider)
+    else:
+        raise TypeError(
+            "contracts provider must expose contracts() or be callable/mapping"
+        )
+    if not isinstance(data, Mapping):
+        raise TypeError("contracts() must return a mapping")
+    return {"available": True, **dict(data)}
+
+
 def create_trace_router(
     store: TraceStore | PostgresTraceStore | str | Path,
     *,
@@ -78,6 +97,7 @@ def create_trace_router(
     sse_heartbeat_interval: float = 15.0,
     columns: Sequence[TraceColumn] | None = None,
     assistant: Any | None = None,
+    contracts: Any | None = None,
 ) -> APIRouter:
     """Build a pluggable FastAPI trace dashboard router.
 
@@ -86,8 +106,10 @@ def create_trace_router(
     /api/traces/{id}``, tag endpoints (``/api/traces/{id}/tags``,
     ``/api/tags``), sessions (``/api/sessions``), ``POST /api/prune`` and SSE
     ``GET /api/events``, plus ``GET /api/hitl`` when ``assistant=`` is
-    provided (pending HITL questions). UI pages: ``/traces``,
-    ``/traces/{id}``, ``/sessions``, ``/hitl``. Optional HTTP Basic auth
+    provided (pending HITL questions) and ``GET /api/contracts`` when
+    ``contracts=`` is provided (a ``TypedGraph`` exposing ``contracts()``, a
+    callable or a mapping). UI pages: ``/traces``, ``/traces/{id}``,
+    ``/sessions``, ``/hitl`` and ``/contracts/``. Optional HTTP Basic auth
     protects every endpoint and page.
 
     ``prefix`` mounts API/pages under a router prefix (relative links in the UI
@@ -127,6 +149,7 @@ def create_trace_router(
             "trace_detail.html",
             "sessions.html",
             "hitl.html",
+            "contracts.html",
         )
     }
     styles = (_TEMPLATE_DIR / "traces.css").read_text(encoding="utf-8")
@@ -443,6 +466,20 @@ def create_trace_router(
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
+    @router.get("/api/contracts")
+    async def contracts_api() -> dict[str, Any]:
+        try:
+            payload: dict[str, Any] = await _call(_resolve_contracts, contracts)
+            return payload
+        except Exception as exc:  # noqa: BLE001 - surface contract errors in UI
+            return {"available": False, "error": str(exc)}
+
+    @router.get("/contracts", response_class=HTMLResponse)
+    @router.get("/contracts/", response_class=HTMLResponse)
+    async def contracts_page(request: Request) -> HTMLResponse:
+        base = _mount_base(request, "/contracts")
+        return HTMLResponse(_render_template(templates["contracts.html"], styles, base))
+
     @router.get("/api/hitl")
     async def list_hitl(session_id: str | None = None) -> dict[str, Any]:
         pending_questions = getattr(assistant, "pending_questions", None)
@@ -489,6 +526,8 @@ def create_dashboard_app(
     knowledge_connectors: Mapping[str, Any] | None = None,
     knowledge_sync: Mapping[str, Callable[[], Any]] | None = None,
     assistant: Any | None = None,
+    contracts: Any | None = None,
+    root_page: str = "/traces",
 ) -> Any:
     """Standalone FastAPI trace-dashboard app (used by the CLI)."""
     require_extra("web.create_dashboard_app", "fastapi", "web")
@@ -508,6 +547,9 @@ def create_dashboard_app(
             password=password,
             columns=columns,
             assistant=assistant,
+            contracts=contracts
+            if contracts is not None
+            else getattr(assistant, "typed_graph", None),
         )
     )
     if knowledge is not None:
@@ -530,7 +572,8 @@ def create_dashboard_app(
     @app.get("/", include_in_schema=False)
     async def root(request: Request) -> RedirectResponse:
         prefix = str(request.scope.get("root_path", "") or "").rstrip("/")
-        return RedirectResponse(url=f"{prefix}/traces")
+        page = root_page if root_page.startswith("/") else f"/{root_page}"
+        return RedirectResponse(url=f"{prefix}{page}")
 
     if knowledge is None:
 

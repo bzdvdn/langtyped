@@ -100,6 +100,17 @@ langtyped-dashboard --db langtyped_traces.db --port 8000 \
   --prune-days 30 --keep-last 1000 --username admin --password secret
 ```
 
+CLI contracts/dev:
+
+```bash
+langtyped contracts app:tg --json
+langtyped dev app:tg --port 8000 --reload
+```
+
+`langtyped dev` отдаёт `/contracts/` (схема состояния, typed-узлы/рёбра/DI),
+`/traces`, `/sessions` и `/hitl`, а `/` редиректит на `/contracts/` для
+`TypedGraph`; готовое ASGI/FastAPI приложение можно передать напрямую.
+
 CLI trace→eval:
 
 ```bash
@@ -112,7 +123,9 @@ langtyped-eval case-from-trace --db langtyped_traces.db --trace-id "$ID" \
 Маршруты:
 
 - UI: `/traces` (список/фильтры/сортировка), `/traces/{id}` (shareable
-  deep-link), `/sessions` (сессии по `session_id` из metadata/`thread_id`).
+  deep-link), `/sessions` (сессии по `session_id` из metadata/`thread_id`),
+  `/contracts/` (схема/контракты графа из `contracts=` или
+  `assistant.typed_graph`), `/hitl`.
   Дерево `Work` на странице трейса рисует типизированные I/O-чипы
   (`on … → out …`) и бейджи `step`: `typed_node` пишет имена входных/выходных
   типов и `input_fields` из аннотаций в metadata спана, вложенные LLM/tool
@@ -136,6 +149,9 @@ langtyped-eval case-from-trace --db langtyped_traces.db --trace-id "$ID" \
   словарь тегов.
 - Сессии: `GET /api/sessions` (поиск + пагинация) и
   `DELETE /api/sessions/{session_id}` (удаляет все трейсы сессии).
+- Contracts: `GET /api/contracts` возвращает `{available, name, fields,
+  input_schema, output_schema, nodes, edges, branches, resources, provenance,
+  outbox}` подключённого `TypedGraph`.
 - HITL-инбокс: `GET /api/hitl?session_id=` возвращает неотвеченные вопросы
   (`{items, total, available}`) подключённого `ChatAssistant`; страница `/hitl`
   показывает kind/session/thread/request/message и доступна из sidebar.

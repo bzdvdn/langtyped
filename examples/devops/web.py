@@ -121,6 +121,7 @@ def create_app(
             assistant.store,
             columns=DEVOPS_TRACE_COLUMNS,
             assistant=assistant,
+            contracts=assistant.typed_graph,
         )
     )
     app.mount("/", StaticFiles(directory=str(WEB_DIR), html=True), name="web")

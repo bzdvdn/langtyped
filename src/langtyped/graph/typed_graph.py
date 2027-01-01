@@ -10,6 +10,7 @@ from langgraph.graph import StateGraph
 from ..errors import ContractError, MissingDispatcherError
 from ..injection import ResourceRegistry
 from ..outbox import (
+    OUTBOX_CHANNEL,
     Dispatcher,
     DispatchErrorHandler,
     OutboxAction,
@@ -19,7 +20,13 @@ from ..outbox import aretry_failed as _aretry_failed
 from ..outbox import drain_outbox as _drain_outbox
 from ..outbox import drain_outbox_sync as _drain_outbox_sync
 from ..outbox import retry_failed as _retry_failed
+from ..state.channels import (
+    PROVENANCE_CHANNEL,
+    type_label,
+)
+from ..state.provenance_store import ProvenanceSidecar
 from .router import build_typed_router
+from .schema import schema_fields
 from .wrapper import build_typed_node
 
 
@@ -55,6 +62,8 @@ class TypedGraph:
             state_schema,
             context_schema=context_schema,
         )
+        self._ignore_contracts: bool = False
+        self._contracts_nodes: list[dict[str, Any]] = []
         self._dispatchers: dict[str, Dispatcher] = {}
         self._default_dispatcher: Dispatcher | None = None
         if dispatchers:
@@ -94,12 +103,26 @@ class TypedGraph:
         self.registry.factory(key, fn, scope=scope)
         return self
 
+    def _remember_contract(self, wrapper: Any) -> None:
+        contract = getattr(wrapper, "__langtyped_contract__", None)
+        if not isinstance(contract, Mapping):
+            return
+        data = dict(contract)
+        name = str(data.get("name") or "")
+        if not name:
+            return
+        self._contracts_nodes = [
+            item for item in self._contracts_nodes if item.get("name") != name
+        ]
+        self._contracts_nodes.append(data)
+
     @overload
     def typed_node(
         self,
         fn: Callable[..., Any],
         *,
         name: str | None = None,
+        **node_options: Any,
     ) -> Callable[..., Any]: ...
 
     @overload
@@ -108,6 +131,7 @@ class TypedGraph:
         fn: None = None,
         *,
         name: str | None = None,
+        **node_options: Any,
     ) -> Callable[[Callable[..., Any]], Callable[..., Any]]: ...
 
     def typed_node(
@@ -115,6 +139,7 @@ class TypedGraph:
         fn: Callable[..., Any] | None = None,
         *,
         name: str | None = None,
+        **node_options: Any,
     ) -> Any:
         """Wrap a handler with this graph's schema/resources and add the node.
 
@@ -131,12 +156,23 @@ class TypedGraph:
                 context_schema=self.context_schema,
                 name=name,
             )
-            self._builder.add_node(wrapper.__name__, wrapper)
+            self._remember_contract(wrapper)
+            self._builder.add_node(wrapper.__name__, wrapper, **node_options)
             return wrapper
 
         if fn is not None:
             return decorate(fn)
         return decorate
+
+    def node(
+        self,
+        fn: Callable[..., Any] | None = None,
+        *,
+        name: str | None = None,
+        **node_options: Any,
+    ) -> Any:
+        """Alias for :meth:`typed_node` accepting native LangGraph node options."""
+        return self.typed_node(fn, name=name, **node_options)
 
     @overload
     def typed_router(
@@ -169,21 +205,40 @@ class TypedGraph:
         """
 
         def decorate(func: Callable[..., Any]) -> Callable[..., Any]:
-            return build_typed_router(
+            wrapper = build_typed_router(
                 func,
                 state_schema=self.state_schema,
                 registry=self.registry,
                 context_schema=self.context_schema,
                 name=name,
             )
+            self._remember_contract(wrapper)
+            return wrapper
 
         if fn is not None:
             return decorate(fn)
         return decorate
 
+    def router(
+        self,
+        fn: Callable[..., Any] | None = None,
+        *,
+        name: str | None = None,
+    ) -> Any:
+        """Alias for :meth:`typed_router`."""
+        return self.typed_router(fn, name=name)
+
     def add_edge(self, start_key: Any, end_key: Any) -> Self:
         """Add a native LangGraph edge and return ``self`` for chaining."""
         self._builder.add_edge(start_key, end_key)
+        return self
+
+    def chain(self, *nodes: Any) -> Self:
+        """Add sequential edges ``START -> a -> b -> END``; returns ``self``."""
+        if len(nodes) < 2:
+            raise ValueError("chain() requires at least two nodes")
+        for left, right in zip(nodes, nodes[1:], strict=False):
+            self._builder.add_edge(left, right)
         return self
 
     def add_typed_conditional_edges(
@@ -221,6 +276,7 @@ class TypedGraph:
                 context_schema=self.context_schema,
                 name=name,
             )
+        self._remember_contract(wrapped)
         return self.add_conditional_edges(source, wrapped, path_map)
 
     def add_conditional_edges(
@@ -237,6 +293,7 @@ class TypedGraph:
         an explicit ``path_map`` must contain exactly those route keys.
         """
         if getattr(path, "__langtyped_typed_router__", False):
+            self._remember_contract(path)
             router_name = str(
                 getattr(
                     path,
@@ -286,6 +343,201 @@ class TypedGraph:
                     )
         self._builder.add_conditional_edges(source, path, path_map)
         return self
+
+    def contracts(self) -> dict[str, Any]:
+        """JSON-safe contract description of schema, nodes, edges and DI."""
+        from pydantic import TypeAdapter
+
+        fields = schema_fields(self.state_schema)
+        field_rows: list[dict[str, Any]] = []
+        for name, field in fields.items():
+            field_rows.append(
+                {
+                    "name": name,
+                    "type": type_label(field.element_type),
+                    "collection": field.collection,
+                    "internal": name in (PROVENANCE_CHANNEL, OUTBOX_CHANNEL),
+                }
+            )
+        public_schema: dict[str, Any] = {}
+        try:
+            raw_schema = TypeAdapter(self.state_schema).json_schema()
+            if isinstance(raw_schema, Mapping):
+                public_schema = dict(raw_schema)
+        except Exception:  # noqa: BLE001 - best-effort schema for exotic schemas
+            public_schema = {
+                "title": getattr(self.state_schema, "__name__", "State"),
+                "type": "object",
+                "properties": {
+                    name: {"title": name, "type": "string"}
+                    for name, field in fields.items()
+                    if name not in (PROVENANCE_CHANNEL, OUTBOX_CHANNEL)
+                },
+            }
+        props = public_schema.get("properties")
+        if isinstance(props, dict):
+            for hidden in (PROVENANCE_CHANNEL, OUTBOX_CHANNEL):
+                props.pop(hidden, None)
+        required = public_schema.get("required")
+        if isinstance(required, list):
+            public_schema["required"] = [
+                item
+                for item in required
+                if item not in (PROVENANCE_CHANNEL, OUTBOX_CHANNEL)
+            ]
+
+        prov_field = fields.get(PROVENANCE_CHANNEL)
+        if prov_field is None:
+            provenance = "off"
+        elif any(isinstance(m, ProvenanceSidecar) for m in prov_field.metadata):
+            provenance = "sidecar"
+        else:
+            provenance = "inline"
+        outbox = "on" if OUTBOX_CHANNEL in fields else "off"
+
+        node_map: dict[str, dict[str, Any]] = {
+            str(item.get("name")): dict(item) for item in self._contracts_nodes
+        }
+        builder_nodes = getattr(self._builder, "nodes", {}) or {}
+        for node_name in builder_nodes:
+            text = str(node_name)
+            if text.startswith("__") or text in node_map:
+                continue
+            if text in ("START", "END"):
+                continue
+            node_map[text] = {
+                "name": text,
+                "kind": "raw",
+                "inputs": [],
+                "outputs": [],
+            }
+
+        edges: list[dict[str, str]] = []
+        raw_edges = getattr(self._builder, "edges", ()) or ()
+        for edge in raw_edges:
+            if isinstance(edge, tuple) and len(edge) == 2:
+                edges.append({"source": str(edge[0]), "target": str(edge[1])})
+        edges.sort(key=lambda item: (item["source"], item["target"]))
+
+        branches: list[dict[str, Any]] = []
+        raw_branches = getattr(self._builder, "branches", {}) or {}
+        if isinstance(raw_branches, Mapping):
+            for source, specs in raw_branches.items():
+                if not isinstance(specs, Mapping):
+                    continue
+                for branch_name, branch in specs.items():
+                    ends = getattr(branch, "ends", None)
+                    routes = (
+                        sorted(str(value) for value in ends.values())
+                        if isinstance(ends, Mapping)
+                        else None
+                    )
+                    branches.append(
+                        {
+                            "source": str(source),
+                            "name": str(branch_name),
+                            "routes": routes,
+                        }
+                    )
+
+        resources: list[dict[str, Any]] = []
+        for key in tuple(self.registry.keys()):
+            factory = self.registry.factory_for(key)
+            label = (
+                f"ResourceKey({key.name!r})"
+                if hasattr(key, "name") and type(key).__name__ == "ResourceKey"
+                else getattr(key, "__name__", str(key))
+            )
+            resources.append(
+                {
+                    "key": label,
+                    "kind": "factory" if factory is not None else "value",
+                }
+            )
+        return {
+            "name": getattr(self.state_schema, "__name__", str(self.state_schema)),
+            "state_schema": getattr(
+                self.state_schema, "__qualname__", str(self.state_schema)
+            ),
+            "context_schema": (
+                getattr(self.context_schema, "__name__", str(self.context_schema))
+                if self.context_schema is not None
+                else None
+            ),
+            "fields": field_rows,
+            "input_schema": public_schema,
+            "output_schema": public_schema,
+            "nodes": [node_map[name] for name in sorted(node_map)],
+            "edges": edges,
+            "branches": branches,
+            "resources": resources,
+            "provenance": provenance,
+            "outbox": outbox,
+        }
+
+    def contracts_json(self, *, indent: int = 2) -> str:
+        """Serialize :meth:`contracts` as JSON."""
+        import json
+
+        return json.dumps(self.contracts(), ensure_ascii=False, indent=indent)
+
+    def chat(self, **kwargs: Any) -> Any:
+        """Build a :class:`ChatAssistant` from this graph (lazy import)."""
+        from ..chat import ChatAssistant
+
+        return ChatAssistant.from_typed_graph(self, **kwargs)
+
+    def fastapi(
+        self,
+        *,
+        input_builder: Callable[[Any], Any] | None = None,
+        input_model: type[Any] | None = None,
+        input_field: str | None = None,
+        output_field: str = "reply",
+        checkpointer: Any | None = None,
+        trace_store: Any = ":memory:",
+        session_store: Any | None = None,
+        budget: Any | None = None,
+        pricing: Any | None = None,
+        title: str = "langtyped",
+        **app_kwargs: Any,
+    ) -> Any:
+        """Compose a FastAPI app around this graph (requires ``web`` extra)."""
+        from ..web import create_chat_app
+
+        assistant = self.chat(
+            input_builder=input_builder,
+            input_model=input_model,
+            input_field=input_field,
+            output_field=output_field,
+            checkpointer=checkpointer,
+            trace_store=trace_store,
+            session_store=session_store,
+            budget=budget,
+            pricing=pricing,
+        )
+        return create_chat_app(assistant, title=title, **app_kwargs)
+
+    def test_client(
+        self,
+        *,
+        overrides: Mapping[Any, Any] | None = None,
+        checkpointer: Any | None = None,
+        trace_store: Any | None = None,
+        config: Mapping[str, Any] | None = None,
+        compile_kwargs: Mapping[str, Any] | None = None,
+    ) -> Any:
+        """Return a :class:`GraphTestClient` wired to this graph."""
+        from ..testing import GraphTestClient
+
+        return GraphTestClient(
+            self,
+            overrides=overrides,
+            checkpointer=checkpointer,
+            trace_store=trace_store,
+            config=config,
+            compile_kwargs=compile_kwargs,
+        )
 
     def compile(self, **kwargs: Any) -> Any:
         """Compile the underlying ``StateGraph`` and return LangGraph's graph."""

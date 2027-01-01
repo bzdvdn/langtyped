@@ -33,14 +33,21 @@ replacement graph engine.
   `interrupt`/raw nodes remain native escape hatches.
 - **DI.** `ResourceRegistry` resolves overrides → static values → factories
   (`scope="run"|"call"`) → `Runtime.context` via `context_schema` → optional
-  `None`. `Injected`/`Depends`, `ResourceKey`, and per-run `resource_scope`
-  cover explicit injection and lifecycle. `TracedGraph` opens an implicit run
-  scope when none is active.
+  `None`. `Injected`/`Depends`, `ResourceKey`, and per-run `resource_scope`/
+  `aresource_scope` cover explicit injection and lifecycle. FastAPI-style
+  `Depends(provider)` resolves nested sync/async providers, caches per
+  run/call scope, supports sync/async generator `yield` cleanup (reverse
+  teardown) and provider/resource-key overrides; `TracedGraph` and
+  `ChatAssistant` open implicit scopes when none is active.
 - **`TypedGraph`.** Shared schema/registry/context + decorators
-  `@tg.typed_node` (auto-adds the node to `builder`) and `@tg.typed_router`
-  (typed conditional-edge path with auto `path_map`/route validation from
-  `Literal`/str `Enum`) + native delegates `add_edge`,
-  `add_conditional_edges`, `compile`. Outbox dispatchers are
+  `@tg.typed_node`/`@tg.node` (auto-adds the node to `builder`; `@tg.node`
+  forwards native LangGraph options `metadata`/`retry_policy`/`timeout`/
+  `error_handler`/`cache_policy`/`input_schema`/`destinations`) and
+  `@tg.typed_router`/`@tg.router` (typed conditional-edge path with auto
+  `path_map`/route validation from `Literal`/str `Enum`) + `tg.chain(...)`,
+  native delegates `add_edge`, `add_conditional_edges`, `compile`,
+  `contracts()`/`contracts_json()`, `chat()`, `fastapi()`, `test_client()`.
+  Outbox dispatchers are
   registered by `action.kind` with optional default; `dispatch`,
   `drain_outbox[_sync]`, `retry_failed` delegate to outbox helpers.
 - **Provenance opt-in.** `@assistant_state(provenance_limit=n)` on a
@@ -136,9 +143,11 @@ src/langtyped/
                        common.py (ChatRoutes/models/security headers), chat.py
                        (create_chat_router), chat_app.py (create_chat_app), trace.py (create_trace_router,
                        create_dashboard_app), knowledge.py (create_knowledge_router),
-                       templates/ (traces.html, sessions.html, knowledge.html, traces.css)
+                       templates/ (traces/contracts/sessions/hitl/knowledge pages, traces.css)
   budgets.py           RunBudget, BudgetGuard callback/cost/token/call limits
-  testing/             Scenario runner + faulty model/tool helpers
+  cli.py               `langtyped dev` / `langtyped contracts` CLI
+  testing/             Scenario runner, faulty model/tool helpers,
+                       client.py: GraphTestClient (invoke/stream/resume/history)
   postgres.py          postgres_checkpointer/apostgres_checkpointer + re-exports
   _extras.py           optional dependency guard with install hint
   interaction.py       ask(...) typed interrupt

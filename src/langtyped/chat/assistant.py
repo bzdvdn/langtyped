@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from ..budgets import BudgetGuard, RunBudget
 from ..graph.provenance_query import provenance_record_count
 from ..graph.state_hash import state_hash
+from ..injection import aresource_scope
 from ..tracing import PostgresTraceStore, Pricing, Tracer, TraceStore
 from ..tracing.serialize import to_jsonable
 from ..tracing.store import open_trace_store
@@ -496,6 +497,33 @@ class ChatAssistant:
         return self.graph.get_state(dict(config))
 
     async def _run_turn(
+        self,
+        *,
+        graph_input: Any,
+        config: Mapping[str, Any],
+        context: Any,
+        thread_id: str,
+        session_id: str,
+        user_scope: str,
+        action: str,
+        trace_input: Any,
+        turn: ChatTurn | None = None,
+    ) -> AsyncIterator[ChatEvent]:
+        async with aresource_scope():
+            async for event in self._run_turn_inner(
+                graph_input=graph_input,
+                config=config,
+                context=context,
+                thread_id=thread_id,
+                session_id=session_id,
+                user_scope=user_scope,
+                action=action,
+                trace_input=trace_input,
+                turn=turn,
+            ):
+                yield event
+
+    async def _run_turn_inner(
         self,
         *,
         graph_input: Any,

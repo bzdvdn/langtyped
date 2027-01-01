@@ -93,6 +93,7 @@ from .hashing import (
 from .injection import (
     ResourceRegistry,
     RunScope,
+    aresource_scope,
     resolve_resource,
     resource_scope,
 )
@@ -384,6 +385,7 @@ __all__ = [
     "adrain_outbox",
     "apostgres_checkpointer",
     "append_reducer",
+    "aresource_scope",
     "aretry_failed",
     "audit_hash",
     "artifact_key",

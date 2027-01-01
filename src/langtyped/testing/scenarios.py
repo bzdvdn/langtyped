@@ -8,7 +8,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..injection.scope import resource_scope
+from ..injection.scope import aresource_scope, resource_scope
 from ..tracing.serialize import format_error, to_jsonable
 
 
@@ -157,7 +157,7 @@ def _invoke_sync(target: Any, scenario: Scenario) -> Any:
 
 async def _invoke_async(target: Any, scenario: Scenario) -> Any:
     config = dict(scenario.config)
-    with resource_scope(scenario.overrides or None):
+    async with aresource_scope(scenario.overrides or None):
         ainvoke = getattr(target, "ainvoke", None)
         if callable(ainvoke):
             result = (

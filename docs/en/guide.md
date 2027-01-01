@@ -141,6 +141,35 @@ tg.retry_failed(compiled, config)
 `drain_outbox` / `drain_outbox_sync` / `retry_failed` delegate to the module
 helpers using `self.dispatch`.
 
+### Graph-level conveniences (`TypedGraph`)
+
+```python
+tg = TypedGraph(State, registry=registry)
+
+@tg.node(metadata={"layer": "retrieve"})
+def retrieve(question: Question) -> Evidence: ...
+
+@tg.router
+def route(evidence: Evidence) -> Literal["answer", "fallback"]: ...
+
+tg.chain(START, "retrieve", END)          # sequential edges helper
+contracts = tg.contracts()                # JSON-safe schema/nodes/edges/DI
+tg.contracts_json()                       # JSON string for tooling
+```
+
+- `@tg.node` is the short alias of `@tg.typed_node`; it forwards native
+  LangGraph `add_node` options (`metadata`, `retry_policy`, `timeout`,
+  `error_handler`, `cache_policy`, `input_schema`, `destinations`).
+- `@tg.router` aliases `@tg.typed_router`; `tg.chain(a, b, c)` adds edges
+  between consecutive keys.
+- `tg.contracts()` returns a JSON-safe description of the state schema
+  (public JSON schema excludes internal provenance/outbox channels), typed
+  node inputs/outputs (including `Depends` providers), routers/routes, edges,
+  branches and registered resources; the dashboard renders it at `/contracts/`.
+- `tg.chat(**kwargs)` builds a `ChatAssistant`; `tg.fastapi(...)` composes the
+  full FastAPI app (`input_model=...`, `output_field=...`, `static_dir=...`);
+  `tg.test_client(...)` returns a `GraphTestClient` (see §9/§12).
+
 ## 3. Dependency injection
 
 `ResourceRegistry` is keyed by type, `ResourceKey`, or another validated key:
@@ -157,6 +186,16 @@ static registry value → factory → LangGraph `Runtime.context` → `None` if
 optional; otherwise `MissingResourceError`.
 
 - `Injected[T]` / `Depends[T]` is the annotation alias that forces injection.
+- `Annotated[T, Depends(provider)]` is FastAPI-style provider injection:
+  `provider` may be sync/async, may itself take `Depends(...)`/`Injected`
+  parameters (or `runtime`/`config`/`context`), and may be a sync/async
+  generator: code before `yield` produces the value, code after `yield` runs as
+  cleanup. `scope="run"` (default) caches per active run/resource scope;
+  `scope="call"` resolves per node invocation. Nested dependencies are cleaned
+  up in reverse order. Override providers with
+  `resource_scope({provider: fake})` or `resource_scope({T: fake})`; async
+  graphs/scopes use `async with aresource_scope():` so async generator cleanup
+  is awaited.
 - `ResourceKey[T]("primary")` distinguishes multiple resources of one type.
 - `scope="run"` caches the factory result for the current run scope;
   `scope="call"` creates it per node invocation. A sync node cannot resolve an
@@ -643,8 +682,10 @@ Override them via `ChatRoutes` or `prefix`; supply `request_factory` to build
 per-request mapping (for `X-User` or verified auth). `create_trace_router`
 provides the paginated `/api/traces` API (filters, sorting, aggregate
 stats), configurable `TraceColumn` fields (`columns=[...]`), `/api/traces/export`,
-review tags, sessions, `/api/prune`, SSE `/api/events`, `/api/hitl` and the
-`/traces` + `/sessions` + `/hitl` UI, with optional HTTP Basic auth
+review tags, sessions, `/api/prune`, SSE `/api/events`, `/api/hitl`,
+`/api/contracts` and the `/traces` + `/sessions` + `/hitl` + `/contracts/` UI
+(pass `contracts=tg` or rely on `create_chat_app`/`tg.fastapi` auto-wiring),
+with optional HTTP Basic auth
 (`username`/`password`) and mount-prefix/reverse-proxy aware links. Pass
 `assistant=assistant` to `create_trace_router` (or use `create_chat_app`, which
 wires it automatically) to populate the HITL inbox: `ChatAssistant.pending_questions(
@@ -672,6 +713,23 @@ langtyped-eval case-from-trace --db langtyped_traces.db --trace-id "$ID" \
 
 Then feed the dataset to `evaluate_graph` / `evaluate_async` and gate it with
 `BaselineGate` for regression runs.
+
+### Contracts UI and `langtyped dev`
+
+```bash
+langtyped contracts app:tg --json     # print contracts payload
+langtyped dev app:tg --port 8000      # serves /contracts/, /traces, /hitl
+langtyped dev app:tg --reload         # auto-reload via uvicorn factory
+```
+
+`langtyped dev` accepts a `TypedGraph` (serves contracts + trace dashboard),
+a `ChatAssistant` (serves chat + traces + HITL + contracts), or any ASGI/FastAPI
+app. The contracts page shows state fields, public JSON schema, typed nodes
+with inputs/outputs/dependencies/routes, edges, branches, resources and
+provenance/outbox modes. `tg.test_client()` compiles the graph with an
+ephemeral `InMemorySaver`, applies DI overrides, optionally records traces and
+offers `invoke`, `stream`, `resume`, `history`, `get_state`, `ainvoke`,
+`astream` and `assert_state`.
 
 ## 12. Interaction and streaming helpers
 

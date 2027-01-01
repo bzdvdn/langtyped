@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ..injection.scope import current_scope, resource_scope
+from ..injection.scope import aresource_scope, current_scope, resource_scope
 from .store import TraceStore
 
 if TYPE_CHECKING:
@@ -21,6 +21,16 @@ def _ensure_run_scope() -> Iterator[None]:
         yield
     else:
         with resource_scope():
+            yield
+
+
+@asynccontextmanager
+async def _ensure_run_scope_async() -> AsyncIterator[None]:
+    """Async per-run scope so async dependency cleanup can be awaited."""
+    if current_scope() is not None:
+        yield
+    else:
+        async with aresource_scope():
             yield
 
 
@@ -87,17 +97,15 @@ class TracedGraph:
             return result
 
     async def ainvoke(self, input: Any, config: Any = None, **kwargs: Any) -> Any:
-        with (
-            _ensure_run_scope(),
-            self._trace_scope("ainvoke", input, config) as active,
-        ):
-            result = await self._graph.ainvoke(
-                input, config=self._tracer.with_callbacks(config), **kwargs
-            )
-            active.set_output(result)
-            if isinstance(result, Mapping) and "__interrupt__" in result:
-                active.set_status("interrupted")
-            return result
+        async with _ensure_run_scope_async():
+            with self._trace_scope("ainvoke", input, config) as active:
+                result = await self._graph.ainvoke(
+                    input, config=self._tracer.with_callbacks(config), **kwargs
+                )
+                active.set_output(result)
+                if isinstance(result, Mapping) and "__interrupt__" in result:
+                    active.set_status("interrupted")
+                return result
 
     def stream(self, input: Any, config: Any = None, **kwargs: Any) -> Iterator[Any]:
         with _ensure_run_scope(), self._trace_scope("stream", input, config) as active:
@@ -113,20 +121,18 @@ class TracedGraph:
     async def astream(
         self, input: Any, config: Any = None, **kwargs: Any
     ) -> AsyncIterator[Any]:
-        with (
-            _ensure_run_scope(),
-            self._trace_scope("astream", input, config) as active,
-        ):
-            count = 0
-            last: Any = None
-            graph_config = self._tracer.with_callbacks(config)
-            async for chunk in self._graph.astream(
-                input, config=graph_config, **kwargs
-            ):
-                count += 1
-                last = chunk
-                yield chunk
-            active.set_output({"chunks": count, "last": last})
+        async with _ensure_run_scope_async():
+            with self._trace_scope("astream", input, config) as active:
+                count = 0
+                last: Any = None
+                graph_config = self._tracer.with_callbacks(config)
+                async for chunk in self._graph.astream(
+                    input, config=graph_config, **kwargs
+                ):
+                    count += 1
+                    last = chunk
+                    yield chunk
+                active.set_output({"chunks": count, "last": last})
 
 
 def trace_graph(

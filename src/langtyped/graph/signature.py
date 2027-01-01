@@ -22,7 +22,7 @@ from langgraph.store.base import BaseStore
 from langgraph.types import Command, Send, StreamWriter
 from pydantic import BaseModel
 
-from ..annotations import Channel, Inject, Relate, ResourceKey
+from ..annotations import Channel, Depends, Inject, Relate, ResourceKey
 from ..errors import ContractError, MissingInputError
 from ..injection import (
     ResourceRegistry,
@@ -65,6 +65,8 @@ class ParamSpec:
     relation: str = DEFAULT_RELATION
     resource_key: Any = None
     builtin: str | None = None
+    provider: Callable[..., Any] | None = None
+    provider_scope: Literal["run", "call"] = "run"
 
 
 @dataclass(frozen=True)
@@ -229,6 +231,7 @@ def analyze_node(
         if (
             check_resources
             and spec.kind == "resource"
+            and spec.provider is None
             and not spec.optional
             and not registry.has(spec.resource_key)
             and not context_supports_key(context_schema, spec.resource_key)
@@ -309,8 +312,15 @@ def _analyze_param(
     channel_marker = _first(metadata, Channel)
     relate_marker = _first(metadata, Relate)
     relation = relate_marker.relation if relate_marker is not None else DEFAULT_RELATION
-    inject_marker = any(isinstance(item, Inject) for item in metadata)
+    depends_marker = _first(metadata, Depends)
+    inject_marker = depends_marker is not None or any(
+        isinstance(item, Inject) for item in metadata
+    )
     key_marker = _first(metadata, ResourceKey)
+    provider = depends_marker.provider if depends_marker is not None else None
+    provider_scope: Literal["run", "call"] = (
+        depends_marker.scope if depends_marker is not None else "run"
+    )
 
     if channel_marker is not None:
         element, all_meta, collection = _unwrap_collection(
@@ -351,6 +361,8 @@ def _analyze_param(
             element_type=base,
             optional=optional,
             resource_key=key,
+            provider=provider,
+            provider_scope=provider_scope,
         )
 
     element, all_meta, collection = _unwrap_collection(base, metadata, context=context)

@@ -10,6 +10,17 @@ Initial public release.
 ### Added
 
 - **Typed LangGraph authoring**
+  - FastAPI-style DX on `TypedGraph`: `@tg.node` alias forwarding native
+    LangGraph node options (`metadata`, `retry_policy`, `timeout`,
+    `error_handler`, `cache_policy`, `input_schema`, `destinations`),
+    `@tg.router`, `tg.chain(...)`, `tg.contracts()`/`contracts_json()`
+    (schema, typed node I/O, routes, edges, resources, provenance/outbox modes),
+    `tg.chat()`, `tg.fastapi()` and `tg.test_client()`.
+  - `Depends(provider)` provider dependencies: nested dependencies, sync/async
+    callables and generator `yield` cleanup in reverse order, run/call scope
+    caching, `resource_scope` provider/resource-key overrides,
+    `aresource_scope` for async cleanup; wired through typed nodes and
+    routers.
   - `typed_node`: typed handler signatures over native `StateGraph` nodes with
     explicit `Channel`/`Relate`, Pydantic boundary coercion, list/reducer and
     optional input semantics, raw-node escape hatches, and native
@@ -164,6 +175,10 @@ Initial public release.
     `langtyped-eval` CLI.
 
 - **Testing helpers (`langtyped.testing`)**
+  - `GraphTestClient` / `tg.test_client()`: ephemeral checkpointer by default,
+    DI overrides via `resource_scope`, optional trace store, `invoke`, `stream`,
+    `resume`, `get_state`, `history`, `ainvoke`, `astream`, `aresume`,
+    `aget_state`, `assert_state` and context-manager cleanup.
   - `Scenario`/`ScenarioResult`/`ScenarioReport`/`ScenarioFailure` with
     sync/async runners (`run_scenario[s]`, `arun_scenario[s]`), partial mapping
     / predicate / callable expectations, custom assertions, `expect_error`,
@@ -181,7 +196,14 @@ Initial public release.
   - `ChatAssistant` / `ChatAssistant.from_typed_graph` accept `budget=` and
     `pricing=` (fresh guard per turn; breach becomes an error `ChatEvent`).
 
-- **HITL inbox and trace→eval**
+- **HITL inbox, contracts page and trace→eval**
+  - Contracts dashboard: `GET /api/contracts` + `/contracts/` page (linked in
+    sidebar, root redirect in `langtyped dev`), wired automatically from
+    `assistant.typed_graph` in `create_chat_app`/`tg.fastapi` and via
+    `contracts=` in `create_trace_router`/`create_dashboard_app`.
+  - Unified `langtyped` CLI: `langtyped dev module:attr [--reload] [--port ...]`
+    (TypedGraph/ChatAssistant/ASGI app; graceful shutdown) and
+    `langtyped contracts module:attr [--json]`.
   - `ChatSessionStore.list_pending(session_id=None)` on in-memory and
     PostgreSQL stores; `ChatAssistant.pending_questions(session_id=None)`.
   - Trace router: `assistant=` connection, `GET /api/hitl`, `/hitl` dashboard

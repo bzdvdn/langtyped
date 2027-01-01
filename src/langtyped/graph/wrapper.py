@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+import inspect
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.runtime import Runtime
 from langgraph.types import Command, Send
 
+from ..annotations import ResourceKey
 from ..errors import MissingInputError, MissingResourceError
 from ..injection import (
     ResourceRegistry,
+    resolve_dependency_async,
+    resolve_dependency_sync,
     resolve_resource,
     resolve_resource_async,
 )
@@ -286,6 +290,168 @@ def _node_span_metadata(plan: NodePlan) -> dict[str, Any]:
     return metadata
 
 
+def _resource_label(key: Any) -> str:
+    if isinstance(key, ResourceKey):
+        return f"ResourceKey({key.name!r})"
+    if isinstance(key, type):
+        return key.__name__
+    return str(key)
+
+
+def node_contract_metadata(
+    plan: NodePlan,
+    *,
+    routes: Sequence[str] | None = None,
+) -> dict[str, Any]:
+    """JSON-safe description of a compiled node contract for contracts/docs."""
+    inputs: list[dict[str, Any]] = []
+    for param in plan.spec.params:
+        if param.kind == "channel":
+            field = plan.param_fields[param.name]
+            inputs.append(
+                {
+                    "parameter": param.name,
+                    "kind": "channel",
+                    "type": type_label(param.element_type),
+                    "channel": field.name,
+                    "collection": param.collection,
+                    "optional": param.optional,
+                    "relation": param.relation,
+                }
+            )
+        elif param.kind == "resource":
+            inputs.append(
+                {
+                    "parameter": param.name,
+                    "kind": "dependency" if param.provider is not None else "resource",
+                    "type": type_label(param.element_type),
+                    "resource": _resource_label(param.resource_key),
+                    "optional": param.optional,
+                    "provider": (
+                        getattr(param.provider, "__name__", repr(param.provider))
+                        if param.provider is not None
+                        else None
+                    ),
+                    "scope": param.provider_scope
+                    if param.provider is not None
+                    else None,
+                }
+            )
+        else:
+            inputs.append(
+                {
+                    "parameter": param.name,
+                    "kind": "builtin",
+                    "type": type_label(param.element_type),
+                    "optional": param.optional,
+                    "builtin": param.builtin,
+                }
+            )
+    outputs = [
+        {
+            "type": type_label(binding.output.element_type),
+            "channel": binding.field.name,
+            "collection": binding.output.collection,
+        }
+        for binding in plan.output_bindings
+    ]
+    metadata: dict[str, Any] = {
+        "name": plan.target_name,
+        "kind": "router" if plan.router else "node",
+        "inputs": inputs,
+        "outputs": outputs,
+    }
+    if routes is not None:
+        metadata["routes"] = list(routes)
+    return metadata
+
+
+def _run_cleanups_sync(cleanups: Sequence[Callable[[], Any]]) -> None:
+    for cleanup in reversed(cleanups):
+        cleanup()
+
+
+async def _run_cleanups_async(cleanups: Sequence[Callable[[], Any]]) -> None:
+    for cleanup in reversed(cleanups):
+        result = cleanup()
+        if inspect.isawaitable(result):
+            await result
+
+
+def _resolve_resource_params_sync(
+    plan: NodePlan,
+    kwargs: dict[str, Any],
+    runtime: Any,
+    config: Any,
+) -> list[Callable[[], Any]]:
+    cleanups: list[Callable[[], Any]] = []
+    try:
+        for param in plan.resource_params:
+            if param.provider is not None:
+                kwargs[param.name] = resolve_dependency_sync(
+                    param.provider,
+                    registry=plan.target_registry,
+                    runtime=runtime,
+                    config=config,
+                    scope=param.provider_scope,
+                    resource_key=param.resource_key,
+                    cleanups=cleanups,
+                    node=plan.target_name,
+                    parameter=param.name,
+                )
+            else:
+                kwargs[param.name] = resolve_resource(
+                    param.resource_key,
+                    plan.target_registry,
+                    runtime,
+                    config,
+                    node=plan.target_name,
+                    parameter=param.name,
+                    optional=param.optional,
+                )
+    except BaseException:
+        _run_cleanups_sync(cleanups)
+        raise
+    return cleanups
+
+
+async def _resolve_resource_params_async(
+    plan: NodePlan,
+    kwargs: dict[str, Any],
+    runtime: Any,
+    config: Any,
+) -> list[Callable[[], Any]]:
+    cleanups: list[Callable[[], Any]] = []
+    try:
+        for param in plan.resource_params:
+            if param.provider is not None:
+                kwargs[param.name] = await resolve_dependency_async(
+                    param.provider,
+                    registry=plan.target_registry,
+                    runtime=runtime,
+                    config=config,
+                    scope=param.provider_scope,
+                    resource_key=param.resource_key,
+                    cleanups=cleanups,
+                    node=plan.target_name,
+                    parameter=param.name,
+                )
+            else:
+                kwargs[param.name] = await resolve_resource_async(
+                    param.resource_key,
+                    plan.target_registry,
+                    runtime,
+                    config,
+                    node=plan.target_name,
+                    parameter=param.name,
+                    optional=param.optional,
+                )
+    except BaseException:
+        await _run_cleanups_async(cleanups)
+        raise
+    return cleanups
+
+
 def _make_async_wrapper(plan: NodePlan) -> Callable[..., Any]:
     spec = plan.spec
     target_name = plan.target_name
@@ -300,35 +466,27 @@ def _make_async_wrapper(plan: NodePlan) -> Callable[..., Any]:
                 kwargs, consumed = _resolve_kwargs(
                     plan, state, runtime, config, collector
                 )
-                for param in plan.resource_params:
-                    kwargs[param.name] = await resolve_resource_async(
-                        param.resource_key,
-                        plan.target_registry,
-                        runtime,
-                        config,
-                        node=target_name,
-                        parameter=param.name,
-                        optional=param.optional,
-                    )
-                node_span.set_input(_span_input(plan, kwargs))
-                result = await spec.fn(**kwargs)
-                node_span.set_output(result)
-                return _build_updates(
-                    plan, result, consumed, runtime, collector, state, config
+                cleanups = await _resolve_resource_params_async(
+                    plan, kwargs, runtime, config
                 )
+                try:
+                    node_span.set_input(_span_input(plan, kwargs))
+                    result = await spec.fn(**kwargs)
+                    node_span.set_output(result)
+                    return _build_updates(
+                        plan, result, consumed, runtime, collector, state, config
+                    )
+                finally:
+                    await _run_cleanups_async(cleanups)
         kwargs, consumed = _resolve_kwargs(plan, state, runtime, config, collector)
-        for param in plan.resource_params:
-            kwargs[param.name] = await resolve_resource_async(
-                param.resource_key,
-                plan.target_registry,
-                runtime,
-                config,
-                node=target_name,
-                parameter=param.name,
-                optional=param.optional,
+        cleanups = await _resolve_resource_params_async(plan, kwargs, runtime, config)
+        try:
+            result = await spec.fn(**kwargs)
+            return _build_updates(
+                plan, result, consumed, runtime, collector, state, config
             )
-        result = await spec.fn(**kwargs)
-        return _build_updates(plan, result, consumed, runtime, collector, state, config)
+        finally:
+            await _run_cleanups_async(cleanups)
 
     async_wrapper.__annotations__ = {
         "state": dict[str, Any],
@@ -353,35 +511,25 @@ def _make_sync_wrapper(plan: NodePlan) -> Callable[..., Any]:
                 kwargs, consumed = _resolve_kwargs(
                     plan, state, runtime, config, collector
                 )
-                for param in plan.resource_params:
-                    kwargs[param.name] = resolve_resource(
-                        param.resource_key,
-                        plan.target_registry,
-                        runtime,
-                        config,
-                        node=target_name,
-                        parameter=param.name,
-                        optional=param.optional,
+                cleanups = _resolve_resource_params_sync(plan, kwargs, runtime, config)
+                try:
+                    node_span.set_input(_span_input(plan, kwargs))
+                    result = spec.fn(**kwargs)
+                    node_span.set_output(result)
+                    return _build_updates(
+                        plan, result, consumed, runtime, collector, state, config
                     )
-                node_span.set_input(_span_input(plan, kwargs))
-                result = spec.fn(**kwargs)
-                node_span.set_output(result)
-                return _build_updates(
-                    plan, result, consumed, runtime, collector, state, config
-                )
+                finally:
+                    _run_cleanups_sync(cleanups)
         kwargs, consumed = _resolve_kwargs(plan, state, runtime, config, collector)
-        for param in plan.resource_params:
-            kwargs[param.name] = resolve_resource(
-                param.resource_key,
-                plan.target_registry,
-                runtime,
-                config,
-                node=target_name,
-                parameter=param.name,
-                optional=param.optional,
+        cleanups = _resolve_resource_params_sync(plan, kwargs, runtime, config)
+        try:
+            result = spec.fn(**kwargs)
+            return _build_updates(
+                plan, result, consumed, runtime, collector, state, config
             )
-        result = spec.fn(**kwargs)
-        return _build_updates(plan, result, consumed, runtime, collector, state, config)
+        finally:
+            _run_cleanups_sync(cleanups)
 
     sync_wrapper.__annotations__ = {
         "state": dict[str, Any],
@@ -412,9 +560,12 @@ def build_typed_node(
         context_schema=context_schema,
         name=name,
     )
-    if plan.spec.is_async:
-        return _make_async_wrapper(plan)
-    return _make_sync_wrapper(plan)
+    wrapper = (
+        _make_async_wrapper(plan) if plan.spec.is_async else _make_sync_wrapper(plan)
+    )
+    wrapper_any: Any = wrapper
+    wrapper_any.__langtyped_contract__ = node_contract_metadata(plan)
+    return wrapper
 
 
-__all__ = ["build_typed_node"]
+__all__ = ["build_typed_node", "node_contract_metadata"]

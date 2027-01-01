@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>langtyped contracts</title>
+<style>__STYLES__</style>
+<script>(function(){try{var s=localStorage.getItem('langtyped-theme');var d=s?s==='dark':true;document.documentElement.classList.toggle('dark',d);}catch(e){document.documentElement.classList.add('dark');}})();</script>
+</head>
+<body>
+<div class="app" id="app">
+  <aside class="sidebar">
+    <a class="brand" href="__BASE__/traces">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="5" cy="12" r="2.4" fill="currentColor"/><circle cx="19" cy="5" r="2.4" fill="currentColor"/><circle cx="19" cy="19" r="2.4" fill="currentColor"/><path d="M7 11l9.6-5M7 13l9.6 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      <span class="name">langtyped <em>traces</em></span>
+    </a>
+    <nav class="nav">
+      <a class="nav-item" href="__BASE__/traces">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="5" cy="12" r="2.2"/><circle cx="19" cy="5" r="2.2"/><circle cx="19" cy="19" r="2.2"/><path d="M7.2 11 16.8 6M7.2 13l9.6 5"/></svg>
+        <span class="nav-label">Traces</span>
+      </a>
+      <a class="nav-item active" href="__BASE__/contracts/">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg>
+        <span class="nav-label">Contracts</span>
+      </a>
+      <a class="nav-item" href="__BASE__/sessions">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v11H8l-4 4z"/></svg>
+        <span class="nav-label">Sessions</span>
+      </a>
+      <a class="nav-item" href="__BASE__/hitl">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M9.5 9a2.5 2.5 0 1 1 4 2c-.9.6-1.5 1.1-1.5 2.1"/><circle cx="12" cy="15" r=".7" fill="currentColor"/></svg>
+        <span class="nav-label">HITL inbox</span>
+      </a>
+      <a class="nav-item" href="__BASE__/knowledge">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 5.5v16M8 7h8M8 11h6"/></svg>
+        <span class="nav-label">Knowledge</span>
+      </a>
+    </nav>
+    <div class="side-spacer"></div>
+    <div class="side-foot">
+      <button class="side-btn" id="theme" title="toggle theme" aria-label="toggle theme">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>
+        <span class="nav-label" id="theme-label">Theme</span>
+      </button>
+      <button class="side-btn" id="collapse" title="collapse sidebar" aria-label="collapse sidebar">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>
+        <span class="nav-label">Collapse</span>
+      </button>
+    </div>
+  </aside>
+  <div class="scrim" id="scrim"></div>
+  <div class="content">
+    <header class="topbar">
+      <button class="icon-btn" id="menu-btn" aria-label="open navigation">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+      </button>
+      <h1>Contracts</h1>
+      <span class="count" id="summary">loading…</span>
+      <div class="spacer"></div>
+      <button class="icon-btn" id="refresh" title="refresh contracts" aria-label="refresh contracts">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 4v5h-5"/></svg>
+      </button>
+    </header>
+    <main>
+      <div id="content"><div class="card"><div class="empty">Loading graph contracts…</div></div></div>
+    </main>
+  </div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+<script>const BASE = __BASE_JSON__;</script>
+<script>
+const $ = id => document.getElementById(id);
+function esc(s) { return String(s ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch])); }
+function applyTheme(dark) {
+  document.documentElement.classList.toggle("dark", dark);
+  const lbl = $("theme-label"); if (lbl) lbl.textContent = dark ? "Light mode" : "Dark mode";
+  try { localStorage.setItem("langtyped-theme", dark ? "dark" : "light"); } catch (e) {}
+}
+function initShell() {
+  let s = null; try { s = localStorage.getItem("langtyped-theme"); } catch (e) {} applyTheme(s ? s === "dark" : true);
+  const app = $("app"); let collapsed = false;
+  try { collapsed = localStorage.getItem("langtyped-sidebar") === "collapsed"; } catch (e) {}
+  app.classList.toggle("collapsed", collapsed);
+  $("theme").addEventListener("click", () => applyTheme(!document.documentElement.classList.contains("dark")));
+  $("collapse").addEventListener("click", () => { collapsed = !collapsed; app.classList.toggle("collapsed", collapsed); try { localStorage.setItem("langtyped-sidebar", collapsed ? "collapsed" : "expanded"); } catch (e) {} });
+  $("menu-btn").addEventListener("click", () => app.classList.toggle("nav-open"));
+  $("scrim").addEventListener("click", () => app.classList.remove("nav-open"));
+}
+function typeChip(name, cls) {
+  return `<span class="${cls || "type-chip"}" style="border-color:var(--border);background:var(--panel-alt);color:var(--text)">${esc(name)}</span>`;
+}
+function render(data) {
+  const el = $("content");
+  if (!data || data.available === false) {
+    $("summary").textContent = "not configured";
+    const msg = data && data.error ? `Could not build contracts — ${esc(data.error)}` : "No TypedGraph is connected to this dashboard. Pass contracts=<TypedGraph> to the dashboard or run `langtyped dev app:tg`.";
+    el.innerHTML = `<div class="card"><div class="empty">${msg}</div></div>`;
+    return;
+  }
+  const fields = data.fields || [], nodes = data.nodes || [], edges = data.edges || [], resources = data.resources || [], branches = data.branches || [];
+  $("summary").textContent = `${data.name || "graph"} · ${fields.length} fields · ${nodes.length} nodes · ${edges.length} edges`;
+  let html = "";
+  html += `<div class="card"><div class="card-head"><h2>${esc(data.name || "Graph")}</h2>` +
+    `<span class="badge neutral">provenance: ${esc(data.provenance || "off")}</span>` +
+    `<span class="badge neutral">outbox: ${esc(data.outbox || "off")}</span>` +
+    (data.context_schema ? `<span class="badge neutral">context: ${esc(data.context_schema)}</span>` : "") +
+    `</div><div class="card-body"><div class="stats">` +
+    `<div class="stat-tile"><div class="k">fields</div><div class="v">${fields.length}</div></div>` +
+    `<div class="stat-tile"><div class="k">nodes</div><div class="v">${nodes.length}</div></div>` +
+    `<div class="stat-tile"><div class="k">edges</div><div class="v">${edges.length}</div></div>` +
+    `<div class="stat-tile"><div class="k">resources</div><div class="v">${resources.length}</div></div>` +
+    `</div></div></div>`;
+
+  html += `<div class="card"><div class="card-head"><h2>State schema</h2><span class="hint">typed channels and public JSON schema</span></div><div class="card-body">` +
+    `<div class="table-wrap"><table><thead><tr><th>field</th><th>type</th><th>collection</th><th>visibility</th></tr></thead><tbody>` +
+    fields.map(f => `<tr><td><code>${esc(f.name)}</code></td><td>${typeChip(f.type)}</td><td>${f.collection ? "list" : "single"}</td><td>${f.internal ? '<span class="badge neutral">internal</span>' : '<span class="badge ok"><span class="dot"></span>public</span>'}</td></tr>`).join("") +
+    `</tbody></table></div>` +
+    `<details class="io-more" style="margin-top:12px"><summary>JSON Schema</summary><pre class="json-pre">${esc(JSON.stringify(data.input_schema || {}, null, 2))}</pre></details>` +
+    `</div></div>`;
+
+  html += `<div class="card"><div class="card-head"><h2>Nodes</h2><span class="hint">typed handler contracts</span></div><div class="card-body">` +
+    (nodes.length ? nodes.map(n => {
+      const inputs = n.inputs || [], outputs = n.outputs || [], routes = n.routes || [];
+      const kindCls = n.kind === "router" ? "amber" : (n.kind === "raw" ? "neutral" : "ok");
+      return `<details class="node span-card" style="margin-bottom:8px" open><summary>` +
+        `<span class="caret">▸</span><span class="nid">${esc(n.name)}</span>` +
+        `<span class="badge ${kindCls}"><span class="dot"></span>${esc(n.kind || "node")}</span>` +
+        (routes.length ? routes.map(r => `<span class="step-chip">route <b>${esc(r)}</b></span>`).join("") : "") +
+        `<span class="span-nested-count">${inputs.length} in · ${outputs.length} out</span></summary>` +
+        `<div class="node-body"><div class="span-artifacts">` +
+        `<div class="artifact-block"><h3>Inputs</h3>` +
+        (inputs.length ? inputs.map(i => `<div class="field-row" style="grid-template-columns:130px 1fr"><div class="fk"><code>${esc(i.parameter)}</code></div><div class="fv">` +
+          typeChip(i.type) + ` <span class="faint">${esc(i.kind)}</span>` +
+          (i.channel ? ` <span class="step-chip">channel <b>${esc(i.channel)}</b></span>` : "") +
+          (i.resource ? ` <span class="step-chip">resource <b>${esc(i.resource)}</b></span>` : "") +
+          (i.provider ? ` <span class="step-chip">provider <b>${esc(i.provider)}</b></span>` : "") +
+          (i.optional ? ` <span class="badge neutral">optional</span>` : "") +
+          `</div></div>`).join("") : '<span class="faint">—</span>') +
+        `</div><div class="artifact-block"><h3>Outputs</h3>` +
+        (outputs.length ? outputs.map(o => `<div class="field-row" style="grid-template-columns:130px 1fr"><div class="fk"><span class="step-chip">channel <b>${esc(o.channel)}</b></span></div><div class="fv">${typeChip(o.type)} ${o.collection ? '<span class="badge neutral">list</span>' : ""}</div></div>`).join("") : '<span class="faint">—</span>') +
+        `</div></div></div></details>`;
+    }).join("") : '<div class="empty">No nodes yet.</div>') + `</div></div>`;
+
+  html += `<div class="card"><div class="card-head"><h2>Edges &amp; routes</h2></div><div class="card-body">` +
+    (edges.length ? `<div class="table-wrap"><table><thead><tr><th>from</th><th>to</th></tr></thead><tbody>` +
+      edges.map(e => `<tr><td><code>${esc(e.source)}</code></td><td><code>${esc(e.target)}</code></td></tr>`).join("") +
+      `</tbody></table></div>` : '<span class="faint">No edges yet.</span>') +
+    (branches.length ? `<h3 style="font-size:12px;margin:14px 0 6px;color:var(--muted)">Conditional branches</h3>` +
+      branches.map(b => `<div class="field-row" style="grid-template-columns:160px 1fr"><div class="fk"><code>${esc(b.source)}</code></div><div class="fv">` +
+        ((b.routes || []).map(r => `<span class="step-chip">route <b>${esc(r)}</b></span>`).join(" ") || '<span class="faint">dynamic routes</span>') + `</div></div>`).join("") : "") +
+    `</div></div>`;
+
+  html += `<div class="card"><div class="card-head"><h2>Resources &amp; dependencies</h2><span class="hint">values and factories registered on this graph</span></div><div class="card-body">` +
+    (resources.length ? `<div class="table-wrap"><table><thead><tr><th>key</th><th>kind</th></tr></thead><tbody>` +
+      resources.map(r => `<tr><td><code>${esc(r.key)}</code></td><td><span class="badge ${r.kind === "factory" ? "amber" : "neutral"}">${esc(r.kind)}</span></td></tr>`).join("") +
+      `</tbody></table></div>` : '<span class="faint">No registered resources.</span>') + `</div></div>`;
+  el.innerHTML = html;
+}
+async function load() {
+  try {
+    const res = await fetch(BASE + "/api/contracts");
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    render(await res.json());
+  } catch (err) {
+    $("content").innerHTML = `<div class="card"><div class="empty">Could not load contracts — ${esc(err && err.message ? err.message : err)}</div></div>`;
+  }
+}
+initShell();
+load();
+$("refresh").addEventListener("click", load);
+</script>
+</body>
+</html>

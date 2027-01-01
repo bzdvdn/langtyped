@@ -97,6 +97,17 @@ langtyped-dashboard --db langtyped_traces.db --port 8000 \
   --prune-days 30 --keep-last 1000 --username admin --password secret
 ```
 
+Contracts & dev CLI:
+
+```bash
+langtyped contracts app:tg --json
+langtyped dev app:tg --port 8000 --reload
+```
+
+`langtyped dev` serves `/contracts/` (state schema, typed nodes/edges/DI),
+`/traces`, `/sessions` and `/hitl`, and redirects `/` to `/contracts/` for a
+`TypedGraph`; pass an ASGI/FastAPI app to serve it directly.
+
 Trace-to-eval CLI:
 
 ```bash
@@ -109,7 +120,9 @@ It converts a saved trace into an `EvalCase` (or updates an existing dataset).
 Routes:
 
 - UI: `/traces` (list/filter/sort), `/traces/{id}` (shareable deep link),
-  `/sessions` (sessions grouped from trace `session_id`/`thread_id`).
+  `/sessions` (sessions grouped from trace `session_id`/`thread_id`),
+  `/contracts/` (graph schema/contracts from `contracts=` or
+  `assistant.typed_graph`), `/hitl`.
   The trace detail `Work` tree renders typed I/O chips (`on … → out …`) and
   `step` badges: `typed_node` records input/output type names and
   `input_fields` from annotations in span metadata, nested LLM/tool spans
@@ -132,6 +145,9 @@ Routes:
   the vocabulary.
 - Sessions: `GET /api/sessions` (search + pagination) and
   `DELETE /api/sessions/{session_id}` (deletes all session traces).
+- Contracts: `GET /api/contracts` returns `{available, name, fields,
+  input_schema, output_schema, nodes, edges, branches, resources, provenance,
+  outbox}` from the connected `TypedGraph`.
 - HITL inbox: `GET /api/hitl?session_id=` returns pending questions
   (`{items, total, available}`) from the connected `ChatAssistant`; the `/hitl`
   page lists kind/session/thread/request/message and is linked in the sidebar.

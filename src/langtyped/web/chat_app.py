@@ -39,6 +39,7 @@ def create_chat_app(
     knowledge_prefix: str = "",
     extra_routers: Sequence[Any] | None = None,
     on_close: Callable[[], Any] | None = None,
+    contracts: Any | None = None,
 ) -> FastAPI:
     """Compose a standard FastAPI app around a :class:`ChatAssistant`.
 
@@ -84,6 +85,9 @@ def create_chat_app(
             prefix=trace_prefix,
             columns=trace_columns,
             assistant=assistant,
+            contracts=contracts
+            if contracts is not None
+            else getattr(assistant, "typed_graph", None),
         )
     )
     if knowledge is not None:

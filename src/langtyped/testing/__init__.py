@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .client import GraphTestClient
 from .faults import (
     FaultyChatModel,
     FaultyTool,
@@ -23,6 +24,7 @@ from .scenarios import (
 __all__ = [
     "FaultyChatModel",
     "FaultyTool",
+    "GraphTestClient",
     "Scenario",
     "ScenarioFailure",
     "ScenarioReport",
