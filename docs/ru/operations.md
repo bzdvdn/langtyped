@@ -131,17 +131,24 @@ langtyped-eval case-from-trace --db langtyped_traces.db --trace-id "$ID" \
   типов и `input_fields` из аннотаций в metadata спана, вложенные LLM/tool
   спаны наследуют `step`, а ручные `span()` подставляют runtime-имена
   Pydantic/enum типов. Старые трейсы без этой metadata по-прежнему
-  показывают имена шагов и payload'ы.
+  показывают имена шагов и payload'ы. Кнопка `timeline` в заголовке `Work`
+  включает/скрывает опциональный waterfall длительностей (по умолчанию скрыт),
+  не меняя простую полноширинную раскладку карточек.
 - Read API: `GET /api/traces` возвращает `{items, total, limit, offset,
-  stats}` с фильтрами `q`, `status`, `name`, `kind`, `tag`, `thread_id`,
-  `session_id`, сортировкой `sort` (`started_at`, `finished_at`,
-  `duration_ms`, `name`, `status`, `span_count`), `order`, `limit` (≤ 500) и
-  `offset`. `stats` агрегирует подходящие трейсы/спаны: статусы, duration/avg,
-  число спанов, LLM/tool спаны, токены и `cost_usd`.
-  `GET /api/traces/{id}?span_limit=&span_offset=` пагинирует спаны (по
-  умолчанию 500, максимум 5000) и отдаёт `span_total`; `GET
+  next_cursor, stats}` с фильтрами `q`, `status`, `name`, `kind`, `tag`,
+  `thread_id`, `session_id`, сортировкой `sort` (`started_at`, `finished_at`,
+  `duration_ms`, `name`, `status`, `span_count`), `order`, `limit` (≤ 500),
+  `offset` и keyset `cursor` (передайте `next_cursor` для следующей страницы).
+  Поиск `q` использует индексы SQLite FTS5 или Postgres `tsvector`
+  (fallback `LIKE`, если FTS недоступен). `stats` агрегирует подходящие
+  трейсы/спаны: статусы, duration/avg, число спанов, LLM/tool спаны, токены и
+  `cost_usd`. `GET /api/traces/{id}?span_limit=&span_offset=` пагинирует спаны
+  (по умолчанию 500, максимум 5000) и отдаёт `span_total`; `GET
   /api/traces/export` скачивает отфильтрованные полные трейсы JSON (лимит
-  `export_limit`, по умолчанию 500).
+  `export_limit`, по умолчанию 500). `GET /api/traces/compare?ids=a,b`
+  возвращает 2–4 полных трейса для сравнения; `GET /api/facets` — счётчики
+  статусов/видов/тегов; `GET/POST /api/saved-views` и `DELETE
+  /api/saved-views/{id}` сохраняют именованные фильтры.
 - Review-аннотации: `GET/POST /api/traces/{id}/tags` и `DELETE
   /api/traces/{id}/tags/{tag}` сохраняют теги + заметки ревьюера в SQLite
   (каскадно удаляются с трейсом); `POST /api/traces/tags` и
@@ -150,8 +157,12 @@ langtyped-eval case-from-trace --db langtyped_traces.db --trace-id "$ID" \
 - Сессии: `GET /api/sessions` (поиск + пагинация) и
   `DELETE /api/sessions/{session_id}` (удаляет все трейсы сессии).
 - Contracts: `GET /api/contracts` возвращает `{available, name, fields,
-  input_schema, output_schema, nodes, edges, branches, resources, provenance,
-  outbox}` подключённого `TypedGraph`.
+  input_schema, output_schema, types, nodes, edges, branches, resources,
+  provenance, outbox}` подключённого `TypedGraph`. `types` сопоставляет имена
+  типов с `{name, kind, module, fields, schema, values?, error?}` для
+  Pydantic-моделей, `TypedDict`, dataclass и enum (включая вложенные типы,
+  required/default/description). Страница `/contracts/` по клику на type-chip
+  открывает инспектор (`Fields` / `JSON Schema` / `Used by`).
 - HITL-инбокс: `GET /api/hitl?session_id=` возвращает неотвеченные вопросы
   (`{items, total, available}`) подключённого `ChatAssistant`; страница `/hitl`
   показывает kind/session/thread/request/message и доступна из sidebar.

@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import json
 import math
+import re
 import sqlite3
 import threading
 import time
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -55,6 +57,35 @@ _SORT_COLUMNS = {
     "status": "t.status",
     "span_count": "(SELECT COUNT(*) FROM spans s WHERE s.trace_id = t.id)",
 }
+
+
+def _encode_cursor(payload: Mapping[str, Any]) -> str:
+    raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+    return base64.urlsafe_b64encode(raw.encode("utf-8")).decode("ascii").rstrip("=")
+
+
+def _decode_cursor(cursor: str) -> dict[str, Any]:
+    if not isinstance(cursor, str) or not cursor.strip():
+        raise ValueError("invalid cursor")
+    padded = cursor + "=" * (-len(cursor) % 4)
+    try:
+        decoded = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")))
+    except (ValueError, UnicodeEncodeError, json.JSONDecodeError) as exc:
+        raise ValueError("invalid cursor") from exc
+    if not isinstance(decoded, dict):
+        raise ValueError("invalid cursor")
+    return decoded
+
+
+def _search_terms(text: str) -> list[str]:
+    return re.findall(r"\w+", text, flags=re.UNICODE)
+
+
+def _fts_query(text: str) -> str:
+    terms = _search_terms(text)
+    if not terms:
+        return ""
+    return " AND ".join(f'"{term}"*' for term in terms)
 
 
 class TraceStore:
@@ -128,9 +159,86 @@ class TraceStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_trace_tags_tag
                     ON trace_tags(tag);
+                CREATE TABLE IF NOT EXISTS saved_views (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    params_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_saved_views_updated
+                    ON saved_views(updated_at DESC);
                 """
             )
             self._conn.commit()
+            self._fts = False
+            with contextlib.suppress(sqlite3.OperationalError):
+                self._conn.execute(
+                    "CREATE VIRTUAL TABLE IF NOT EXISTS trace_search USING fts5("
+                    "trace_id UNINDEXED, name, error, input, output, metadata, spans)"
+                )
+                self._fts = True
+            if self._fts:
+                self._sync_search_index_locked()
+                self._conn.commit()
+
+    def _sync_search_index_locked(self) -> None:
+        if not self._fts:
+            return
+        trace_count = self._conn.execute("SELECT COUNT(*) FROM traces").fetchone()[0]
+        search_count = self._conn.execute(
+            "SELECT COUNT(*) FROM trace_search"
+        ).fetchone()[0]
+        if int(trace_count) == int(search_count):
+            return
+        self._conn.execute("DELETE FROM trace_search")
+        rows = self._conn.execute("SELECT id FROM traces ORDER BY rowid ASC").fetchall()
+        for row in rows:
+            self._refresh_search_locked(str(row["id"]))
+
+    def _refresh_search_locked(self, trace_id: str) -> None:
+        if not self._fts:
+            return
+        self._conn.execute("DELETE FROM trace_search WHERE trace_id = ?", (trace_id,))
+        row = self._conn.execute(
+            "SELECT name, error, input_json, output_json, metadata_json "
+            "FROM traces WHERE id = ?",
+            (trace_id,),
+        ).fetchone()
+        if row is None:
+            return
+        span_rows = self._conn.execute(
+            "SELECT name, error, input_json, output_json, metadata_json "
+            "FROM spans WHERE trace_id = ? ORDER BY started_at ASC, rowid ASC",
+            (trace_id,),
+        ).fetchall()
+        spans_text = " ".join(
+            " ".join(
+                str(value or "")
+                for value in (
+                    span["name"],
+                    span["error"],
+                    span["input_json"],
+                    span["output_json"],
+                    span["metadata_json"],
+                )
+            )
+            for span in span_rows
+        )
+        self._conn.execute(
+            "INSERT INTO trace_search "
+            "(trace_id, name, error, input, output, metadata, spans) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                trace_id,
+                str(row["name"] or ""),
+                str(row["error"] or ""),
+                str(row["input_json"] or ""),
+                str(row["output_json"] or ""),
+                str(row["metadata_json"] or ""),
+                spans_text,
+            ),
+        )
 
     # ------------------------------------------------------------------ writes
     def create_trace(
@@ -159,6 +267,7 @@ class TraceStore:
                     dumps_payload(metadata or {}, max_chars=max_payload_chars),
                 ),
             )
+            self._refresh_search_locked(trace_id)
             self._conn.commit()
         return trace_id
 
@@ -196,6 +305,7 @@ class TraceStore:
                     trace_id,
                 ),
             )
+            self._refresh_search_locked(trace_id)
             self._conn.commit()
 
     def add_span(
@@ -239,11 +349,16 @@ class TraceStore:
                     dumps_payload(metadata or {}, max_chars=max_payload_chars),
                 ),
             )
+            self._refresh_search_locked(trace_id)
             self._conn.commit()
         return span_id
 
     def delete_trace(self, trace_id: str) -> bool:
         with self._lock:
+            if self._fts:
+                self._conn.execute(
+                    "DELETE FROM trace_search WHERE trace_id = ?", (trace_id,)
+                )
             cursor = self._conn.execute("DELETE FROM traces WHERE id = ?", (trace_id,))
             self._conn.commit()
             return cursor.rowcount > 0
@@ -285,6 +400,12 @@ class TraceStore:
             delete_ids = [str(row["id"]) for row in rows if row["id"] not in keep]
             if not delete_ids:
                 return 0
+            if self._fts:
+                placeholders = ",".join("?" for _ in delete_ids)
+                self._conn.execute(
+                    f"DELETE FROM trace_search WHERE trace_id IN ({placeholders})",
+                    tuple(delete_ids),
+                )
             self._conn.executemany(
                 "DELETE FROM traces WHERE id = ?",
                 [(trace_id,) for trace_id in delete_ids],
@@ -298,6 +419,7 @@ class TraceStore:
         limit: int = 50,
         *,
         offset: int = 0,
+        cursor: str | None = None,
         status: str | None = None,
         name: str | None = None,
         query: str | None = None,
@@ -312,6 +434,7 @@ class TraceStore:
         result = self.query_traces(
             limit=limit,
             offset=offset,
+            cursor=cursor,
             status=status,
             name=name,
             query=query,
@@ -325,8 +448,8 @@ class TraceStore:
         )
         return cast("list[dict[str, Any]]", result["items"])
 
-    @staticmethod
     def _trace_filter(
+        self,
         *,
         status: str | None = None,
         name: str | None = None,
@@ -345,14 +468,22 @@ class TraceStore:
             clauses.append("t.name LIKE ?")
             params.append(f"%{name}%")
         if query:
-            like = f"%{query}%"
-            clauses.append(
-                "(t.name LIKE ? OR t.input_json LIKE ? OR t.output_json LIKE ? "
-                "OR t.error LIKE ? OR EXISTS ("
-                "SELECT 1 FROM spans sq WHERE sq.trace_id = t.id "
-                "AND (sq.name LIKE ? OR sq.error LIKE ?)))"
-            )
-            params.extend([like, like, like, like, like, like])
+            fts = _fts_query(query) if self._fts else ""
+            if fts:
+                clauses.append(
+                    "t.id IN (SELECT trace_id FROM trace_search "
+                    "WHERE trace_search MATCH ?)"
+                )
+                params.append(fts)
+            else:
+                like = f"%{query}%"
+                clauses.append(
+                    "(t.name LIKE ? OR t.input_json LIKE ? OR t.output_json LIKE ? "
+                    "OR t.error LIKE ? OR EXISTS ("
+                    "SELECT 1 FROM spans sq WHERE sq.trace_id = t.id "
+                    "AND (sq.name LIKE ? OR sq.error LIKE ?)))"
+                )
+                params.extend([like, like, like, like, like, like])
         if kind:
             clauses.append(
                 "EXISTS (SELECT 1 FROM spans s WHERE s.trace_id = t.id AND s.kind = ?)"
@@ -454,6 +585,7 @@ class TraceStore:
         limit: int = 50,
         *,
         offset: int = 0,
+        cursor: str | None = None,
         status: str | None = None,
         name: str | None = None,
         query: str | None = None,
@@ -467,8 +599,10 @@ class TraceStore:
     ) -> dict[str, Any]:
         """Paginated trace query with filters and aggregate stats.
 
-        Returns ``{"items", "total", "limit", "offset", "stats"}``. ``stats``
-        covers every trace matching the filters (not just the current page).
+        Returns ``{"items", "total", "limit", "offset", "stats", "next_cursor"}``.
+        ``offset`` and ``cursor`` (keyset pagination) are both supported; pass
+        the returned ``next_cursor`` to fetch the next page. ``stats`` covers
+        every trace matching the filters (not just the current page).
         """
         if limit < 1:
             raise ValueError("limit must be >= 1")
@@ -480,6 +614,19 @@ class TraceStore:
         sort_expr = _SORT_COLUMNS.get(sort)
         if sort_expr is None:
             raise ValueError(f"unsupported sort: {sort!r}")
+        cursor_value: Any = None
+        cursor_rowid: int | None = None
+        if cursor is not None:
+            decoded = _decode_cursor(cursor)
+            if decoded.get("s") != sort or decoded.get("o") != direction:
+                raise ValueError("cursor does not match sort/order")
+            if "r" not in decoded or "v" not in decoded:
+                raise ValueError("invalid cursor")
+            cursor_value = decoded["v"]
+            raw_rowid = decoded["r"]
+            if not isinstance(raw_rowid, int):
+                raise ValueError("invalid cursor")
+            cursor_rowid = raw_rowid
         where, params = self._trace_filter(
             status=status,
             name=name,
@@ -489,6 +636,13 @@ class TraceStore:
             session_id=session_id,
             tag=tag,
         )
+        row_where = where
+        row_params = list(params)
+        if cursor is not None:
+            op = "<" if direction == "desc" else ">"
+            key_clause = f"({sort_expr} {op} ? OR ({sort_expr} = ? AND t.rowid {op} ?))"
+            row_where = f"{where} AND {key_clause}" if where else f"WHERE {key_clause}"
+            row_params.extend([cursor_value, cursor_value, cursor_rowid])
         with self._lock:
             total_row = self._conn.execute(
                 f"SELECT COUNT(*) AS n FROM traces t {where}", params
@@ -502,14 +656,35 @@ class TraceStore:
                        (SELECT COUNT(*) FROM spans s WHERE s.trace_id = t.id) AS span_count,
                        (SELECT COUNT(*) FROM spans s WHERE s.trace_id = t.id AND s.kind = 'llm') AS llm_spans,
                        (SELECT COUNT(*) FROM spans s WHERE s.trace_id = t.id AND s.kind = 'tool') AS tool_spans,
-                       (SELECT {_TOKEN_SUM_SQL} FROM spans s WHERE s.trace_id = t.id) AS tokens
-                FROM traces t {where}
+                       (SELECT {_TOKEN_SUM_SQL} FROM spans s WHERE s.trace_id = t.id) AS tokens,
+                       {sort_expr} AS __sort_value,
+                       t.rowid AS __rowid
+                FROM traces t {row_where}
                 ORDER BY {sort_expr} {direction.upper()}, t.rowid {direction.upper()}
                 LIMIT ? OFFSET ?
                 """,
-                [*params, int(limit), int(offset)],
+                [*row_params, int(limit) + 1, 0 if cursor is not None else int(offset)],
             ).fetchall()
-            items = [dict(row) for row in rows]
+            raw_items = [dict(row) for row in rows]
+            has_more = len(raw_items) > int(limit)
+            raw_items = raw_items[: int(limit)]
+            next_cursor: str | None = None
+            if has_more and raw_items:
+                last = raw_items[-1]
+                next_cursor = _encode_cursor(
+                    {
+                        "s": sort,
+                        "o": direction,
+                        "v": last.get("__sort_value"),
+                        "r": int(last["__rowid"]),
+                    }
+                )
+            items: list[dict[str, Any]] = []
+            for raw_item in raw_items:
+                item = dict(raw_item)
+                item.pop("__sort_value", None)
+                item.pop("__rowid", None)
+                items.append(item)
             tags_by_trace = self._tags_for_traces([str(item["id"]) for item in items])
             for item in items:
                 item["tags"] = tags_by_trace.get(str(item["id"]), [])
@@ -524,6 +699,7 @@ class TraceStore:
             "total": total,
             "limit": int(limit),
             "offset": int(offset),
+            "next_cursor": next_cursor,
             "stats": stats,
         }
 
@@ -602,6 +778,11 @@ class TraceStore:
             if not ids:
                 return 0
             placeholders = ",".join("?" for _ in ids)
+            if self._fts:
+                self._conn.execute(
+                    f"DELETE FROM trace_search WHERE trace_id IN ({placeholders})",
+                    tuple(ids),
+                )
             self._conn.execute(
                 f"DELETE FROM traces WHERE id IN ({placeholders})", tuple(ids)
             )
@@ -696,6 +877,105 @@ class TraceStore:
                 "GROUP BY tag ORDER BY count DESC, tag ASC"
             ).fetchall()
         return [{"tag": str(row["tag"]), "count": int(row["count"])} for row in rows]
+
+    def facets(self) -> dict[str, Any]:
+        """Return global facet counts for the trace dashboard filters."""
+        with self._lock:
+            status_rows = self._conn.execute(
+                "SELECT status, COUNT(*) AS count FROM traces "
+                "GROUP BY status ORDER BY count DESC, status ASC"
+            ).fetchall()
+            kind_rows = self._conn.execute(
+                "SELECT kind, COUNT(*) AS count FROM spans "
+                "GROUP BY kind ORDER BY count DESC, kind ASC"
+            ).fetchall()
+            tags = self._conn.execute(
+                "SELECT tag, COUNT(*) AS count FROM trace_tags "
+                "GROUP BY tag ORDER BY count DESC, tag ASC"
+            ).fetchall()
+            total_row = self._conn.execute(
+                "SELECT COUNT(*) AS count FROM traces"
+            ).fetchone()
+        return {
+            "total": int(total_row["count"]) if total_row is not None else 0,
+            "statuses": [
+                {"value": str(row["status"]), "count": int(row["count"])}
+                for row in status_rows
+            ],
+            "kinds": [
+                {"value": str(row["kind"]), "count": int(row["count"])}
+                for row in kind_rows
+            ],
+            "tags": [
+                {"tag": str(row["tag"]), "count": int(row["count"])} for row in tags
+            ],
+        }
+
+    def save_saved_view(
+        self,
+        name: str,
+        params: Mapping[str, Any] | None = None,
+        *,
+        view_id: str | None = None,
+    ) -> dict[str, Any]:
+        clean = name.strip()
+        if not clean:
+            raise ValueError("saved view name must not be empty")
+        if len(clean) > 100:
+            raise ValueError("saved view name must be at most 100 characters")
+        view_params = dict(params or {})
+        now = now_iso()
+        vid = (view_id or "").strip() or uuid.uuid4().hex
+        encoded = json.dumps(view_params, ensure_ascii=False, default=str)
+        with self._lock:
+            existing = self._conn.execute(
+                "SELECT created_at FROM saved_views WHERE id = ?", (vid,)
+            ).fetchone()
+            created = str(existing["created_at"]) if existing is not None else now
+            self._conn.execute(
+                "INSERT INTO saved_views "
+                "(id, name, params_json, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT(id) DO UPDATE SET name=excluded.name, "
+                "params_json=excluded.params_json, updated_at=excluded.updated_at",
+                (vid, clean, encoded, created, now),
+            )
+            self._conn.commit()
+        return {
+            "id": vid,
+            "name": clean,
+            "params": view_params,
+            "created_at": created,
+            "updated_at": now,
+        }
+
+    def list_saved_views(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id, name, params_json, created_at, updated_at "
+                "FROM saved_views ORDER BY updated_at DESC, name ASC"
+            ).fetchall()
+        result: list[dict[str, Any]] = []
+        for row in rows:
+            params = _parse_json(row["params_json"])
+            result.append(
+                {
+                    "id": str(row["id"]),
+                    "name": str(row["name"]),
+                    "params": params if isinstance(params, dict) else {},
+                    "created_at": row["created_at"],
+                    "updated_at": row["updated_at"],
+                }
+            )
+        return result
+
+    def delete_saved_view(self, view_id: str) -> bool:
+        with self._lock:
+            cursor = self._conn.execute(
+                "DELETE FROM saved_views WHERE id = ?", (view_id,)
+            )
+            self._conn.commit()
+            return cursor.rowcount > 0
 
     def _load_trace_payloads(
         self, trace_ids: Sequence[str]

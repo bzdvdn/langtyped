@@ -64,6 +64,7 @@ class TypedGraph:
         )
         self._ignore_contracts: bool = False
         self._contracts_nodes: list[dict[str, Any]] = []
+        self._contract_types: dict[str, tuple[Any, ...]] = {}
         self._dispatchers: dict[str, Dispatcher] = {}
         self._default_dispatcher: Dispatcher | None = None
         if dispatchers:
@@ -115,6 +116,9 @@ class TypedGraph:
             item for item in self._contracts_nodes if item.get("name") != name
         ]
         self._contracts_nodes.append(data)
+        raw_types = getattr(wrapper, "__langtyped_contract_types__", ()) or ()
+        if isinstance(raw_types, tuple):
+            self._contract_types[name] = raw_types
 
     @overload
     def typed_node(
@@ -348,6 +352,8 @@ class TypedGraph:
         """JSON-safe contract description of schema, nodes, edges and DI."""
         from pydantic import TypeAdapter
 
+        from .contracts_schema import build_type_registry
+
         fields = schema_fields(self.state_schema)
         field_rows: list[dict[str, Any]] = []
         for name, field in fields.items():
@@ -355,6 +361,7 @@ class TypedGraph:
                 {
                     "name": name,
                     "type": type_label(field.element_type),
+                    "type_ref": type_label(field.element_type),
                     "collection": field.collection,
                     "internal": name in (PROVENANCE_CHANNEL, OUTBOX_CHANNEL),
                 }
@@ -440,6 +447,26 @@ class TypedGraph:
                         }
                     )
 
+        for node_data in node_map.values():
+            for key in ("inputs", "outputs"):
+                entries = node_data.get(key)
+                if not isinstance(entries, list):
+                    continue
+                for entry in entries:
+                    if isinstance(entry, dict) and isinstance(entry.get("type"), str):
+                        entry["type_ref"] = entry["type"]
+
+        type_roots: list[Any] = [
+            field.element_type
+            for name, field in fields.items()
+            if name not in (PROVENANCE_CHANNEL, OUTBOX_CHANNEL)
+        ]
+        if self.context_schema is not None:
+            type_roots.append(self.context_schema)
+        for node_types in self._contract_types.values():
+            type_roots.extend(node_types)
+        type_registry = build_type_registry(type_roots)
+
         resources: list[dict[str, Any]] = []
         for key in tuple(self.registry.keys()):
             factory = self.registry.factory_for(key)
@@ -467,6 +494,7 @@ class TypedGraph:
             "fields": field_rows,
             "input_schema": public_schema,
             "output_schema": public_schema,
+            "types": type_registry,
             "nodes": [node_map[name] for name in sorted(node_map)],
             "edges": edges,
             "branches": branches,

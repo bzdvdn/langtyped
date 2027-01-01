@@ -18,7 +18,7 @@ check_safety → route ─┬→ k8s_diagnose ──→ respond → ChatReply
                       └────────────────→ respond
 ```
 
-No real Kubernetes/GitLab/Ansible system is touched: `services.py` contains
+No real Kubernetes/GitLab/Ansible system is touched: `clients.py` contains
 simulated clients. Guardrails, RBAC, HITL, tracing, outbox and (when enabled)
 real LLM calls are real code.
 
@@ -110,12 +110,22 @@ it on each request. This is demo authentication, not identity proof; replace
 
 ```text
 devops/
-├── models.py       # UserMsg, Intent, K8sSnapshot, MergeRequests, PlayRecap, ...
-├── llm.py          # LangChain ChatOpenAI provider (DeepSeek/OpenRouter), .env loading, prompts
-├── services.py     # simulated clients (traced as tool spans), ReplyWriter, MemoryStore
-├── graph.py        # TypedGraph with guardrail/router/specialists/respond + outbox
-├── columns.py      # example TraceColumn config (Question/Intent/Tool/LLM/Reply)
-├── web.py          # FastAPI: chat/trace routers + /api/config, /api/users, /api/notes
+├── models.py       # typed artifacts only: UserMsg, Intent, K8sSnapshot, ...
+├── state.py        # OpsState (+ provenance/outbox channels)
+├── policy.py       # demo users, roles/capabilities, authorize_intent
+├── prompts.py      # optional LLM router/rewrite prompts
+├── routing.py      # guardrail, deterministic router + LLM fallback, pick_branch
+├── specialists.py  # typed nodes: k8s_diagnose/restart, gitlab_list, ansible_run, respond
+├── clients.py      # simulated K8s/GitLab/Ansible clients (traced as tool spans)
+├── memory.py       # MemoryStore + outbox dispatcher
+├── replies.py      # ReplyWriter: verified drafts + optional LLM rewrite
+├── graph.py        # TypedGraph wiring only (resources, nodes, edges)
+├── assistant.py    # domain assembly: build_components (graph + context + ChatAssistant)
+├── llm/
+│   ├── config.py   # .env/provider resolution, LLMConfig
+│   └── client.py   # LangChain ChatOpenAI wrapper, intent/reply methods
+├── columns.py      # TraceColumn config (Question/Intent/Tool/LLM/Reply)
+├── web.py          # FastAPI transport: chat/trace routers, app routes, CLI
 ├── web/index.html  # app-specific chat UI (stages, HITL cards, memory, traces)
 ├── demo.py         # transport-free ChatAssistant walkthrough (--live for LLM)
 ├── .env.example    # DeepSeek / OpenRouter key template

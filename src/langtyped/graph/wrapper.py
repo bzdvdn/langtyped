@@ -290,6 +290,20 @@ def _node_span_metadata(plan: NodePlan) -> dict[str, Any]:
     return metadata
 
 
+def node_contract_types(plan: NodePlan) -> tuple[Any, ...]:
+    """Actual input/output annotation types for contracts structure lookup."""
+    found: list[Any] = []
+    for param in plan.spec.params:
+        element_type = param.element_type
+        if element_type is not None and element_type not in found:
+            found.append(element_type)
+    for binding in plan.output_bindings:
+        element_type = binding.output.element_type
+        if element_type is not None and element_type not in found:
+            found.append(element_type)
+    return tuple(found)
+
+
 def _resource_label(key: Any) -> str:
     if isinstance(key, ResourceKey):
         return f"ResourceKey({key.name!r})"
@@ -565,7 +579,8 @@ def build_typed_node(
     )
     wrapper_any: Any = wrapper
     wrapper_any.__langtyped_contract__ = node_contract_metadata(plan)
+    wrapper_any.__langtyped_contract_types__ = node_contract_types(plan)
     return wrapper
 
 
-__all__ = ["build_typed_node", "node_contract_metadata"]
+__all__ = ["build_typed_node", "node_contract_metadata", "node_contract_types"]

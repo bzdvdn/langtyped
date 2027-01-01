@@ -6,13 +6,20 @@ import json
 import math
 import re
 import threading
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 from .columns import TraceColumn, extract_columns
 from .serialize import dumps_payload
-from .store import TraceStore, _parse_json, now_iso
+from .store import (
+    TraceStore,
+    _decode_cursor,
+    _encode_cursor,
+    _parse_json,
+    _search_terms,
+    now_iso,
+)
 
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -178,6 +185,42 @@ class PostgresTraceStore:
                 f"CREATE INDEX IF NOT EXISTS "
                 f'"{self.table_prefix}idx_trace_tags_tag" '
                 f"ON {self._tags}(tag)"
+            )
+            cur.execute(
+                f"""
+                    CREATE TABLE IF NOT EXISTS {self._table("saved_views")} (
+                        id TEXT PRIMARY KEY,
+                        name TEXT NOT NULL,
+                        params_json JSONB NOT NULL DEFAULT '{{}}'::jsonb,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    )
+                    """
+            )
+            cur.execute(
+                f"CREATE INDEX IF NOT EXISTS "
+                f'"{self.table_prefix}idx_saved_views_updated" '
+                f"ON {self._table('saved_views')}(updated_at DESC)"
+            )
+            search_expr = (
+                "to_tsvector('simple', "
+                "coalesce({alias}name,'') || ' ' || "
+                "coalesce({alias}error,'') || ' ' || "
+                "coalesce({alias}input_json::text,'') || ' ' || "
+                "coalesce({alias}output_json::text,'') || ' ' || "
+                "coalesce({alias}metadata_json::text,''))"
+            )
+            cur.execute(
+                f"CREATE INDEX IF NOT EXISTS "
+                f'"{self.table_prefix}idx_traces_search" '
+                f"ON {self._traces} USING GIN "
+                f"({search_expr.format(alias='')})"
+            )
+            cur.execute(
+                f"CREATE INDEX IF NOT EXISTS "
+                f'"{self.table_prefix}idx_spans_search" '
+                f"ON {self._spans} USING GIN "
+                f"({search_expr.format(alias='')})"
             )
 
     # ------------------------------------------------------------------ writes
@@ -346,6 +389,7 @@ class PostgresTraceStore:
         limit: int = 50,
         *,
         offset: int = 0,
+        cursor: str | None = None,
         status: str | None = None,
         name: str | None = None,
         query: str | None = None,
@@ -360,6 +404,7 @@ class PostgresTraceStore:
         result = self.query_traces(
             limit=limit,
             offset=offset,
+            cursor=cursor,
             status=status,
             name=name,
             query=query,
@@ -393,14 +438,38 @@ class PostgresTraceStore:
             clauses.append("t.name ILIKE %s")
             params.append(f"%{name}%")
         if query:
-            like = f"%{query}%"
-            clauses.append(
-                "(t.name ILIKE %s OR t.input_json::text ILIKE %s "
-                "OR t.output_json::text ILIKE %s OR t.error ILIKE %s OR EXISTS ("
-                f"SELECT 1 FROM {self._spans} sq WHERE sq.trace_id = t.id "
-                "AND (sq.name ILIKE %s OR sq.error ILIKE %s)))"
-            )
-            params.extend([like, like, like, like, like, like])
+            terms = _search_terms(query)
+            if terms:
+                tsquery = " & ".join(f"{term}:*" for term in terms)
+                trace_doc = (
+                    "to_tsvector('simple', "
+                    "coalesce(t.name,'') || ' ' || coalesce(t.error,'') || ' ' || "
+                    "coalesce(t.input_json::text,'') || ' ' || "
+                    "coalesce(t.output_json::text,'') || ' ' || "
+                    "coalesce(t.metadata_json::text,''))"
+                )
+                span_doc = (
+                    "to_tsvector('simple', "
+                    "coalesce(sq.name,'') || ' ' || coalesce(sq.error,'') || ' ' || "
+                    "coalesce(sq.input_json::text,'') || ' ' || "
+                    "coalesce(sq.output_json::text,'') || ' ' || "
+                    "coalesce(sq.metadata_json::text,''))"
+                )
+                clauses.append(
+                    f"({trace_doc} @@ to_tsquery('simple', %s) OR EXISTS ("
+                    f"SELECT 1 FROM {self._spans} sq WHERE sq.trace_id = t.id "
+                    f"AND {span_doc} @@ to_tsquery('simple', %s)))"
+                )
+                params.extend([tsquery, tsquery])
+            else:
+                like = f"%{query}%"
+                clauses.append(
+                    "(t.name ILIKE %s OR t.input_json::text ILIKE %s "
+                    "OR t.output_json::text ILIKE %s OR t.error ILIKE %s OR EXISTS ("
+                    f"SELECT 1 FROM {self._spans} sq WHERE sq.trace_id = t.id "
+                    "AND (sq.name ILIKE %s OR sq.error ILIKE %s)))"
+                )
+                params.extend([like, like, like, like, like, like])
         if kind:
             clauses.append(
                 f"EXISTS (SELECT 1 FROM {self._spans} s WHERE s.trace_id = t.id AND s.kind = %s)"
@@ -495,6 +564,7 @@ class PostgresTraceStore:
         limit: int = 50,
         *,
         offset: int = 0,
+        cursor: str | None = None,
         status: str | None = None,
         name: str | None = None,
         query: str | None = None,
@@ -506,8 +576,6 @@ class PostgresTraceStore:
         order: str = "desc",
         columns: Sequence[TraceColumn] | None = None,
     ) -> dict[str, Any]:
-        from .store import _SORT_COLUMNS
-
         if limit < 1:
             raise ValueError("limit must be >= 1")
         if offset < 0:
@@ -515,9 +583,32 @@ class PostgresTraceStore:
         direction = order.lower()
         if direction not in {"asc", "desc"}:
             raise ValueError("order must be 'asc' or 'desc'")
-        sort_expr = _SORT_COLUMNS.get(sort)
+        sort_columns = {
+            "started_at": "t.started_at",
+            "finished_at": "COALESCE(t.finished_at, t.started_at)",
+            "duration_ms": "COALESCE(t.duration_ms, 0)",
+            "name": "t.name",
+            "status": "t.status",
+            "span_count": (
+                f"(SELECT COUNT(*) FROM {self._spans} s WHERE s.trace_id = t.id)"
+            ),
+        }
+        sort_expr = sort_columns.get(sort)
         if sort_expr is None:
             raise ValueError(f"unsupported sort: {sort!r}")
+        cursor_value: Any = None
+        cursor_id: str | None = None
+        if cursor is not None:
+            decoded = _decode_cursor(cursor)
+            if decoded.get("s") != sort or decoded.get("o") != direction:
+                raise ValueError("cursor does not match sort/order")
+            if "id" not in decoded or "v" not in decoded:
+                raise ValueError("invalid cursor")
+            cursor_value = decoded["v"]
+            raw_id = decoded["id"]
+            if not isinstance(raw_id, str):
+                raise ValueError("invalid cursor")
+            cursor_id = raw_id
         where, params = self._trace_filter(
             status=status,
             name=name,
@@ -527,6 +618,13 @@ class PostgresTraceStore:
             session_id=session_id,
             tag=tag,
         )
+        row_where = where
+        row_params = list(params)
+        if cursor is not None:
+            op = "<" if direction == "desc" else ">"
+            key_clause = f"({sort_expr} {op} %s OR ({sort_expr} = %s AND t.id {op} %s))"
+            row_where = f"{where} AND {key_clause}" if where else f"WHERE {key_clause}"
+            row_params.extend([cursor_value, cursor_value, cursor_id])
         with self._lock:
             total_row = self._conn.execute(
                 f"SELECT COUNT(*) AS n FROM {self._traces} t {where}", params
@@ -540,14 +638,39 @@ class PostgresTraceStore:
                        (SELECT COUNT(*) FROM {self._spans} s WHERE s.trace_id = t.id) AS span_count,
                        (SELECT COUNT(*) FROM {self._spans} s WHERE s.trace_id = t.id AND s.kind = 'llm') AS llm_spans,
                        (SELECT COUNT(*) FROM {self._spans} s WHERE s.trace_id = t.id AND s.kind = 'tool') AS tool_spans,
-                       (SELECT {_TOKEN_SUM_PG} FROM {self._spans} sp WHERE sp.trace_id = t.id) AS tokens
-                FROM {self._traces} t {where}
+                       (SELECT {_TOKEN_SUM_PG} FROM {self._spans} sp WHERE sp.trace_id = t.id) AS tokens,
+                       {sort_expr} AS __sort_value,
+                       t.id AS __sort_id
+                FROM {self._traces} t {row_where}
                 ORDER BY {sort_expr} {direction.upper()}, t.id {direction.upper()}
                 LIMIT %s OFFSET %s
                 """,
-                [*params, int(limit), int(offset)],
+                [
+                    *row_params,
+                    int(limit) + 1,
+                    0 if cursor is not None else int(offset),
+                ],
             ).fetchall()
-            items = [dict(row) for row in rows]
+            raw_items = [dict(row) for row in rows]
+            has_more = len(raw_items) > int(limit)
+            raw_items = raw_items[: int(limit)]
+            next_cursor: str | None = None
+            if has_more and raw_items:
+                last = raw_items[-1]
+                next_cursor = _encode_cursor(
+                    {
+                        "s": sort,
+                        "o": direction,
+                        "v": last.get("__sort_value"),
+                        "id": str(last.get("__sort_id")),
+                    }
+                )
+            items: list[dict[str, Any]] = []
+            for raw_item in raw_items:
+                item = dict(raw_item)
+                item.pop("__sort_value", None)
+                item.pop("__sort_id", None)
+                items.append(item)
             tags_by_trace = self._tags_for_traces([str(item["id"]) for item in items])
             for item in items:
                 item["tags"] = tags_by_trace.get(str(item["id"]), [])
@@ -562,6 +685,7 @@ class PostgresTraceStore:
             "total": total,
             "limit": int(limit),
             "offset": int(offset),
+            "next_cursor": next_cursor,
             "stats": stats,
         }
 
@@ -713,6 +837,106 @@ class PostgresTraceStore:
                 "GROUP BY tag ORDER BY count DESC, tag ASC"
             ).fetchall()
         return [{"tag": str(row["tag"]), "count": int(row["count"])} for row in rows]
+
+    def facets(self) -> dict[str, Any]:
+        with self._lock:
+            status_rows = self._conn.execute(
+                f"SELECT status, COUNT(*) AS count FROM {self._traces} "
+                "GROUP BY status ORDER BY count DESC, status ASC"
+            ).fetchall()
+            kind_rows = self._conn.execute(
+                f"SELECT kind, COUNT(*) AS count FROM {self._spans} "
+                "GROUP BY kind ORDER BY count DESC, kind ASC"
+            ).fetchall()
+            tags = self._conn.execute(
+                f"SELECT tag, COUNT(*) AS count FROM {self._tags} "
+                "GROUP BY tag ORDER BY count DESC, tag ASC"
+            ).fetchall()
+            total_row = self._conn.execute(
+                f"SELECT COUNT(*) AS count FROM {self._traces}"
+            ).fetchone()
+        return {
+            "total": int(total_row["count"]) if total_row is not None else 0,
+            "statuses": [
+                {"value": str(row["status"]), "count": int(row["count"])}
+                for row in status_rows
+            ],
+            "kinds": [
+                {"value": str(row["kind"]), "count": int(row["count"])}
+                for row in kind_rows
+            ],
+            "tags": [
+                {"tag": str(row["tag"]), "count": int(row["count"])} for row in tags
+            ],
+        }
+
+    def save_saved_view(
+        self,
+        name: str,
+        params: Mapping[str, Any] | None = None,
+        *,
+        view_id: str | None = None,
+    ) -> dict[str, Any]:
+        import uuid
+
+        clean = name.strip()
+        if not clean:
+            raise ValueError("saved view name must not be empty")
+        if len(clean) > 100:
+            raise ValueError("saved view name must be at most 100 characters")
+        view_params = dict(params or {})
+        now = now_iso()
+        vid = (view_id or "").strip() or uuid.uuid4().hex
+        table = self._table("saved_views")
+        with self._lock:
+            existing = self._conn.execute(
+                f"SELECT created_at FROM {table} WHERE id = %s", (vid,)
+            ).fetchone()
+            created = str(existing["created_at"]) if existing is not None else now
+            self._conn.execute(
+                f"INSERT INTO {table} "
+                "(id, name, params_json, created_at, updated_at) "
+                "VALUES (%s, %s, %s, %s, %s) "
+                "ON CONFLICT (id) DO UPDATE SET name=excluded.name, "
+                "params_json=excluded.params_json, updated_at=excluded.updated_at",
+                (vid, clean, _jsonb(view_params, max_chars=20000), created, now),
+            )
+        return {
+            "id": vid,
+            "name": clean,
+            "params": view_params,
+            "created_at": created,
+            "updated_at": now,
+        }
+
+    def list_saved_views(self) -> list[dict[str, Any]]:
+        table = self._table("saved_views")
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT id, name, params_json, created_at, updated_at "
+                f"FROM {table} ORDER BY updated_at DESC, name ASC"
+            ).fetchall()
+        result: list[dict[str, Any]] = []
+        for row in rows:
+            params = _parse_json(row["params_json"])
+            result.append(
+                {
+                    "id": str(row["id"]),
+                    "name": str(row["name"]),
+                    "params": params if isinstance(params, dict) else {},
+                    "created_at": row["created_at"],
+                    "updated_at": row["updated_at"],
+                }
+            )
+        return result
+
+    def delete_saved_view(self, view_id: str) -> bool:
+        table = self._table("saved_views")
+        with self._lock:
+            cursor = self._conn.execute(
+                f"DELETE FROM {table} WHERE id = %s", (view_id,)
+            )
+            return bool(cursor.rowcount and cursor.rowcount > 0)
 
     def _load_trace_payloads(
         self, trace_ids: Sequence[str]

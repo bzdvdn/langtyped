@@ -1,4 +1,4 @@
-"""FastAPI app for the DevOps assistant example."""
+"""FastAPI transport for the DevOps assistant example."""
 
 from __future__ import annotations
 
@@ -10,50 +10,15 @@ from typing import Any
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
 
-from langtyped.chat import ChatAssistant, ChatTurn
 from langtyped.web import create_chat_router, create_trace_router
 from langtyped.web.common import install_security_headers
 
+from .assistant import build_components
 from .columns import DEVOPS_TRACE_COLUMNS
-from .graph import build_ops_typed_graph
-from .llm import LLMClient, resolve_llm_config
-from .models import OpsContext, UserMsg
-from .services import USERS, MemoryStore
+from .llm import LLMClient
+from .policy import USERS
 
 WEB_DIR = Path(__file__).parent / "web"
-
-
-def build_components(
-    trace_store: str = ":memory:",
-    *,
-    offline: bool = False,
-    llm: LLMClient | None = None,
-    env_file: str | Path | None = None,
-) -> tuple[ChatAssistant, MemoryStore, LLMClient]:
-    memory = MemoryStore()
-    if llm is None:
-        config = None if offline else resolve_llm_config(env_file=env_file)
-        llm = LLMClient(config)
-    typed_graph = build_ops_typed_graph(memory, llm)
-
-    def build_context(turn: ChatTurn) -> OpsContext:
-        user = str((turn.request or {}).get("user", "admin1"))
-        return OpsContext(user=USERS[user])
-
-    assistant = ChatAssistant.from_typed_graph(
-        typed_graph,
-        input_builder=lambda turn: {
-            "message": UserMsg(
-                text=turn.message,
-                session_id=turn.session_id,
-                turn_id=turn.turn_id,
-            )
-        },
-        context_builder=build_context,
-        trace_name="devops",
-        trace_store=trace_store,
-    )
-    return assistant, memory, llm
 
 
 def _request_user(request: Request) -> dict[str, str]:
@@ -168,5 +133,4 @@ def main(argv: list[str] | None = None) -> None:
     )
 
 
-if __name__ == "__main__":
-    main()
+__all__ = ["build_components", "create_app", "main"]

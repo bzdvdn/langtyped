@@ -165,7 +165,10 @@ tg.contracts_json()                       # JSON string for tooling
 - `tg.contracts()` returns a JSON-safe description of the state schema
   (public JSON schema excludes internal provenance/outbox channels), typed
   node inputs/outputs (including `Depends` providers), routers/routes, edges,
-  branches and registered resources; the dashboard renders it at `/contracts/`.
+  branches, registered resources and a `types` registry with nested structure
+  summaries + JSON Schema for Pydantic models, `TypedDict`, dataclasses and
+  enums; the dashboard renders it at `/contracts/` with clickable type chips
+  (`Fields` / `JSON Schema` / `Used by`).
 - `tg.chat(**kwargs)` builds a `ChatAssistant`; `tg.fastapi(...)` composes the
   full FastAPI app (`input_model=...`, `output_field=...`, `static_dir=...`);
   `tg.test_client(...)` returns a `GraphTestClient` (see §9/§12).
@@ -726,7 +729,9 @@ langtyped dev app:tg --reload         # auto-reload via uvicorn factory
 a `ChatAssistant` (serves chat + traces + HITL + contracts), or any ASGI/FastAPI
 app. The contracts page shows state fields, public JSON schema, typed nodes
 with inputs/outputs/dependencies/routes, edges, branches, resources and
-provenance/outbox modes. `tg.test_client()` compiles the graph with an
+provenance/outbox modes; clicking any type chip opens the type inspector
+(nested fields, JSON Schema, usages, enum values and defaults). `tg.test_client()`
+compiles the graph with an
 ephemeral `InMemorySaver`, applies DI overrides, optionally records traces and
 offers `invoke`, `stream`, `resume`, `history`, `get_state`, `ainvoke`,
 `astream` and `assert_state`.

@@ -167,8 +167,11 @@ tg.contracts_json()                       # JSON-строка для tooling
   между соседними узлами.
 - `tg.contracts()` возвращает JSON-safe описание схемы состояния (публичная
   JSON-схема без служебных provenance/outbox каналов), typed-входов/выходов
-  узлов (включая `Depends`-провайдеры), роутеров/маршрутов, рёбер, ветвей и
-  зарегистрированных ресурсов; дашборд рисует это на `/contracts/`.
+  узлов (включая `Depends`-провайдеры), роутеров/маршрутов, рёбер, ветвей,
+  зарегистрированных ресурсов и реестр `types` со структурами вложенных
+  Pydantic-моделей, `TypedDict`, dataclass и enum + JSON Schema; дашборд
+  рисует это на `/contracts/` с кликабельными type-chip'ами
+  (`Fields` / `JSON Schema` / `Used by`).
 - `tg.chat(**kwargs)` собирает `ChatAssistant`; `tg.fastapi(...)` — полное
   FastAPI-приложение (`input_model=...`, `output_field=...`, `static_dir=...`);
   `tg.test_client(...)` возвращает `GraphTestClient`.
@@ -721,7 +724,9 @@ langtyped dev app:tg --reload         # auto-reload через uvicorn factory
 `ChatAssistant` (чат + traces + HITL + contracts) или готовое ASGI/FastAPI
 приложение. Страница contracts показывает поля состояния, публичную JSON-схему,
 typed-узлы с входами/выходами/зависимостями/маршрутами, рёбра, ветви, ресурсы и
-режимы provenance/outbox. `tg.test_client()` компилирует граф с эфемерным
+режимы provenance/outbox; клик по type-chip открывает инспектор типа (вложенные
+поля, JSON Schema, использования, значения enum и defaults).
+`tg.test_client()` компилирует граф с эфемерным
 `InMemorySaver`, применяет DI override'ы, опционально пишет трейсы и даёт
 `invoke`, `stream`, `resume`, `history`, `get_state`, `ainvoke`, `astream` и
 `assert_state`.

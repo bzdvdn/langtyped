@@ -10,8 +10,8 @@ import asyncio
 
 from langtyped.chat import ChatEvent
 
+from .assistant import build_components
 from .columns import DEVOPS_TRACE_COLUMNS
-from .web import build_components
 
 
 def _terminal(events: list[ChatEvent]) -> ChatEvent | None:

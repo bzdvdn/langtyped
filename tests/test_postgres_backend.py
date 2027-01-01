@@ -254,6 +254,60 @@ def test_postgres_trace_store_contract(schema: str) -> None:
         store.close()  # idempotent
 
 
+def test_postgres_trace_search_cursor_facets_and_saved_views(schema: str) -> None:
+    store = PostgresTraceStore(DSN, schema=schema, table_prefix="")
+    try:
+        first = store.create_trace(
+            "alpha",
+            {"question": "hello"},
+            thread_id="t1",
+            metadata={"session_id": "sess-a"},
+        )
+        store.add_span(first, "lookup-tool", kind="tool", output={"ok": True})
+        store.finish_trace(first, status="success", duration_ms=10)
+        second = store.create_trace("beta", {"question": "second"}, thread_id="t2")
+        store.add_span(second, "broken-tool", kind="tool", status="error", error="boom")
+        store.finish_trace(second, status="error", error="failed", duration_ms=20)
+        store.tag_trace(first, "review")
+
+        assert store.query_traces(query="broken-tool")["total"] == 1
+        assert store.query_traces(query="boom")["items"][0]["id"] == second
+        assert store.query_traces(query="no-such-text")["total"] == 0
+
+        page1 = store.query_traces(limit=1)
+        assert page1["next_cursor"]
+        page2 = store.query_traces(limit=1, cursor=page1["next_cursor"])
+        assert page2["next_cursor"] is None
+        ids = [item["id"] for item in page1["items"] + page2["items"]]
+        assert len(set(ids)) == 2
+        with pytest.raises(ValueError, match="invalid cursor"):
+            store.query_traces(cursor="bad")
+        with pytest.raises(ValueError, match="does not match"):
+            store.query_traces(sort="name", cursor=page1["next_cursor"])
+
+        facets = store.facets()
+        assert facets["total"] == 2
+        assert {item["value"]: item["count"] for item in facets["statuses"]} == {
+            "success": 1,
+            "error": 1,
+        }
+        assert {item["tag"]: item["count"] for item in facets["tags"]} == {"review": 1}
+
+        view = store.save_saved_view("Errors", {"status": "error"})
+        assert view["params"] == {"status": "error"}
+        updated = store.save_saved_view(
+            "Errors 2", {"status": "error", "q": "boom"}, view_id=view["id"]
+        )
+        assert updated["id"] == view["id"]
+        assert [item["name"] for item in store.list_saved_views()] == ["Errors 2"]
+        assert store.delete_saved_view(view["id"]) is True
+        assert store.delete_saved_view(view["id"]) is False
+        with pytest.raises(ValueError, match="empty"):
+            store.save_saved_view(" ")
+    finally:
+        store.close()
+
+
 def test_postgres_open_helpers_and_trace_router(schema: str) -> None:
     store = open_trace_store(DSN, schema=schema, table_prefix="api_")
     assert isinstance(store, PostgresTraceStore)

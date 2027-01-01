@@ -128,16 +128,24 @@ Routes:
   `input_fields` from annotations in span metadata, nested LLM/tool spans
   inherit `step`, and manual `span()` calls fall back to runtime Pydantic/enum
   type names. Traces recorded before this metadata existed still render with
-  step names and payloads.
+  step names and payloads. A `timeline` button in the `Work` header toggles an
+  optional duration waterfall (hidden by default) without changing the simple
+  full-width card layout.
 - Read API: `GET /api/traces` returns
-  `{items, total, limit, offset, stats}` with `q`, `status`, `name`, `kind`,
-  `tag`, `thread_id`, `session_id`, `sort` (`started_at`, `finished_at`,
-  `duration_ms`, `name`, `status`, `span_count`), `order`, `limit` (≤ 500)
-  and `offset`. `stats` aggregates matching traces/spans: status counts,
-  duration/avg, spans, LLM/tool spans, tokens and `cost_usd`.
-  `GET /api/traces/{id}?span_limit=&span_offset=` pages spans (default 500,
-  max 5000) and returns `span_total`; `GET /api/traces/export` downloads
-  filtered full traces (capped by `export_limit`, default 500) as JSON.
+  `{items, total, limit, offset, next_cursor, stats}` with `q`, `status`,
+  `name`, `kind`, `tag`, `thread_id`, `session_id`, `sort` (`started_at`,
+  `finished_at`, `duration_ms`, `name`, `status`, `span_count`), `order`,
+  `limit` (≤ 500), `offset`, and keyset `cursor` (pass `next_cursor` to fetch
+  the next page). Search `q` uses SQLite FTS5 or Postgres `tsvector` indexes
+  (fallback `LIKE` when FTS is unavailable). `stats` aggregates matching
+  traces/spans: status counts, duration/avg, spans, LLM/tool spans, tokens and
+  `cost_usd`. `GET /api/traces/{id}?span_limit=&span_offset=` pages spans
+  (default 500, max 5000) and returns `span_total`; `GET /api/traces/export`
+  downloads filtered full traces (capped by `export_limit`, default 500) as
+  JSON. `GET /api/traces/compare?ids=a,b` returns 2–4 full traces side by side.
+  `GET /api/facets` returns status/kind/tag counts; `GET/POST
+  /api/saved-views` and `DELETE /api/saved-views/{id}` persist named filter
+  views (`{items, total}` / saved view body).
 - Review annotations: `GET/POST /api/traces/{id}/tags` and
   `DELETE /api/traces/{id}/tags/{tag}` persist review tags + notes in SQLite
   (cascade with trace deletion); `POST /api/traces/tags` and
@@ -146,8 +154,12 @@ Routes:
 - Sessions: `GET /api/sessions` (search + pagination) and
   `DELETE /api/sessions/{session_id}` (deletes all session traces).
 - Contracts: `GET /api/contracts` returns `{available, name, fields,
-  input_schema, output_schema, nodes, edges, branches, resources, provenance,
-  outbox}` from the connected `TypedGraph`.
+  input_schema, output_schema, types, nodes, edges, branches, resources,
+  provenance, outbox}` from the connected `TypedGraph`. `types` maps type names
+  to `{name, kind, module, fields, schema, values?, error?}` for Pydantic
+  models, `TypedDict`, dataclasses and enums (including nested types and
+  default/required/description metadata). The `/contracts/` page opens a type
+  inspector (`Fields` / `JSON Schema` / `Used by`) when a type chip is clicked.
 - HITL inbox: `GET /api/hitl?session_id=` returns pending questions
   (`{items, total, available}`) from the connected `ChatAssistant`; the `/hitl`
   page lists kind/session/thread/request/message and is linked in the sidebar.

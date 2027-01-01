@@ -43,6 +43,12 @@ class BulkUntagBody(BaseModel):
     tag: str = Field(min_length=1, max_length=64)
 
 
+class SavedViewBody(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    params: dict[str, Any] = Field(default_factory=dict)
+    id: str | None = Field(default=None, max_length=64)
+
+
 # Backward-compatible aliases for internal helpers.
 _mount_base = mount_base
 _render_template = render_template
@@ -67,16 +73,17 @@ def create_trace_router(
 ) -> APIRouter:
     """Build a pluggable FastAPI trace dashboard router.
 
-    JSON API: ``GET /api/traces`` (paginated/filterable, returns
-    ``items/total/stats``), ``GET /api/traces/export``, ``GET/DELETE
-    /api/traces/{id}``, tag endpoints (``/api/traces/{id}/tags``,
-    ``/api/tags``), sessions (``/api/sessions``), ``POST /api/prune`` and SSE
-    ``GET /api/events``, plus ``GET /api/hitl`` when ``assistant=`` is
-    provided (pending HITL questions) and ``GET /api/contracts`` when
-    ``contracts=`` is provided (a ``TypedGraph`` exposing ``contracts()``, a
-    callable or a mapping). UI pages: ``/traces``, ``/traces/{id}``,
-    ``/sessions``, ``/hitl`` and ``/contracts/``. Optional HTTP Basic auth
-    protects every endpoint and page.
+    JSON API: ``GET /api/traces`` (filterable; offset or keyset ``cursor``,
+    returns ``items/total/stats/next_cursor``), ``GET /api/facets``,
+    ``GET/POST /api/saved-views``, ``GET /api/traces/compare?ids=...``,
+    ``GET /api/traces/export``, ``GET/DELETE /api/traces/{id}``, tag endpoints
+    (``/api/traces/{id}/tags``, ``/api/tags``), sessions (``/api/sessions``),
+    ``POST /api/prune`` and SSE ``GET /api/events``, plus ``GET /api/hitl``
+    when ``assistant=`` is provided (pending HITL questions) and
+    ``GET /api/contracts`` when ``contracts=`` is provided (a ``TypedGraph``
+    exposing ``contracts()``, a callable or a mapping). UI pages: ``/traces``,
+    ``/traces/{id}``, ``/sessions``, ``/hitl`` and ``/contracts/``. Optional
+    HTTP Basic auth protects every endpoint and page.
 
     ``prefix`` mounts API/pages under a router prefix (relative links in the UI
     follow it); UI links also respect an outer ``include_router(prefix=...)``
@@ -162,6 +169,7 @@ def create_trace_router(
     async def list_traces(
         limit: int = Query(default=50, ge=1, le=500),
         offset: int = Query(default=0, ge=0),
+        cursor: str | None = None,
         status: str | None = None,
         name: str | None = None,
         q: str | None = None,
@@ -172,22 +180,59 @@ def create_trace_router(
         sort: str = Query(default="started_at", pattern=_SORT_PATTERN),
         order: str = Query(default="desc", pattern="^(asc|desc)$"),
     ) -> dict[str, Any]:
-        result: dict[str, Any] = await _call(
-            trace_store.query_traces,
-            limit=limit,
-            offset=offset,
-            status=status,
-            name=name,
-            query=q,
-            kind=kind,
-            thread_id=thread_id,
-            session_id=session_id,
-            tag=tag,
-            sort=sort,
-            order=order,
-            columns=configured_columns or None,
-        )
+        try:
+            result: dict[str, Any] = await _call(
+                trace_store.query_traces,
+                limit=limit,
+                offset=offset,
+                cursor=cursor,
+                status=status,
+                name=name,
+                query=q,
+                kind=kind,
+                thread_id=thread_id,
+                session_id=session_id,
+                tag=tag,
+                sort=sort,
+                order=order,
+                columns=configured_columns or None,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         return result
+
+    @router.get("/api/facets")
+    async def list_facets() -> dict[str, Any]:
+        return dict(await _call(trace_store.facets))
+
+    @router.get("/api/saved-views")
+    async def list_saved_views() -> dict[str, Any]:
+        items = await _call(trace_store.list_saved_views)
+        return {"items": items, "total": len(items)}
+
+    @router.post("/api/saved-views")
+    async def save_saved_view(body: SavedViewBody) -> dict[str, Any]:
+        try:
+            return dict(
+                await _call(
+                    trace_store.save_saved_view,
+                    body.name,
+                    body.params,
+                    view_id=body.id,
+                )
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @router.delete("/api/saved-views/{view_id}")
+    async def delete_saved_view(view_id: str) -> dict[str, Any]:
+        deleted = await _call(trace_store.delete_saved_view, view_id)
+        if not deleted:
+            raise HTTPException(
+                status_code=404,
+                detail={"error": "saved view not found", "id": view_id},
+            )
+        return {"deleted": True, "id": view_id}
 
     @router.get("/api/columns")
     async def list_columns() -> dict[str, Any]:
@@ -267,6 +312,35 @@ def create_trace_router(
                 "Content-Disposition": 'attachment; filename="langtyped-traces.json"'
             },
         )
+
+    @router.get("/api/traces/compare")
+    async def compare_traces(ids: str = Query(..., min_length=1)) -> dict[str, Any]:
+        trace_ids = [part.strip() for part in ids.split(",") if part.strip()]
+        trace_ids = list(dict.fromkeys(trace_ids))
+        if len(trace_ids) < 2:
+            raise HTTPException(
+                status_code=400,
+                detail={"error": "compare requires at least two trace ids"},
+            )
+        if len(trace_ids) > 4:
+            raise HTTPException(
+                status_code=400,
+                detail={"error": "compare supports at most four trace ids"},
+            )
+        traces: list[dict[str, Any]] = []
+        for trace_id in trace_ids:
+            trace: dict[str, Any] | None = await _call(trace_store.get_trace, trace_id)
+            if trace is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail={"error": "trace not found", "id": trace_id},
+                )
+            if configured_columns:
+                trace["fields"] = await _call(
+                    trace_store.field_values, trace_id, configured_columns
+                )
+            traces.append(trace)
+        return {"items": traces, "total": len(traces)}
 
     @router.post("/api/traces/tags")
     async def bulk_tag(body: BulkTagBody) -> dict[str, Any]:

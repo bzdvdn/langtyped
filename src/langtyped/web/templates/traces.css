@@ -628,3 +628,31 @@ span.art-open:focus-visible, .adata-preview:focus-visible { outline: 2px solid v
 .step-chip b { font-weight: 650; }
 details.span-card > summary .nid { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 280px; }
 @media (max-width: 760px) { details.span-card > summary .nid { max-width: 160px; } }
+
+/* optional Work-timeline panel */
+.timeline-wrap { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--panel-alt); }
+.timeline-wrap .timeline { margin: 0; }
+.timeline-wrap .tl-label { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.timeline-wrap .tl-label .name { overflow: hidden; text-overflow: ellipsis; }
+.timeline-wrap .tl-dur { margin-left: auto; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.timeline-wrap .tl-row { cursor: pointer; border-radius: 6px; padding: 2px 3px; }
+.timeline-wrap .tl-row:hover { background: var(--hover); }
+.timeline-wrap .tl-bar.err { background: var(--err); }
+@media (max-width: 900px) { .timeline-wrap .tl-axis { margin-left: 130px; } .timeline-wrap .tl-row { grid-template-columns: 120px 1fr; } }
+
+/* contracts: clickable type structures */
+.type-link { cursor: pointer; font: inherit; }
+.type-link:hover { border-color: var(--accent) !important; color: var(--accent) !important; }
+.type-tabs { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 12px; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+.type-tab { height: 28px; padding: 0 10px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.type-tab:hover { background: var(--hover); color: var(--text); }
+.type-tab.active { background: var(--panel-alt); border-color: var(--border); color: var(--accent); }
+.type-panel { display: none; }
+.type-panel.active { display: block; }
+.type-section-title { font-size: 10.5px; font-weight: 650; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); margin: 12px 0 7px; }
+.type-section-title:first-child { margin-top: 0; }
+.type-used { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 7px; font-size: 13px; }
+.type-used li { color: var(--text); }
+.type-used code { font-size: 12px; }
+#type-modal .table-wrap { max-height: 48vh; overflow: auto; }
+#type-modal .modal-body { min-height: 180px; }

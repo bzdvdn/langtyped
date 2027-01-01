@@ -39,6 +39,11 @@ Initial public release.
     provenance/outbox channels with reducers while preserving fields, `total`,
     `Required`/`NotRequired`, class name/module/docstring; supports bounded or
     unbounded provenance, custom provenance reducers, and `outbox=True/False`.
+  - Contracts type inspector: `tg.contracts()` includes a JSON-safe `types`
+    registry (Pydantic models, `TypedDict`, dataclasses, enums, nested fields,
+    required/default/description/enum metadata) plus JSON Schema per type;
+    `/contracts/` type chips open `Fields` / `JSON Schema` / `Used by` views and
+    unsupported service/resource classes degrade gracefully.
   - Dependency injection: `ResourceRegistry` values/overrides, run/call-scoped
     factories, `Injected`/`Depends`, `ResourceKey`, `context_schema`, per-run
     `resource_scope`, built-in `Runtime`/`RunnableConfig`/`StreamWriter`/
@@ -101,11 +106,14 @@ Initial public release.
     and output type names from handler annotations; nested LangChain LLM/tool
     spans inherit `step`; manual spans derive runtime type names for the
     dashboard's `on … → out …` type chips, step badges and typed artifact labels.
-  - FastAPI trace dashboard/router: paginated/filterable `/api/traces` + stats,
+  - FastAPI trace dashboard/router: keyset cursor pagination and offset
+    compatibility, FTS5 (SQLite) / `tsvector` (Postgres) full-text search,
     configurable `TraceColumn` columns, sorting, full-trace JSON export, review
     tags/notes (single + bulk), sessions view/delete, `/traces/{id}` and
-    `/sessions` pages, dark/light sidebar UI with filter chips, bulk actions,
-    nested span tree, artifact previews/modal viewer, execution chain, SSE
+    `/sessions` pages, saved views (`/api/saved-views`), filter facets
+    (`/api/facets`), trace compare API (`/api/traces/compare`), nested span
+    tree with typed I/O chips/step badges, optional `timeline` toggle in the
+    `Work` header, artifact previews/modal viewer, execution chain, SSE
     updates, optional HTTP Basic auth and security headers.
   - `ChatAssistant` (structured `ChatEvent` streaming, sessions/history, HITL
     resume, provenance/state hash, outbox draining, tracing, LangChain callback

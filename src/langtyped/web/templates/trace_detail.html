@@ -100,11 +100,15 @@
           <h2>Work</h2>
           <span class="work-summary" id="work-summary"></span>
           <div class="spacer"></div>
+          <button class="btn sm" id="toggle-timeline" type="button" title="Show duration timeline">timeline</button>
           <input class="input" id="span-search" type="search" placeholder="search spans…" aria-label="Search spans"/>
         </div>
         <div class="card-body">
           <div class="quick-filters" id="quick-filters"></div>
           <div class="hint" id="work-note"></div>
+          <div class="timeline-wrap" id="timeline-wrap" style="display:none">
+            <div class="timeline" id="timeline"></div>
+          </div>
           <div class="spans" id="spans"></div>
         </div>
       </div>
@@ -133,7 +137,7 @@
 const TRACE_ID = __TRACE_ID_JSON__;
 const SPAN_PAGE = 200;
 const UI_MAX_SPANS = 2000;
-const state = { trace: null, spanQuery: "", spanFilter: "", loadingMore: false, vocab: [] };
+const state = { trace: null, spanQuery: "", spanFilter: "", loadingMore: false, vocab: [], showTimeline: false };
 const $ = id => document.getElementById(id);
 function esc(s) { return String(s ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch])); }
 function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms || 180); }; }
@@ -596,6 +600,60 @@ function jumpToSpan(id) {
   el.classList.add("flash");
   setTimeout(() => el.classList.remove("flash"), 1300);
 }
+function renderTimeline(spans) {
+  const wrap = $("timeline-wrap"); const el = $("timeline");
+  if (!wrap || !el) return;
+  wrap.style.display = state.showTimeline ? "block" : "none";
+  if (!state.showTimeline) return;
+  if (!spans.length) {
+    el.innerHTML = '<span class="faint">No spans match the current filter.</span>';
+    return;
+  }
+  const byId = new Map(spans.map(s => [s.id, s]));
+  const depthClass = (s) => {
+    let d = 0; let p = s.parent_id ? byId.get(s.parent_id) : null;
+    while (p && d < 2) { d += 1; p = p.parent_id ? byId.get(p.parent_id) : null; }
+    return d === 0 ? "" : (d === 1 ? " child" : " child lvl2");
+  };
+  const timed = spans.map((s, idx) => {
+    const start = Date.parse(s.started_at || "") || 0;
+    const dur = Number(s.duration_ms) || 0;
+    const endRaw = Date.parse(s.finished_at || "") || (start + dur);
+    const end = Math.max(start + dur, endRaw);
+    return { s, idx, start, end: end > start ? end : start + Math.max(dur, 1) };
+  });
+  const min = Math.min(...timed.map(t => t.start));
+  const max = Math.max(...timed.map(t => t.end), min + 1);
+  const total = Math.max(1, max - min);
+  timed.sort((a, b) => (a.start - b.start) || (a.idx - b.idx));
+  const rows = timed.map(({ s }) => {
+    const left = Math.max(0, ((Date.parse(s.started_at || "") || min) - min) / total * 100);
+    const dur = Number(s.duration_ms) || 0;
+    const width = Math.max(0.7, Math.min(100 - left, dur / total * 100));
+    const err = s.status === "error" || !!s.error;
+    const dotCls = err ? "err" : (s.status === "interrupted" ? "amber" : "ok");
+    const cls = s.kind === "node" ? "step" : spanKindClass(s.kind);
+    const dcls = depthClass(s);
+    return `<div class="tl-row${dcls}${err ? " err" : ""}" data-jump="${esc(s.id)}" title="${esc(s.name)} · ${esc(fmtMs(s.duration_ms))}">` +
+      `<div class="tl-label"><span class="s-dot ${dotCls}"></span><span class="name">${esc(s.name)}</span><span class="tl-dur">${esc(fmtMs(s.duration_ms))}</span></div>` +
+      `<div class="tl-track"><div class="tl-bar ${cls}${err ? " err" : ""}" style="left:${left.toFixed(2)}%;width:${width.toFixed(2)}%"><span class="lbl">${esc(s.name)}</span></div></div>` +
+    `</div>`;
+  }).join("");
+  el.innerHTML = `<div class="tl-axis"><span class="tl-tick" style="left:0">0</span><span class="tl-tick" style="left:100%">${esc(fmtMs(total))}</span></div>` + rows;
+  el.querySelectorAll("[data-jump]").forEach(row => row.addEventListener("click", () => jumpToSpan(row.dataset.jump)));
+}
+function syncTimelineToggle() {
+  const btn = $("toggle-timeline");
+  if (!btn) return;
+  btn.classList.toggle("on", state.showTimeline);
+  btn.title = state.showTimeline ? "Hide duration timeline" : "Show duration timeline";
+  const wrap = $("timeline-wrap");
+  if (wrap) wrap.style.display = state.showTimeline ? "block" : "none";
+}
+function initTimelinePref() {
+  try { state.showTimeline = localStorage.getItem("langtyped-timeline") === "1"; } catch (e) {}
+  syncTimelineToggle();
+}
 function renderWork() {
   const t = state.trace; if (!t) return;
   const spans = Array.isArray(t.spans) ? t.spans : [];
@@ -617,6 +675,7 @@ function renderWork() {
   if (total > spans.length && spans.length < UI_MAX_SPANS) note += ' <button class="btn sm" id="load-more-spans" type="button">load more</button>';
   else if (total > spans.length) note += " · load limit reached — use export/API";
   $("work-note").innerHTML = note;
+  renderTimeline(spans.filter(s => fs.included.has(s.id)));
   const openIds = new Set();
   const openKey = "fa-open-spans-" + TRACE_ID;
   let hasSavedOpen = false;
@@ -676,7 +735,14 @@ async function loadTrace() {
   }
 }
 initShell();
+initTimelinePref();
 loadVocab(); loadTrace();
+$("toggle-timeline").addEventListener("click", () => {
+  state.showTimeline = !state.showTimeline;
+  try { localStorage.setItem("langtyped-timeline", state.showTimeline ? "1" : "0"); } catch (e) {}
+  syncTimelineToggle();
+  renderWork();
+});
 $("data-modal-close").addEventListener("click", closeArtifactModal);
 $("data-modal").addEventListener("click", e => { if (e.target.id === "data-modal") closeArtifactModal(); });
 document.addEventListener("keydown", e => { if (e.key === "Escape") closeArtifactModal(); });

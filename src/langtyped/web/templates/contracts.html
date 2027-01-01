@@ -66,6 +66,28 @@
     </main>
   </div>
 </div>
+<div class="modal-bg" id="type-modal">
+  <div class="modal wide">
+    <div class="modal-head">
+      <span class="badge neutral" id="tm-kind">type</span>
+      <h2 id="tm-title">Type</h2>
+      <span class="hint" id="tm-module"></span>
+      <div class="spacer"></div>
+      <button class="btn sm" id="tm-copy" type="button">copy schema</button>
+      <button class="btn sm" id="tm-close" type="button">close</button>
+    </div>
+    <div class="modal-body">
+      <div class="type-tabs" id="tm-tabs">
+        <button class="type-tab active" type="button" data-tab="fields">Fields</button>
+        <button class="type-tab" type="button" data-tab="schema">JSON Schema</button>
+        <button class="type-tab" type="button" data-tab="used">Used by</button>
+      </div>
+      <div class="type-panel active" id="tm-fields"></div>
+      <div class="type-panel" id="tm-schema"></div>
+      <div class="type-panel" id="tm-used"></div>
+    </div>
+  </div>
+</div>
 <div class="toast" id="toast" role="status"></div>
 <script>const BASE = __BASE_JSON__;
 const API = __CONTRACTS_API_JSON__;</script>
@@ -87,8 +109,116 @@ function initShell() {
   $("menu-btn").addEventListener("click", () => app.classList.toggle("nav-open"));
   $("scrim").addEventListener("click", () => app.classList.remove("nav-open"));
 }
-function typeChip(name, cls) {
-  return `<span class="${cls || "type-chip"}" style="border-color:var(--border);background:var(--panel-alt);color:var(--text)">${esc(name)}</span>`;
+let STATE = null;
+let STATE_TYPES = {};
+function typeChip(name, cls, ref) {
+  const key = ref || name;
+  const target = STATE_TYPES && Object.prototype.hasOwnProperty.call(STATE_TYPES, key) ? key : null;
+  const style = "border-color:var(--border);background:var(--panel-alt);color:var(--text)";
+  if (target) {
+    return `<button type="button" class="${cls || "type-chip"} type-link" style="${style}" data-type="${esc(target)}" title="Inspect ${esc(target)}">${esc(name)}</button>`;
+  }
+  return `<span class="${cls || "type-chip"}" style="${style}">${esc(name)}</span>`;
+}
+function typeRefOf(item) {
+  if (!item) return null;
+  return item.type_ref || item.type || null;
+}
+function typeChipFor(item, cls) {
+  return typeChip(item ? item.type : "", cls, typeRefOf(item));
+}
+function usedBy(name) {
+  const data = STATE || {};
+  const rows = [];
+  if (data.context_schema === name) rows.push('<li><span class="badge neutral">context</span> context schema</li>');
+  for (const field of data.fields || []) {
+    if (field.type === name || field.type_ref === name) {
+      rows.push(`<li><span class="badge neutral">state</span> field <code>${esc(field.name)}</code></li>`);
+    }
+  }
+  for (const node of data.nodes || []) {
+    for (const input of node.inputs || []) {
+      if (input.type === name || input.type_ref === name) {
+        rows.push(`<li><span class="badge neutral">input</span> <code>${esc(input.parameter || input.type)}</code> in node <code>${esc(node.name)}</code>` +
+          (input.channel ? ` <span class="faint">· channel <code>${esc(input.channel)}</code></span>` : "") + `</li>`);
+      }
+    }
+    for (const output of node.outputs || []) {
+      if (output.type === name || output.type_ref === name) {
+        rows.push(`<li><span class="badge neutral">output</span> <code>${esc(output.type)}</code> in node <code>${esc(node.name)}</code>` +
+          (output.channel ? ` <span class="faint">· channel <code>${esc(output.channel)}</code></span>` : "") + `</li>`);
+      }
+    }
+  }
+  for (const [typeName, entry] of Object.entries(STATE_TYPES || {})) {
+    if (typeName === name) continue;
+    for (const field of (entry && entry.fields) || []) {
+      if (field.type_ref === name) {
+        rows.push(`<li><span class="badge neutral">nested</span> field <code>${esc(field.name)}</code> in ${typeChip(typeName)}</li>`);
+      }
+    }
+  }
+  if (!rows.length) return '<div class="faint">No direct references in this graph.</div>';
+  return `<ul class="type-used">${rows.join("")}</ul>`;
+}
+function fieldTypeHtml(field) {
+  const ref = field.type_ref || null;
+  if (ref && STATE_TYPES && Object.prototype.hasOwnProperty.call(STATE_TYPES, ref)) {
+    return typeChip(field.type, "type-chip", ref);
+  }
+  return `<span class="type-chip" style="border-color:var(--border);background:var(--panel-alt);color:var(--text)">${esc(field.type || "any")}</span>`;
+}
+function renderTypeFields(entry) {
+  let html = "";
+  if (Array.isArray(entry.values) && entry.values.length) {
+    html += '<h3 class="type-section-title">Values</h3><div class="table-wrap"><table><thead><tr><th>name</th><th>value</th></tr></thead><tbody>' +
+      entry.values.map(v => `<tr><td><code>${esc(v.name)}</code></td><td><code>${esc(JSON.stringify(v.value))}</code></td></tr>`).join("") +
+      '</tbody></table></div>';
+  }
+  const fields = Array.isArray(entry.fields) ? entry.fields : [];
+  if (fields.length) {
+    html += `<h3 class="type-section-title">Fields <span class="faint">(${fields.length})</span></h3>` +
+      '<div class="table-wrap"><table><thead><tr><th>field</th><th>type</th><th>required</th><th>default</th><th>description</th></tr></thead><tbody>' +
+      fields.map(f => {
+        const defaultCell = Object.prototype.hasOwnProperty.call(f, "default") ? `<code>${esc(JSON.stringify(f.default))}</code>` : '<span class="faint">—</span>';
+        const enumCell = Array.isArray(f.enum) && f.enum.length ? ` <span class="faint">enum ${esc(f.enum.map(v => JSON.stringify(v)).join(", "))}</span>` : "";
+        return `<tr><td><code>${esc(f.name)}</code></td><td>${fieldTypeHtml(f)}${enumCell}</td>` +
+          `<td>${f.required ? '<span class="badge ok"><span class="dot"></span>required</span>' : '<span class="badge neutral">optional</span>'}</td>` +
+          `<td>${defaultCell}</td><td>${f.description ? esc(f.description) : '<span class="faint">—</span>'}</td></tr>`;
+      }).join("") + '</tbody></table></div>';
+  } else if (!(entry.values && entry.values.length)) {
+    const msg = entry.error
+      ? `No data schema for this Python class. <span class="faint">${esc(entry.error)}</span>`
+      : "No fields available for this type.";
+    html += `<div class="annot-empty">${msg}</div>`;
+  }
+  return html;
+}
+function openType(name) {
+  const entry = STATE_TYPES && STATE_TYPES[name];
+  if (!entry) return;
+  STATE.openType = name;
+  $("tm-title").textContent = entry.name || name;
+  $("tm-kind").textContent = entry.kind || "type";
+  const module = $("tm-module");
+  if (module) module.textContent = entry.module || "";
+  $("tm-fields").innerHTML = renderTypeFields(entry);
+  const schema = entry.schema || {};
+  const schemaText = JSON.stringify(schema, null, 2);
+  $("tm-schema").innerHTML = Object.keys(schema).length
+    ? `<pre class="json-pre">${esc(schemaText)}</pre>`
+    : '<div class="annot-empty">No JSON Schema available.</div>';
+  $("tm-used").innerHTML = usedBy(name);
+  setTypeTab("fields");
+  $("type-modal").classList.add("show");
+}
+function closeTypeModal() {
+  $("type-modal").classList.remove("show");
+  if (STATE) STATE.openType = null;
+}
+function setTypeTab(tab) {
+  document.querySelectorAll("#tm-tabs .type-tab").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
+  document.querySelectorAll("#type-modal .type-panel").forEach(p => p.classList.toggle("active", p.id === "tm-" + tab));
 }
 function render(data) {
   const el = $("content");
@@ -99,7 +229,9 @@ function render(data) {
     return;
   }
   const fields = data.fields || [], nodes = data.nodes || [], edges = data.edges || [], resources = data.resources || [], branches = data.branches || [];
-  $("summary").textContent = `${data.name || "graph"} · ${fields.length} fields · ${nodes.length} nodes · ${edges.length} edges`;
+  STATE = data;
+  STATE_TYPES = data.types || {};
+  $("summary").textContent = `${data.name || "graph"} · ${fields.length} fields · ${nodes.length} nodes · ${edges.length} edges · ${Object.keys(STATE_TYPES).length} types`;
   let html = "";
   html += `<div class="card"><div class="card-head"><h2>${esc(data.name || "Graph")}</h2>` +
     `<span class="badge neutral">provenance: ${esc(data.provenance || "off")}</span>` +
@@ -112,34 +244,35 @@ function render(data) {
     `<div class="stat-tile"><div class="k">resources</div><div class="v">${resources.length}</div></div>` +
     `</div></div></div>`;
 
-  html += `<div class="card"><div class="card-head"><h2>State schema</h2><span class="hint">typed channels and public JSON schema</span></div><div class="card-body">` +
+  html += `<div class="card"><div class="card-head"><h2>State schema</h2><span class="hint">typed channels and public JSON schema · click a type to inspect its fields</span></div><div class="card-body">` +
     `<div class="table-wrap"><table><thead><tr><th>field</th><th>type</th><th>collection</th><th>visibility</th></tr></thead><tbody>` +
-    fields.map(f => `<tr><td><code>${esc(f.name)}</code></td><td>${typeChip(f.type)}</td><td>${f.collection ? "list" : "single"}</td><td>${f.internal ? '<span class="badge neutral">internal</span>' : '<span class="badge ok"><span class="dot"></span>public</span>'}</td></tr>`).join("") +
+    fields.map(f => `<tr><td><code>${esc(f.name)}</code></td><td>${typeChip(f.type, "type-chip", f.type_ref || f.type)}</td><td>${f.collection ? "list" : "single"}</td><td>${f.internal ? '<span class="badge neutral">internal</span>' : '<span class="badge ok"><span class="dot"></span>public</span>'}</td></tr>`).join("") +
     `</tbody></table></div>` +
     `<details class="io-more" style="margin-top:12px"><summary>JSON Schema</summary><pre class="json-pre">${esc(JSON.stringify(data.input_schema || {}, null, 2))}</pre></details>` +
     `</div></div>`;
 
-  html += `<div class="card"><div class="card-head"><h2>Nodes</h2><span class="hint">typed handler contracts</span></div><div class="card-body">` +
+  html += `<div class="card"><div class="card-head"><h2>Nodes</h2><span class="hint">typed handler contracts · click a type chip to inspect its fields</span></div><div class="card-body">` +
     (nodes.length ? nodes.map(n => {
       const inputs = n.inputs || [], outputs = n.outputs || [], routes = n.routes || [];
       const kindCls = n.kind === "router" ? "amber" : (n.kind === "raw" ? "neutral" : "ok");
-      return `<details class="node span-card" style="margin-bottom:8px" open><summary>` +
-        `<span class="caret">▸</span><span class="nid">${esc(n.name)}</span>` +
-        `<span class="badge ${kindCls}"><span class="dot"></span>${esc(n.kind || "node")}</span>` +
-        (routes.length ? routes.map(r => `<span class="step-chip">route <b>${esc(r)}</b></span>`).join("") : "") +
-        `<span class="span-nested-count">${inputs.length} in · ${outputs.length} out</span></summary>` +
-        `<div class="node-body"><div class="span-artifacts">` +
-        `<div class="artifact-block"><h3>Inputs</h3>` +
-        (inputs.length ? inputs.map(i => `<div class="field-row" style="grid-template-columns:130px 1fr"><div class="fk"><code>${esc(i.parameter)}</code></div><div class="fv">` +
-          typeChip(i.type) + ` <span class="faint">${esc(i.kind)}</span>` +
+      const routeChips = routes.map(r => `<span class="step-chip">route <b>${esc(r)}</b></span>`).join("");
+      const inputRows = inputs.length ? inputs.map(i => `<div class="field-row" style="grid-template-columns:130px 1fr"><div class="fk"><code>${esc(i.parameter)}</code></div><div class="fv">` +
+          typeChipFor(i) + ` <span class="faint">${esc(i.kind)}</span>` +
           (i.channel ? ` <span class="step-chip">channel <b>${esc(i.channel)}</b></span>` : "") +
           (i.resource ? ` <span class="step-chip">resource <b>${esc(i.resource)}</b></span>` : "") +
           (i.provider ? ` <span class="step-chip">provider <b>${esc(i.provider)}</b></span>` : "") +
           (i.optional ? ` <span class="badge neutral">optional</span>` : "") +
-          `</div></div>`).join("") : '<span class="faint">—</span>') +
-        `</div><div class="artifact-block"><h3>Outputs</h3>` +
-        (outputs.length ? outputs.map(o => `<div class="field-row" style="grid-template-columns:130px 1fr"><div class="fk"><span class="step-chip">channel <b>${esc(o.channel)}</b></span></div><div class="fv">${typeChip(o.type)} ${o.collection ? '<span class="badge neutral">list</span>' : ""}</div></div>`).join("") : '<span class="faint">—</span>') +
-        `</div></div></div></details>`;
+          `</div></div>`).join("") : '<span class="faint">—</span>';
+      const outputRows = outputs.length ? outputs.map(o => `<div class="field-row" style="grid-template-columns:130px 1fr"><div class="fk"><span class="step-chip">channel <b>${esc(o.channel)}</b></span></div><div class="fv">${typeChipFor(o)} ${o.collection ? '<span class="badge neutral">list</span>' : ""}</div></div>`).join("") : '<span class="faint">—</span>';
+      return `<details class="node span-card" style="margin-bottom:8px" open><summary>` +
+        `<span class="caret">▸</span><span class="nid">${esc(n.name)}</span>` +
+        `<span class="badge ${kindCls}"><span class="dot"></span>${esc(n.kind || "node")}</span>` +
+        routeChips +
+        `<span class="span-nested-count">${inputs.length} in · ${outputs.length} out</span></summary>` +
+        `<div class="node-body"><div class="span-artifacts">` +
+        `<div class="artifact-block"><h3>Inputs</h3>${inputRows}</div>` +
+        `<div class="artifact-block"><h3>Outputs</h3>${outputRows}</div>` +
+        `</div></div></details>`;
     }).join("") : '<div class="empty">No nodes yet.</div>') + `</div></div>`;
 
   html += `<div class="card"><div class="card-head"><h2>Edges &amp; routes</h2></div><div class="card-body">` +
@@ -169,6 +302,30 @@ async function load() {
 initShell();
 load();
 $("refresh").addEventListener("click", load);
+document.addEventListener("click", e => {
+  const link = e.target.closest(".type-link[data-type]");
+  if (link) {
+    e.preventDefault();
+    openType(link.dataset.type);
+  }
+});
+$("tm-tabs").addEventListener("click", e => {
+  const btn = e.target.closest(".type-tab");
+  if (btn) setTypeTab(btn.dataset.tab);
+});
+$("tm-close").addEventListener("click", closeTypeModal);
+$("type-modal").addEventListener("click", e => { if (e.target.id === "type-modal") closeTypeModal(); });
+$("tm-copy").addEventListener("click", () => {
+  const name = STATE && STATE.openType;
+  const entry = name && STATE_TYPES ? STATE_TYPES[name] : null;
+  if (!entry) return;
+  const text = JSON.stringify(entry.schema || {}, null, 2);
+  if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => toast("Schema copied")).catch(() => toast("Copy failed", true));
+  else toast("Clipboard unavailable", true);
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") closeTypeModal();
+});
 </script>
 </body>
 </html>

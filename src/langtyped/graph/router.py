@@ -21,6 +21,7 @@ from .wrapper import (
     _run_cleanups_async,
     _run_cleanups_sync,
     node_contract_metadata,
+    node_contract_types,
 )
 
 
@@ -213,6 +214,7 @@ def build_typed_router(
     wrapper_any.__langtyped_contract__ = node_contract_metadata(
         plan, routes=list(options) if options is not None else None
     )
+    wrapper_any.__langtyped_contract_types__ = node_contract_types(plan)
     return wrapper
 
 

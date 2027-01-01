@@ -17,11 +17,6 @@ class OpsUser(BaseModel):
     username: str
     role: Literal["admin", "analyst"] = "analyst"
 
-    def can(self, capability: str) -> bool:
-        if self.role == "admin":
-            return True
-        return capability in {"k8s:read", "gitlab:read"}
-
 
 class OpsContext(BaseModel):
     user: OpsUser
