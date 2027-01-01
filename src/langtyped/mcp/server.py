@@ -25,6 +25,7 @@ from .auth import (
     current_mcp_principal,
     current_mcp_token,
 )
+from .context import bind_mcp_context, request_info_from_context
 from .tracing import MCPRequestInfo, MCPTraceConfig, _trace_tool_call
 
 _JSON_TYPE_TO_PY: dict[str, Any] = {
@@ -84,6 +85,8 @@ def _bridge_function(
     name = str(getattr(tool, "name", "") or "").strip()
     if not name:
         raise ValueError("MCP tool must have a non-empty 'name'")
+    from mcp.server.fastmcp.server import Context as McpContext
+
     schema = _tool_schema(tool)
     properties = schema.get("properties")
     if not isinstance(properties, Mapping):
@@ -118,8 +121,20 @@ def _bridge_function(
             )
         )
         annotations[pname] = annotation
+    context_name = "mcp_context"
+    while context_name in properties:
+        context_name += "_"
+    parameters.append(
+        inspect.Parameter(
+            context_name,
+            inspect.Parameter.KEYWORD_ONLY,
+            default=None,
+            annotation=McpContext,
+        )
+    )
+    annotations[context_name] = McpContext
 
-    async def _execute(args: dict[str, Any]) -> Any:
+    async def _execute(args: dict[str, Any], request_info: MCPRequestInfo) -> Any:
         filters = {}
         if isinstance(args, dict):
             filters = {k: v for k, v in args.items() if v is not None or k in required}
@@ -151,18 +166,21 @@ def _bridge_function(
             filters,
             _invoke,
             tracing,
-            request_info=MCPRequestInfo(tool=name),
+            request_info=request_info,
         )
 
     async def _bridge(**kwargs: Any) -> Any:
         from mcp.server.fastmcp.exceptions import ToolError
 
-        try:
-            result = await _execute(kwargs)
-        except ToolError:
-            raise
-        except Exception as exc:  # noqa: BLE001 - surface clean MCP tool error
-            raise ToolError(str(exc)) from exc
+        context_obj = kwargs.pop(context_name, None)
+        request_info = request_info_from_context(context_obj, tool=name)
+        with bind_mcp_context(context_obj, request_info):
+            try:
+                result = await _execute(kwargs, request_info)
+            except ToolError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - surface clean MCP tool error
+                raise ToolError(str(exc)) from exc
         if hasattr(result, "model_dump"):
             try:
                 return result.model_dump(mode="json")
@@ -237,6 +255,7 @@ def create_mcp_server(
     require_extra("mcp.create_mcp_server", "mcp.server.fastmcp", "mcp")
     from mcp.server.fastmcp import FastMCP
     from mcp.server.fastmcp.exceptions import ToolError
+    from mcp.server.fastmcp.server import Context as McpContext
 
     tool_list: list[Any] = list(tools or ())
     target_assistant = assistant
@@ -286,41 +305,42 @@ def create_mcp_server(
 
     if target_assistant is not None:
 
-        @server.tool(
+        async def chat(
+            message: str,
+            session_id: str = default_session,
+            mcp_context: Any = None,
+        ) -> dict[str, Any]:
+            if not isinstance(message, str) or not message.strip():
+                raise ToolError("message must be a non-empty string")
+            target_session = session_id.strip() if isinstance(session_id, str) else ""
+            target_session = target_session or default_session
+            info = request_info_from_context(mcp_context, tool=tool_name)
+            with bind_mcp_context(mcp_context, info):
+                try:
+                    event = await target_assistant.invoke(message, target_session)
+                except Exception as exc:  # noqa: BLE001 - clean MCP tool error
+                    raise ToolError(str(exc)) from exc
+            if getattr(event, "kind", None) == "error":
+                raise ToolError(str(getattr(event, "message", "") or "assistant error"))
+            return _event_payload(event, target_session)
+
+        chat.__annotations__["mcp_context"] = McpContext
+        server.add_tool(
+            chat,
             name=tool_name,
             description=(
                 "Send a user message to the assistant and return the reply or "
                 "pending HITL question/approval."
             ),
         )
-        async def chat(
-            message: str, session_id: str = default_session
-        ) -> dict[str, Any]:
-            if not isinstance(message, str) or not message.strip():
-                raise ToolError("message must be a non-empty string")
-            target_session = session_id.strip() if isinstance(session_id, str) else ""
-            target_session = target_session or default_session
-            try:
-                event = await target_assistant.invoke(message, target_session)
-            except Exception as exc:  # noqa: BLE001 - clean MCP tool error
-                raise ToolError(str(exc)) from exc
-            if getattr(event, "kind", None) == "error":
-                raise ToolError(str(getattr(event, "message", "") or "assistant error"))
-            return _event_payload(event, target_session)
 
-        @server.tool(
-            name=answer_tool_name,
-            description=(
-                "Resume a pending approval (approved true/false, optional note) "
-                "or clarification question (text or raw value) for a thread_id."
-            ),
-        )
         async def answer(
             thread_id: str,
             approved: bool | None = None,
             text: str = "",
             note: str = "",
             value: Any = None,
+            mcp_context: Any = None,
         ) -> dict[str, Any]:
             if not isinstance(thread_id, str) or not thread_id.strip():
                 raise ToolError("thread_id must be a non-empty string")
@@ -332,16 +352,30 @@ def create_mcp_server(
             if value is not None:
                 kwargs["value"] = value
             last: Any = None
-            try:
-                async for event in target_assistant.answer(thread_id.strip(), **kwargs):
-                    last = event
-            except Exception as exc:  # noqa: BLE001 - clean MCP tool error
-                raise ToolError(str(exc)) from exc
+            info = request_info_from_context(mcp_context, tool=answer_tool_name)
+            with bind_mcp_context(mcp_context, info):
+                try:
+                    async for event in target_assistant.answer(
+                        thread_id.strip(), **kwargs
+                    ):
+                        last = event
+                except Exception as exc:  # noqa: BLE001 - clean MCP tool error
+                    raise ToolError(str(exc)) from exc
             if last is None:  # pragma: no cover - defensive
                 raise ToolError("assistant produced no events")
             if getattr(last, "kind", None) == "error":
                 raise ToolError(str(getattr(last, "message", "") or "assistant error"))
             return _event_payload(last)
+
+        answer.__annotations__["mcp_context"] = McpContext
+        server.add_tool(
+            answer,
+            name=answer_tool_name,
+            description=(
+                "Resume a pending approval (approved true/false, optional note) "
+                "or clarification question (text or raw value) for a thread_id."
+            ),
+        )
 
         provider = contracts
         if provider is None:
@@ -383,19 +417,32 @@ def build_mcp_http_app(
     (its verifier/required settings are re-bound to the newly built app).
     """
     require_extra("mcp.build_mcp_http_app", "mcp", "mcp")
+    original_settings = getattr(server, "settings", None)
+    updates: dict[str, Any] = {}
     if disable_dns_rebinding_protection:
         try:
             from mcp.server.transport_security import TransportSecuritySettings
 
-            server.settings.transport_security = TransportSecuritySettings(
+            updates["transport_security"] = TransportSecuritySettings(
                 enable_dns_rebinding_protection=False
             )
         except Exception:  # noqa: BLE001 - older mcp SDKs lack this option
             pass
-    with contextlib.suppress(Exception):
-        server.settings.streamable_http_path = path
-        server.settings.stateless_http = stateless_http
-    app = server.streamable_http_app()
+    updates["streamable_http_path"] = path
+    updates["stateless_http"] = stateless_http
+    if original_settings is not None and callable(
+        getattr(original_settings, "model_copy", None)
+    ):
+        server.settings = original_settings.model_copy(update=updates)
+    else:  # pragma: no cover - minimal fake servers in tests
+        for key, value in updates.items():
+            with contextlib.suppress(Exception):
+                setattr(server.settings, key, value)
+    try:
+        app = server.streamable_http_app()
+    finally:
+        if original_settings is not None:
+            server.settings = original_settings
     resolved_verifier = verifier
     resolved_required = required
     resolved_anonymous = allow_anonymous
