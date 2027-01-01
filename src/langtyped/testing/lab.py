@@ -20,6 +20,8 @@ from pathlib import Path
 from typing import Any, Literal
 
 from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.tools import BaseTool
+from pydantic import ConfigDict
 
 from ..injection.registry import ResourceRegistry, current_resource_registry
 from ..injection.scope import resource_scope
@@ -27,7 +29,6 @@ from ..replay.models import RecordingChatModel, ReplayChatModel
 from ..testing.scenarios import ScenarioResult
 from ..tracing.serialize import format_error, to_jsonable
 from ..tracing.tool_runs import collect_tool_runs
-from .faults import faulty_tool
 
 Mode = Literal["live", "record", "replay"]
 UNSET = object()
@@ -192,15 +193,131 @@ def _key_matches(candidate: Any, key: Any) -> bool:
     return cname == name or cname == str(key) or name == str(candidate)
 
 
+class _ScenarioTool(BaseTool):
+    """LangChain tool wrapper applying ScenarioLab stubs and faults."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    inner: Any
+    fault: ToolFault
+    remaining: int | None = None
+
+    @staticmethod
+    def _payload(args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
+        if kwargs:
+            return dict(kwargs)
+        if len(args) == 1:
+            return args[0]
+        return list(args)
+
+    @staticmethod
+    def _condition_payload(payload: Any) -> dict[str, Any]:
+        if isinstance(payload, Mapping):
+            return {str(key): value for key, value in payload.items()}
+        return {"args": payload}
+
+    def _matching(self, payload: Any) -> bool:
+        fault = self.fault
+        if self.remaining is not None and self.remaining <= 0:
+            return False
+        if fault.when is not None:
+            try:
+                if not bool(fault.when(self._condition_payload(payload))):
+                    return False
+            except Exception:  # noqa: BLE001 - predicate failure means no fault
+                return False
+        elif self.remaining is None and fault.times == 0:
+            return False
+        if self.remaining is not None:
+            self.remaining -= 1
+        return True
+
+    def _stub_result(self) -> Any:
+        fault = self.fault
+        if fault.stub_error:
+            raise RuntimeError(str(fault.stub_error))
+        if fault.stub_text is not None:
+            return fault.stub_text
+        error = fault.error() if callable(fault.error) else fault.error
+        if isinstance(error, BaseException):
+            raise error
+        if error is not None:
+            raise RuntimeError(str(error))
+        return None
+
+    def _call_inner(self, payload: Any) -> Any:
+        invoke = getattr(self.inner, "invoke", None)
+        if callable(invoke):
+            return invoke(payload)
+        if callable(self.inner):
+            if isinstance(payload, Mapping):
+                return self.inner(**payload)
+            return self.inner(payload)
+        raise TypeError(f"tool {self.name!r} is not callable")
+
+    async def _call_inner_async(self, payload: Any) -> Any:
+        ainvoke = getattr(self.inner, "ainvoke", None)
+        if callable(ainvoke):
+            result = ainvoke(payload)
+            if inspect.isawaitable(result):
+                return await result
+            return result
+        result = self._call_inner(payload)
+        if inspect.isawaitable(result):
+            return await result
+        return result
+
+    def _run(self, *args: Any, **kwargs: Any) -> Any:
+        payload = self._payload(args, kwargs)
+        if self._matching(payload):
+            fault = self.fault
+            if fault.delay:
+                time.sleep(fault.delay)
+            if (
+                fault.stub_text is not None
+                or fault.stub_error is not None
+                or fault.error is not None
+            ):
+                return self._stub_result()
+        return self._call_inner(payload)
+
+    async def _arun(self, *args: Any, **kwargs: Any) -> Any:
+        payload = self._payload(args, kwargs)
+        if self._matching(payload):
+            fault = self.fault
+            if fault.delay:
+                await asyncio.sleep(fault.delay)
+            if (
+                fault.stub_text is not None
+                or fault.stub_error is not None
+                or fault.error is not None
+            ):
+                return self._stub_result()
+        return await self._call_inner_async(payload)
+
+
+def _scenario_tool(inner: Any, fault: ToolFault) -> _ScenarioTool:
+    return _ScenarioTool(
+        name=str(getattr(inner, "name", "tool")),
+        description=str(getattr(inner, "description", "")),
+        args_schema=getattr(inner, "args_schema", None),
+        inner=inner,
+        fault=fault,
+        remaining=fault.times,
+    )
+
+
 def _wrap_tool_value(value: Any, fault: ToolFault) -> Any:
-    if isinstance(value, list):
+    if isinstance(value, (list, tuple)):
         changed = False
         items = []
         for item in value:
             wrapped = _wrap_tool_value(item, fault)
             changed = changed or wrapped is not item
             items.append(wrapped)
-        return items if changed else value
+        if not changed:
+            return value
+        return items if isinstance(value, list) else tuple(items)
     if isinstance(value, dict):
         changed = False
         items_dict: dict[Any, Any] = {}
@@ -211,25 +328,9 @@ def _wrap_tool_value(value: Any, fault: ToolFault) -> Any:
         return items_dict if changed else value
     if str(getattr(value, "name", "")) != fault.tool_name:
         return value
-    if fault.stub_text is not None or fault.stub_error is not None:
-        if fault.stub_error:
-            return faulty_tool(
-                value,
-                always_fail=True,
-                error=fault.stub_error,
-            )
-        return value
     if fault.times == 0:
         return value
-    error_value = fault.error() if callable(fault.error) else fault.error
-    if not isinstance(error_value, BaseException):
-        error_value = None
-    return faulty_tool(
-        value,
-        fail_times=fault.times or 0,
-        always_fail=fault.times is None,
-        error=error_value,
-    )
+    return _scenario_tool(value, fault)
 
 
 class ScenarioLab:
@@ -419,7 +520,9 @@ class ScenarioLab:
             return RecordingChatModel(value, self.recording_path)
         return ReplayChatModel(self.recording_path)
 
-    def _build_overrides(self) -> dict[Any, Any]:
+    def _build_overrides(
+        self, tool_faults: list[ToolFault] | None = None
+    ) -> dict[Any, Any]:
         known = self._known_resources()
         overrides: dict[Any, Any] = dict(self._base_overrides)
         for key, value in known.items():
@@ -443,12 +546,165 @@ class ScenarioLab:
                 if current is not None:
                     overrides[key] = _FaultyResourceProxy(current, resource_fault)
         # Apply queued tool faults to tool-like resources.
-        tool_queued = self._tool_faults
-        self._tool_faults = []
-        for tool_fault in tool_queued:
+        if tool_faults is None:
+            tool_faults = self._tool_faults
+            self._tool_faults = []
+        for tool_fault in tool_faults:
             for key, value in list(overrides.items()):
                 overrides[key] = _wrap_tool_value(value, tool_fault)
         return overrides
+
+    def _runtime_graphs(self) -> list[Any]:
+        graphs: list[Any] = []
+        seen: set[int] = set()
+
+        def add(candidate: Any) -> None:
+            if candidate is None or id(candidate) in seen:
+                return
+            if isinstance(getattr(candidate, "nodes", None), Mapping):
+                seen.add(id(candidate))
+                graphs.append(candidate)
+
+        add(self.target)
+        add(getattr(self.target, "graph", None))
+        add(getattr(self.target, "_graph", None))
+        if self._typed_graph is not None:
+            compiled = self._compiled()
+            add(compiled)
+            add(getattr(compiled, "_graph", None))
+        return graphs
+
+    def _collect_closure_cells(
+        self,
+        fn: Any,
+        seen_funcs: set[int],
+        cells: list[tuple[Any, Any]],
+        depth: int = 0,
+    ) -> None:
+        if depth > 4:
+            return
+        if inspect.ismethod(fn):
+            fn = fn.__func__
+        if not inspect.isfunction(fn):
+            return
+        if id(fn) in seen_funcs:
+            return
+        seen_funcs.add(id(fn))
+        for cell in getattr(fn, "__closure__", None) or ():
+            try:
+                value = cell.cell_contents
+            except ValueError:
+                continue
+            cells.append((cell, value))
+            if inspect.isfunction(value) or inspect.ismethod(value):
+                self._collect_closure_cells(value, seen_funcs, cells, depth=depth + 1)
+
+    def _runtime_mutation_targets(
+        self,
+    ) -> tuple[list[tuple[Any, Any]], list[dict[str, Any]]]:
+        roots: list[Any] = []
+        if self._typed_graph is not None:
+            roots.append(self._compiled())
+        else:
+            roots.append(self.target)
+        graphs = self._runtime_graphs()
+        cells: list[tuple[Any, Any]] = []
+        cell_ids: set[int] = set()
+        seen_funcs: set[int] = set()
+        tool_dicts: list[dict[str, Any]] = []
+        seen_dicts: set[int] = set()
+        seen_objects: set[int] = set()
+
+        def visit(obj: Any, depth: int = 0) -> None:
+            if obj is None or depth > 5 or id(obj) in seen_objects:
+                return
+            seen_objects.add(id(obj))
+            if inspect.isfunction(obj) or inspect.ismethod(obj):
+                local_cells: list[tuple[Any, Any]] = []
+                self._collect_closure_cells(obj, seen_funcs, local_cells, depth=0)
+                for cell, value in local_cells:
+                    if id(cell) not in cell_ids:
+                        cell_ids.add(id(cell))
+                        cells.append((cell, value))
+                    visit(value, depth + 1)
+            tools = getattr(obj, "_tools_by_name", None)
+            if isinstance(tools, dict) and id(tools) not in seen_dicts:
+                seen_dicts.add(id(tools))
+                tool_dicts.append(tools)
+            for attr in ("func", "afunc", "bound", "__self__"):
+                child = getattr(obj, attr, None)
+                if child is not None and child is not obj:
+                    visit(child, depth + 1)
+            if isinstance(obj, (list, tuple)):
+                for item in obj:
+                    if isinstance(item, BaseTool) or inspect.isfunction(item):
+                        visit(item, depth + 1)
+
+        for root in roots:
+            visit(root, 0)
+        for graph in graphs:
+            for node in getattr(graph, "nodes", {}).values():
+                for attr in ("bound", "func", "afunc"):
+                    visit(getattr(node, attr, None), 0)
+        return cells, tool_dicts
+
+    @contextlib.contextmanager
+    def _runtime_patches(self, tool_faults: Sequence[ToolFault]) -> Any:
+        restores: list[Callable[[], None]] = []
+        cells, tool_dicts = self._runtime_mutation_targets()
+        try:
+            if self.mode != "live":
+                wrapped_models: dict[int, Any] = {}
+                for cell, value in cells:
+                    if not isinstance(value, BaseChatModel):
+                        continue
+                    if isinstance(value, (RecordingChatModel, ReplayChatModel)):
+                        continue
+                    key = id(value)
+                    wrapped = wrapped_models.get(key)
+                    if wrapped is None:
+                        wrapped = self._wrap_mode_model(value)
+                        wrapped_models[key] = wrapped
+                    if wrapped is value:
+                        continue
+                    try:
+                        cell.cell_contents = wrapped
+                    except (AttributeError, ValueError):  # pragma: no cover
+                        continue
+
+                    def restore_cell(target: Any = cell, original: Any = value) -> None:
+                        target.cell_contents = original
+
+                    restores.append(restore_cell)
+            if tool_faults:
+                for tools in tool_dicts:
+                    original_tools = dict(tools)
+                    updated = dict(tools)
+                    changed = False
+                    for tool_fault in tool_faults:
+                        for name, tool in list(updated.items()):
+                            wrapped_tool = _wrap_tool_value(tool, tool_fault)
+                            if wrapped_tool is not tool:
+                                updated[name] = wrapped_tool
+                                changed = True
+                    if not changed:
+                        continue
+                    tools.clear()
+                    tools.update(updated)
+
+                    def restore_tools(
+                        target: dict[str, Any] = tools,
+                        original: dict[str, Any] = original_tools,
+                    ) -> None:
+                        target.clear()
+                        target.update(original)
+
+                    restores.append(restore_tools)
+            yield
+        finally:
+            for restore in reversed(restores):
+                with contextlib.suppress(Exception):
+                    restore()
 
     def _compiled(self) -> Any:
         key = "compiled"
@@ -505,7 +761,9 @@ class ScenarioLab:
             if input is not UNSET
             else (seed[0] if len(seed) == 1 else seed if seed else None)
         )
-        turn_overrides = self._build_overrides()
+        tool_faults = self._tool_faults
+        self._tool_faults = []
+        turn_overrides = self._build_overrides(tool_faults=tool_faults)
         if overrides:
             turn_overrides.update(overrides)
         state: Any = None
@@ -516,93 +774,94 @@ class ScenarioLab:
         events: tuple[dict[str, Any], ...] = ()
         target = self.target
         try:
-            with resource_scope(turn_overrides or None):  # noqa: SIM117
-                with collect_tool_runs() as run_log:
-                    if (
-                        hasattr(target, "invoke")
-                        and callable(target.invoke)
-                        and not (self._typed_graph is not None)
-                        and not (
-                            self._tracer is not None and hasattr(target, "get_graph")
+            with (
+                self._runtime_patches(tool_faults),
+                resource_scope(turn_overrides or None),
+                collect_tool_runs() as run_log,
+            ):
+                if (
+                    hasattr(target, "invoke")
+                    and callable(target.invoke)
+                    and not (self._typed_graph is not None)
+                    and not (self._tracer is not None and hasattr(target, "get_graph"))
+                ):
+                    invoke = target.invoke
+                    try:
+                        sig = inspect.signature(invoke)
+                        supports_request = "request" in sig.parameters
+                    except (TypeError, ValueError):
+                        supports_request = False
+                    kwargs: dict[str, Any] = {}
+                    if request is not None and supports_request:
+                        kwargs["request"] = request
+                    cfg = self._config_for(thread_id=thread_id, config=config)
+                    try:
+                        result = (
+                            invoke(payload, config=cfg, **kwargs)
+                            if cfg
+                            else invoke(payload, **kwargs)
                         )
-                    ):
-                        invoke = target.invoke
-                        try:
-                            sig = inspect.signature(invoke)
-                            supports_request = "request" in sig.parameters
-                        except (TypeError, ValueError):
-                            supports_request = False
-                        kwargs: dict[str, Any] = {}
-                        if request is not None and supports_request:
-                            kwargs["request"] = request
-                        cfg = self._config_for(thread_id=thread_id, config=config)
-                        try:
-                            result = (
-                                invoke(payload, config=cfg, **kwargs)
-                                if cfg
-                                else invoke(payload, **kwargs)
-                            )
-                        except TypeError:
-                            result = (
-                                invoke(payload, **kwargs) if kwargs else invoke(payload)
-                            )
-                        if inspect.isawaitable(result):
-                            result = await result
-                    elif self._typed_graph is not None or hasattr(target, "invoke"):
-                        compiled = self._compiled()
-                        cfg = self._config_for(thread_id=thread_id, config=config)
-                        ainvoke = getattr(compiled, "ainvoke", None)
-                        if callable(ainvoke):
-                            result = await ainvoke(payload, config=cfg)
-                        else:
-                            result = compiled.invoke(payload, config=cfg)
-                            if inspect.isawaitable(result):
-                                result = await result
-                    elif callable(target):
-                        result = target(payload)
-                        if inspect.isawaitable(result):
-                            result = await result
+                    except TypeError:
+                        result = (
+                            invoke(payload, **kwargs) if kwargs else invoke(payload)
+                        )
+                    if inspect.isawaitable(result):
+                        result = await result
+                elif self._typed_graph is not None or hasattr(target, "invoke"):
+                    compiled = self._compiled()
+                    cfg = self._config_for(thread_id=thread_id, config=config)
+                    ainvoke = getattr(compiled, "ainvoke", None)
+                    if callable(ainvoke):
+                        result = await ainvoke(payload, config=cfg)
                     else:
-                        raise TypeError(
-                            f"ScenarioLab target must be a graph/assistant/callable, got {type(target).__name__}"
-                        )
-                    if hasattr(result, "kind") and hasattr(result, "data"):
-                        # ChatAssistant event
-                        from ..chat.assistant import ChatEvent
+                        result = compiled.invoke(payload, config=cfg)
+                        if inspect.isawaitable(result):
+                            result = await result
+                elif callable(target):
+                    result = target(payload)
+                    if inspect.isawaitable(result):
+                        result = await result
+                else:
+                    raise TypeError(
+                        f"ScenarioLab target must be a graph/assistant/callable, got {type(target).__name__}"
+                    )
+                if hasattr(result, "kind") and hasattr(result, "data"):
+                    # ChatAssistant event
+                    from ..chat.assistant import ChatEvent
 
-                        if isinstance(result, ChatEvent):
-                            events = (
-                                {
-                                    "kind": result.kind,
-                                    "message": result.message,
-                                    "data": to_jsonable(result.data),
-                                },
+                    if isinstance(result, ChatEvent):
+                        events = (
+                            {
+                                "kind": result.kind,
+                                "message": result.message,
+                                "data": to_jsonable(result.data),
+                            },
+                        )
+                        output = result.data
+                        state = result.data
+                        trace_id = (
+                            result.data.get("trace_id")
+                            if isinstance(result.data, dict)
+                            else None
+                        )
+                        raw_runs = (
+                            result.data.get("tool_runs")
+                            if isinstance(result.data, dict)
+                            else None
+                        )
+                        if isinstance(raw_runs, list):
+                            tool_calls = tuple(
+                                item for item in raw_runs if isinstance(item, dict)
                             )
-                            output = result.data
-                            state = result.data
-                            trace_id = (
-                                result.data.get("trace_id")
-                                if isinstance(result.data, dict)
-                                else None
-                            )
-                            raw_runs = (
-                                result.data.get("tool_runs")
-                                if isinstance(result.data, dict)
-                                else None
-                            )
-                            if isinstance(raw_runs, list):
-                                tool_calls = tuple(
-                                    item for item in raw_runs if isinstance(item, dict)
-                                )
-                    else:
-                        state = result
-                        output = result
-                    if not tool_calls:
-                        tool_calls = tuple(run.to_dict() for run in run_log.snapshot())
-                    if trace_id is None and self._tracer is not None:
-                        traces = self._tracer.store.list_traces(limit=1)
-                        if traces:
-                            trace_id = traces[0]["id"]
+                else:
+                    state = result
+                    output = result
+                if not tool_calls:
+                    tool_calls = tuple(run.to_dict() for run in run_log.snapshot())
+                if trace_id is None and self._tracer is not None:
+                    traces = self._tracer.store.list_traces(limit=1)
+                    if traces:
+                        trace_id = traces[0]["id"]
             passed = error_text is None
         except Exception as exc:  # noqa: BLE001 - scenarios collect failures
             if not self.isolate_errors:
