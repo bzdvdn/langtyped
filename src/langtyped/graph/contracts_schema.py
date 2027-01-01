@@ -24,13 +24,12 @@ from typing import (
     get_args,
     get_origin,
     get_type_hints,
-    is_typeddict,
 )
 
 from pydantic import BaseModel, TypeAdapter
 from pydantic_core import PydanticUndefined
 
-from ..state.channels import type_label
+from ..state.channels import is_typeddict_type, type_label
 
 _PRIMITIVES = {str, int, float, bool, bytes, complex, type(None), Any}
 _UNION_ORIGINS = {Union, py_types.UnionType}
@@ -148,7 +147,7 @@ def _kind(tp: Any) -> str:
                 return "pydantic"
         except TypeError:
             pass
-        if is_typeddict(tp):
+        if is_typeddict_type(tp):
             return "typeddict"
         if dataclasses.is_dataclass(tp):
             return "dataclass"
@@ -169,10 +168,55 @@ def _kind(tp: Any) -> str:
     return "type"
 
 
+def _json_type_for_label(label: str) -> str:
+    if (
+        label.startswith("list[")
+        or label.startswith("tuple[")
+        or label.startswith("set[")
+    ):
+        return "array"
+    if label in {"int", "float"}:
+        return "number"
+    if label == "bool":
+        return "boolean"
+    if label.startswith("dict[") or label == "dict":
+        return "object"
+    return "string"
+
+
+def _typeddict_schema(tp: Any) -> dict[str, Any]:
+    fields = _typeddict_fields(tp)
+    props: dict[str, Any] = {}
+    required: list[str] = []
+    for field in fields:
+        name = str(field["name"])
+        schema: dict[str, Any] = {
+            "title": name.replace("_", " ").title(),
+            "type": _json_type_for_label(str(field.get("type") or "str")),
+        }
+        if field.get("description"):
+            schema["description"] = field["description"]
+        if "enum" in field:
+            schema["enum"] = field["enum"]
+        props[name] = schema
+        if field.get("required"):
+            required.append(name)
+    schema_out: dict[str, Any] = {
+        "title": getattr(tp, "__name__", "TypedDict"),
+        "type": "object",
+        "properties": props,
+    }
+    if required:
+        schema_out["required"] = required
+    return schema_out
+
+
 def _schema_for(tp: Any) -> tuple[dict[str, Any], str | None]:
     try:
         raw = TypeAdapter(tp).json_schema()
     except Exception as exc:  # noqa: BLE001 - exotic classes degrade gracefully
+        if is_typeddict_type(tp):
+            return _typeddict_schema(tp), None
         message = str(exc).strip()
         first_line = message.splitlines()[0] if message else type(exc).__name__
         return {}, first_line[:240]

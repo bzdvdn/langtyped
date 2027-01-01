@@ -6,11 +6,29 @@ import contextlib
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, TypeVar, get_origin
+from typing import (
+    Annotated,
+    Any,
+    NotRequired,
+    Required,
+    TypeVar,
+    get_args,
+    get_origin,
+    get_type_hints,
+    is_typeddict,
+)
 
 from pydantic import TypeAdapter
 
 from ..errors import ContractError
+
+_te_is_typeddict: Callable[[Any], bool] | None
+try:
+    from typing_extensions import is_typeddict as _te_is_typeddict_impl
+except ImportError:  # pragma: no cover - typing_extensions ships with pydantic
+    _te_is_typeddict = None
+else:
+    _te_is_typeddict = _te_is_typeddict_impl
 
 T = TypeVar("T")
 
@@ -28,6 +46,13 @@ def type_label(element_type: Any) -> str:
     if isinstance(name, str) and name:
         return name
     return str(element_type)
+
+
+def is_typeddict_type(value: Any) -> bool:
+    """Recognize both ``typing.TypedDict`` and ``typing_extensions.TypedDict``."""
+    if is_typeddict(value):
+        return True
+    return bool(_te_is_typeddict is not None and _te_is_typeddict(value))
 
 
 def snake_case(name: str) -> str:
@@ -218,10 +243,62 @@ class ChannelError(ContractError):
     """Typed channel declaration or resolution error."""
 
 
+def _typeddict_coercer(td_type: Any) -> Callable[[Any], Any]:
+    """Fallback validator for TypedDicts that Pydantic cannot adapt (<3.12).
+
+    Pydantic 2.14 rejects ``typing.TypedDict`` on Python < 3.12; langtyped still
+    supports those state schemas by coercing known fields recursively.
+    """
+    try:
+        hints = get_type_hints(td_type, include_extras=True)
+    except Exception:  # noqa: BLE001 - unresolved forward refs: leave as mapping
+        return lambda value: value
+    required = {str(key) for key in getattr(td_type, "__required_keys__", ()) or ()}
+    coercers: dict[str, Callable[[Any], Any]] = {}
+    for name, annotation in hints.items():
+        raw = annotation
+        while get_origin(raw) in (Required, NotRequired):
+            args = get_args(raw)
+            if not args:
+                break
+            raw = args[0]
+        while get_origin(raw) is Annotated:
+            args = get_args(raw)
+            if not args:
+                break
+            raw = args[0]
+        try:
+            coercers[str(name)] = make_coercer(raw)
+        except Exception:  # noqa: BLE001 - best-effort field coercion
+            coercers[str(name)] = lambda value: value
+
+    def coerce(value: Any) -> Any:
+        if not isinstance(value, Mapping):
+            raise TypeError(
+                f"expected mapping for {type_label(td_type)}, got {type(value).__name__}"
+            )
+        result: dict[str, Any] = {}
+        for raw_key, raw_value in value.items():
+            key = str(raw_key)
+            coercer = coercers.get(key)
+            result[key] = coercer(raw_value) if coercer is not None else raw_value
+        missing = required - set(result)
+        if missing:
+            raise ValueError(
+                f"missing required field(s) for {type_label(td_type)}: "
+                f"{', '.join(sorted(missing))}"
+            )
+        return result
+
+    return coerce
+
+
 def make_coercer(expected_type: Any) -> Callable[[Any], Any]:
     """Validate/coerce a state value to the declared type (fast path if already right)."""
     if expected_type is None or expected_type is Any or expected_type is object:
         return lambda value: value
+    if is_typeddict_type(expected_type):
+        return _typeddict_coercer(expected_type)
     if isinstance(expected_type, type):
         adapter = TypeAdapter(expected_type)
 
@@ -251,6 +328,7 @@ __all__ = [
     "bounded_provenance_reducer",
     "as_items",
     "is_list_annotation",
+    "is_typeddict_type",
     "make_coercer",
     "provenance_reducer",
     "sidecar_heads",

@@ -9,12 +9,12 @@ from typing import (
     get_args,
     get_origin,
     get_type_hints,
-    is_typeddict,
 )
 
 import pytest
 from langgraph.graph import END, START
 from pydantic import BaseModel, TypeAdapter
+from typing_extensions import is_typeddict
 
 from langtyped import (
     OUTBOX_CHANNEL,

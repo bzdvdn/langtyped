@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import (
@@ -16,7 +17,6 @@ from typing import (
     get_args,
     get_origin,
     get_type_hints,
-    is_typeddict,
     overload,
 )
 
@@ -31,6 +31,7 @@ from ..outbox.model import (
 from .channels import (
     PROVENANCE_CHANNEL,
     bounded_provenance_reducer,
+    is_typeddict_type,
     sidecar_provenance_reducer,
 )
 from .channels import provenance_reducer as _provenance_reducer
@@ -39,6 +40,14 @@ from .provenance_store import (
     ProvenanceStore,
     open_provenance_store,
 )
+
+try:
+    from typing_extensions import TypedDict as _TypedDictExt
+except ImportError:  # pragma: no cover - typing_extensions ships with pydantic
+    _TypedDictExt = TypedDict
+
+# Pydantic 2.14 requires typing_extensions.TypedDict on Python < 3.12.
+_TypedDictFactory: Any = _TypedDictExt if sys.version_info < (3, 12) else TypedDict
 
 T = TypeVar("T")
 ProvenanceReducer = Callable[[Any, Any], list[dict[str, Any]]]
@@ -152,7 +161,7 @@ def assistant_state(
         raise ValueError("provenance_store requires provenance='sidecar'")
 
     def decorate(target: type[T]) -> type[T]:
-        if not isinstance(target, type) or not is_typeddict(target):
+        if not isinstance(target, type) or not is_typeddict_type(target):
             raise TypeError("@assistant_state can only decorate a TypedDict class")
         try:
             hints = get_type_hints(target, include_extras=True)
@@ -224,7 +233,7 @@ def assistant_state(
                 NotRequired[outbox_annotation] if total else outbox_annotation
             )
 
-        new_cls = TypedDict(target.__name__, fields, total=total)  # type: ignore[misc]
+        new_cls = _TypedDictFactory(target.__name__, fields, total=total)
         new_cls.__module__ = target.__module__
         new_cls.__qualname__ = target.__qualname__
         new_cls.__doc__ = target.__doc__

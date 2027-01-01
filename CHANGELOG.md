@@ -39,6 +39,11 @@ Initial public release.
     provenance/outbox channels with reducers while preserving fields, `total`,
     `Required`/`NotRequired`, class name/module/docstring; supports bounded or
     unbounded provenance, custom provenance reducers, and `outbox=True/False`.
+  - Python 3.11 compatibility with Pydantic 2.14: `typing.TypedDict` state
+    classes are recognized by both typing implementations, `@assistant_state`
+    emits `typing_extensions.TypedDict` on 3.11, and state coercion/contract
+    schema generation fall back to TypedDict-aware handling when Pydantic
+    rejects `typing.TypedDict` on Python < 3.12.
   - Contracts type inspector: `tg.contracts()` includes a JSON-safe `types`
     registry (Pydantic models, `TypedDict`, dataclasses, enums, nested fields,
     required/default/description/enum metadata) plus JSON Schema per type;
